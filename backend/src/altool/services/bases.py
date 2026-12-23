@@ -34,7 +34,11 @@ class BasesService:
                 cur = con.execute(
                     "INSERT INTO bases (tipo, nome, periodo, arquivo_caminho, "
                     "header_linha_inicial, header_coluna_inicial, subtype, reference_base_id, "
-                    "conversion_status) VALUES (?,?,?,?,?,?,?,?, 'PENDING')",
+                    # v2 não tem etapa de conversão separada (DuckDB lê o arquivo direto
+                    # na ingestão) — a base já nasce pronta para ingerir. O frontend
+                    # (congelado) usa conversion_status='READY' para liberar o botão
+                    # "Ingerir" (era o status do worker xlsb→arrow da v1).
+                    "conversion_status) VALUES (?,?,?,?,?,?,?,?, 'READY')",
                     (
                         it.get("tipo"), it.get("nome"), it.get("periodo"),
                         it.get("arquivo_caminho"),

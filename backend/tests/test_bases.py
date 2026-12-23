@@ -33,7 +33,8 @@ def test_create_e_get() -> None:
         "header_linha_inicial": 1, "header_coluna_inicial": 1,
     }])
     assert base["tipo"] == "CONTABIL"
-    assert base["conversion_status"] == "PENDING"
+    # v2 não tem etapa de conversão separada — nasce READY (libera o botão "Ingerir" no front).
+    assert base["conversion_status"] == "READY"
     assert base["ingest_in_progress"] is False
     assert base["rowCount"] is None  # ainda não ingerida
 
@@ -126,7 +127,7 @@ def test_http_upload_ingest_poll(monkeypatch, tmp_path) -> None:  # type: ignore
     assert resp.status_code == 201
     base = resp.json()["data"][0]
     bid = base["id"]
-    assert base["conversion_status"] == "PENDING"
+    assert base["conversion_status"] == "READY"
 
     # ingest → 202
     resp = client.post(f"/api/bases/{bid}/ingest")
