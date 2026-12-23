@@ -10,7 +10,6 @@ import openpyxl
 from altool.engine.conciliacao import KeyDef, conciliar_multichave
 from altool.engine.export_combined import (
     ALL_SHEETS,
-    MONEY_FMT,
     BaseSheetMeta,
     SheetColumn,
     export_zip,
@@ -169,6 +168,6 @@ def test_coluna_monetaria_formatada_como_numero(tmp_path) -> None:  # type: igno
     headers = [c.value for c in ws[1]]
     vcol = headers.index("Valor") + 1
     cell = ws.cell(row=2, column=vcol)
-    assert cell.number_format == MONEY_FMT
+    assert cell.number_format == "#,##0.00"
     assert isinstance(cell.value, (int, float))
     assert cell.value == 1000.0

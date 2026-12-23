@@ -667,6 +667,24 @@ Define correspondência entre colunas de bases diferentes:
 
 ## 9. Performance e Limites
 
+### 9.0 Tempos medidos (app atual)
+
+`python -m altool.tools.medir storage/ref` repete a medição. Máquina de desenvolvimento, 12 núcleos:
+
+| Etapa | Antes | Agora |
+|---|---|---|
+| Importar 429 mil linhas × 73 colunas (`.xlsx`) | 44 s | 18 s |
+| Conciliar 200 mil linhas | — | 1,6 s |
+| Exportar o Comparativo (200 mil × 48) | 37 s | 5 s |
+| Exportar as três planilhas (a Base B tem 160 colunas) | 176 s | 23 s |
+| Conciliar 1,2 milhão de linhas (seis períodos por lado) | — | 32 s |
+| Exportar 1,2 milhão de linhas, em duas abas | — | 24 s |
+
+O `.xlsx` é escrito por `engine/xlsx_escrita.py`: o DuckDB monta o XML das linhas em lotes, e o
+Python compacta e grava. O DuckDB trabalha com até 1 GB de memória e usa o disco além disso.
+
+As seções 9.1 em diante descrevem a v1.
+
 ### 9.1 Perfis de Hardware
 
 | Perfil | RAM | CPUs | Características |
@@ -742,14 +760,6 @@ DEFAULT_RESULT_PAGE_SIZE = 50
 ```typescript
 FAST_MODE_THRESHOLD = 500000   // Usa UPDATE único abaixo deste limite
 BATCH_SIZE = 50000             // Tamanho do batch para tabelas grandes
-```
-
-### 9.6 Exportação
-
-```typescript
-EXPORT_CHUNK_SIZE = dinâmico   // Baseado em RAM disponível
-TEMP_INDEX_THRESHOLD = dinâmico // Cria índice temp acima deste limite
-ZIP_COMPRESSION_LEVEL = 6      // Pode ser configurado via ENV
 ```
 
 ### 9.7 Light Tables (Otimização)

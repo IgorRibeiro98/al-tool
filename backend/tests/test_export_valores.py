@@ -11,7 +11,7 @@ import openpyxl
 import pytest
 from cenario import Cenario
 
-from altool.engine import export_combined
+from altool.engine import xlsx_escrita
 
 
 @pytest.fixture
@@ -101,7 +101,7 @@ def test_texto_nao_vira_formula_nem_link(c: Cenario) -> None:
 
 
 def test_continua_em_outra_aba(c: Cenario, monkeypatch, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
-    monkeypatch.setattr(export_combined, "MAX_LINHAS_ABA", 3)
+    monkeypatch.setattr(xlsx_escrita, "MAX_LINHAS_ABA", 3)
     job = _job(c, [[str(i), i, "x"] for i in range(5)], [[str(i), i, "z"] for i in range(2)])
     c.exportar(job)
     with zipfile.ZipFile(c.concil.download_info(job)["path"]) as zf:
