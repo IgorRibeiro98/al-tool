@@ -1,11 +1,11 @@
 import { Button } from "@/components/ui/button";
-import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from "@/components/ui/select";
+import { Select, SelectTrigger, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectValue } from "@/components/ui/select";
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { StatusChip } from "@/components/StatusChip";
-import { ArrowLeft, ChevronDown, Download, Trash } from "lucide-react";
+import { ArrowLeft, ChevronDown, Download, Trash, X } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useEffect, useState, useRef } from 'react';
@@ -20,6 +20,7 @@ import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog';
 import AvisosCard from '@/components/AvisosCard';
 
 const POLL_INTERVAL_MS = 5000;
+const TODAS_AS_CHAVES = '__chaves__';
 
 // Planilhas que o usuário pode escolher exportar. O Comparativo é a entrega principal
 // (A empilhada sobre B); as bases individuais são pesadas em conciliações fiscais grandes.
@@ -54,13 +55,12 @@ const ConciliacaoDetails: FC = () => {
     const jobId = Number(id);
     const hasValidId = Number.isFinite(jobId) && jobId > 0;
 
-    const [keyIds, setKeyIds] = useState<string[]>([]);
     const [statusFilter, setStatusFilter] = useState<string | null | undefined>(undefined);
     const [searchTerm, setSearchTerm] = useState<string>('');
-    const [selectedSearchColumn, setSelectedSearchColumn] = useState<string>('');
+    const [selectedSearchColumn, setSelectedSearchColumn] = useState<string>(TODAS_AS_CHAVES);
     // A busca só dispara no botão/Enter: o que vai para a query é o par "submitted".
     const [submittedSearch, setSubmittedSearch] = useState<string>('');
-    const [submittedSearchColumn, setSubmittedSearchColumn] = useState<string>('');
+    const [submittedSearchColumn, setSubmittedSearchColumn] = useState<string>(TODAS_AS_CHAVES);
     const [page, setPage] = useState<number>(1);
     const [pageSize] = useState<number>(50);
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -135,7 +135,7 @@ const ConciliacaoDetails: FC = () => {
         }
     }, [job]);
 
-    const resultsQuery = useQuery<PaginatedResult<ConciliacaoResultRow>>({
+    const resultsQuery = useQuery<ConciliacaoResultado>({
         queryKey: ['conciliacoes', jobId, 'results', { page, statusFilter, search: submittedSearch, column: submittedSearchColumn }],
         queryFn: async () => {
             const res = await fetchConciliacaoResultado(jobId, page, pageSize, statusFilter, submittedSearch || undefined, submittedSearchColumn || undefined);
@@ -152,22 +152,16 @@ const ConciliacaoDetails: FC = () => {
     useEffect(() => {
         if (resultsQuery.isError) {
             console.error('fetchConciliacaoResultado failed', resultsQuery.error);
-            toast.error('Falha ao carregar resultados');
+            const msg = (resultsQuery.error as { response?: { data?: { error?: string } } })?.response?.data?.error;
+            toast.error(msg || 'Falha ao carregar resultados');
         }
     }, [resultsQuery.isError, resultsQuery.error]);
 
-    // keyIds só atualiza quando há linhas: uma busca vazia não apaga as opções de chave.
-    useEffect(() => {
-        const rows = resultsQuery.data?.data;
-        if (!rows || rows.length === 0) return;
-        const keys = Object.keys(rows[0]).filter((k) => /^CHAVE_\d+/.test(k));
-        setKeyIds(keys);
-        // ensure selectedSearchColumn is valid; if not set, default to first key or 'chave'
-        setSelectedSearchColumn((prev) => {
-            if (prev && prev.length > 0) return prev;
-            return keys.length > 0 ? keys[0] : 'chave';
-        });
-    }, [resultsQuery.data]);
+    const keyIds = resultsQuery.data?.keys ?? [];
+    const searchColumns = resultsQuery.data?.searchColumns ?? [];
+    const searchKeys = searchColumns.filter((c) => !c.id.startsWith('col:'));
+    const searchBaseColumns = searchColumns.filter((c) => c.id.startsWith('col:'));
+    const keyLabel = (k: string) => searchColumns.find((c) => c.id === k)?.label ?? k;
 
     const deleteMutation = useMutation({
         mutationFn: (jid: number) => deleteConciliacao(jid),
@@ -199,8 +193,14 @@ const ConciliacaoDetails: FC = () => {
 
     const handleSearch = () => {
         setPage(1);
-        setSubmittedSearch(searchTerm);
+        setSubmittedSearch(searchTerm.trim());
         setSubmittedSearchColumn(selectedSearchColumn);
+    };
+
+    const clearSearch = () => {
+        setPage(1);
+        setSearchTerm('');
+        setSubmittedSearch('');
     };
 
     // Valor legível da chave da linha (índice contábil/fiscal), no lugar do JSON cru de
@@ -280,6 +280,9 @@ const ConciliacaoDetails: FC = () => {
                                             <p className="text-sm font-medium">Planilhas para exportar</p>
                                             <p className="text-xs text-muted-foreground">
                                                 Gerar só o Comparativo é bem mais rápido em bases fiscais grandes.
+                                            </p>
+                                            <p className="text-xs text-muted-foreground">
+                                                O valor da Base B sai com o sinal que faz a soma do Comparativo ser a diferença A − B.
                                             </p>
                                         </div>
                                         <div className="mt-3 space-y-3">
@@ -456,25 +459,41 @@ const ConciliacaoDetails: FC = () => {
                                         onValueChange={(v) => setSelectedSearchColumn(v)}
                                         value={selectedSearchColumn}
                                     >
-                                        <SelectTrigger className="w-36">
-                                            <SelectValue placeholder="Escolha por qual chave quer buscar" />
+                                        <SelectTrigger className="w-52" aria-label="Buscar em">
+                                            <SelectValue placeholder="Buscar em" />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            {keyIds.map(k => (
-                                                <SelectItem key={k} value={k}>{k.replace('_', ' ')}</SelectItem>
-                                            ))}
+                                            <SelectGroup>
+                                                <SelectLabel>Buscar em</SelectLabel>
+                                                {searchKeys.map((c) => (
+                                                    <SelectItem key={c.id} value={c.id}>{c.label}</SelectItem>
+                                                ))}
+                                            </SelectGroup>
+                                            {searchBaseColumns.length > 0 && (
+                                                <SelectGroup>
+                                                    <SelectLabel>Coluna da base</SelectLabel>
+                                                    {searchBaseColumns.map((c) => (
+                                                        <SelectItem key={c.id} value={c.id}>{c.label}</SelectItem>
+                                                    ))}
+                                                </SelectGroup>
+                                            )}
                                         </SelectContent>
                                     </Select>
 
                                     <Input
                                         value={searchTerm}
                                         onChange={(e) => setSearchTerm(e.target.value)}
-                                        placeholder="Buscar por texto..."
+                                        placeholder="Nota, chave, valor..."
+                                        aria-label="Termo da busca"
                                         className="w-48"
                                         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleSearch(); } }}
                                     />
                                     <Button size="sm" onClick={() => handleSearch()}>Buscar</Button>
-
+                                    {submittedSearch && (
+                                        <Button size="sm" variant="outline" onClick={clearSearch}>
+                                            <X className="mr-1 h-4 w-4" />Limpar
+                                        </Button>
+                                    )}
                                 </div>
 
                             </div>
@@ -489,8 +508,9 @@ const ConciliacaoDetails: FC = () => {
                                         <th className="px-4 py-3 text-right font-medium">Valor Contábil</th>
                                         <th className="px-4 py-3 text-left font-medium">Índice Fiscal</th>
                                         <th className="px-4 py-3 text-right font-medium">Valor Fiscal</th>
+                                        <th className="px-4 py-3 text-right font-medium">Diferença</th>
                                         {keyIds.map(k => (
-                                            <th key={k} className="px-4 py-3 text-left font-medium">{k.replace('_', ' ')}</th>
+                                            <th key={k} className="px-4 py-3 text-left font-medium">{keyLabel(k)}</th>
                                         ))}
                                         <th className="px-4 py-3 text-center font-medium">Status</th>
                                         <th className="px-4 py-3 text-center font-medium">Grupo</th>
@@ -499,21 +519,29 @@ const ConciliacaoDetails: FC = () => {
                                 </thead>
                                 <tbody>
                                     {results.map((row) => (
-                                        <tr key={row.id} className="border-b hover:bg-muted/50 transition-colors">
+                                        <tr key={`${row.origem}-${row.row_id}`} className="border-b hover:bg-muted/50 transition-colors">
                                             <td className="px-4 py-3 font-mono">{displayIndice(row.a_values, row)}</td>
                                             <td className="px-4 py-3 text-right font-mono">{formatCurrency(row.value_a)}</td>
                                             <td className="px-4 py-3 font-mono">{displayIndice(row.b_values, row)}</td>
                                             <td className="px-4 py-3 text-right font-mono">{formatCurrency(row.value_b)}</td>
+                                            <td className="px-4 py-3 text-right font-mono">{row.chave_valor != null ? formatCurrency(row.difference) : '-'}</td>
                                             {keyIds.map(k => (
                                                 <td key={k} className="px-4 py-3 font-mono">{row[k] ?? '-'}</td>
                                             ))}
                                             <td className="px-4 py-3 text-center">
-                                                <StatusChip status={String(row.status ?? '').toLowerCase() || 'pending'} label={String(row.status ?? '')} />
+                                                <StatusChip status={String(row.status ?? '').toLowerCase() || 'pending'} label={row.status || 'Sem status'} />
                                             </td>
                                             <td className="px-4 py-3 text-center font-mono">{row.grupo ?? '-'}</td>
-                                            <td className="px-4 py-3 text-center font-mono">{row.chave ?? '-'}</td>
+                                            <td className="px-4 py-3 text-center font-mono">{row.chave ? keyLabel(row.chave) : '-'}</td>
                                         </tr>
                                     ))}
+                                    {results.length === 0 && !fetchingResults && (
+                                        <tr>
+                                            <td colSpan={8 + keyIds.length} className="px-4 py-8 text-center text-muted-foreground">
+                                                {submittedSearch ? `Nenhuma linha encontrada para «${submittedSearch}»` : 'Nenhuma linha para mostrar'}
+                                            </td>
+                                        </tr>
+                                    )}
                                 </tbody>
                             </table>
                         </div>

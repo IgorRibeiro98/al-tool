@@ -279,6 +279,17 @@ monetário das colunas, que segue o atual.
 - Colunas fixas: `id`, `job_id`, `chave`, `status`, `grupo`, `a_row_id`, `b_row_id`, `value_a`, `value_b`, `difference`, `a_values`, `b_values`, `created_at`
 - Colunas dinâmicas: Uma coluna para cada `key_identifier` (ex: `CHAVE_1`, `CHAVE_2`)
 
+### 2.11 Busca nos resultados (`services/busca.py`)
+
+- **Onde:** todas as chaves (padrão), uma chave ou qualquer coluna das bases. As de nota vêm
+  primeiro na lista.
+- Uma coluna é procurada nas duas bases quando tem o mesmo título ou quando uma chave ou o mapeamento
+  liga as duas: "Nota Fiscal AA" também procura em "NotaFiscalAA".
+- O termo vale como digitado ou normalizado: `000123` acha `123`. Numa coluna monetária, `1.234,50`
+  acha o valor.
+- A chave exata vem primeiro, e as linhas de A e B do mesmo grupo ficam juntas.
+- Numa conciliação feita antes da fotografia existir, só as chaves.
+
 ---
 
 ## 3. Atribuição

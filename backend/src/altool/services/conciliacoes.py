@@ -17,6 +17,7 @@ import re
 import unicodedata
 
 from ..domain.avisos import ALERTA, Aviso
+from ..domain.chaves import normalizar_parte
 from ..engine.conciliacao import KeyDef
 from ..engine.data_store import DuckDBStore
 from ..engine.export_combined import (
@@ -27,7 +28,7 @@ from ..engine.export_combined import (
 )
 from ..engine.pipeline import CancelamentoConfig, EstornoConfig, run_conciliacao
 from ..metadata.store import MetadataStore
-from . import colunas_valor, verificacao, versoes
+from . import busca, colunas_valor, verificacao, versoes
 from .avisos import AvisosService
 from .configs import ConfigsService
 
@@ -220,26 +221,38 @@ class ConciliacaoService:
         if job is None:
             return None
         table = job.get("result_table_name") or f"conciliacao_result_{job_id}"
+        foto = json.loads(job["fotografia"]) if job.get("fotografia") else None
+        colunas = busca.colunas_pesquisaveis(foto, _pares_do_comparativo(foto)) if foto else {}
         with self._data.use() as con:
             if not _table_exists(con, table):
                 return {"page": page, "pageSize": page_size, "total": 0, "totalPages": 0,
-                        "data": [], "keys": []}
+                        "data": [], "keys": [], "searchColumns": []}
             cols = [d[0] for d in con.execute(f'SELECT * FROM "{table}" LIMIT 0').description]
-            where, params = _result_filter(status, search, search_column, cols)
+            keys = [c for c in cols if re.fullmatch(r"CHAVE_\d+", c)]
+            clauses, params = _filtro_de_status(status)
+            ordem, p_ordem = "row_id, origem", []
+            if search and search.strip():
+                sql, p = busca.filtro(con, search, search_column, chaves=keys, colunas=colunas,
+                                      foto=foto)
+                clauses.append(sql)
+                params += p
+                # A chave exata primeiro; e as linhas de A e B do mesmo grupo ficam juntas.
+                chaves = ", ".join(["chave_valor", *(f'"{k}"' for k in keys)])
+                ordem = f"COALESCE(? IN ({chaves}), false) DESC, COALESCE({chaves}), origem, row_id"
+                p_ordem = [normalizar_parte(search)]
+            where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
             total = con.execute(f'SELECT count(*) FROM "{table}"{where}', params).fetchone()[0]
             offset = (page - 1) * page_size
             recs = con.execute(
-                f'SELECT * FROM "{table}"{where} ORDER BY row_id LIMIT ? OFFSET ?',
-                params + [page_size, offset],
+                f'SELECT * FROM "{table}"{where} ORDER BY {ordem} LIMIT ? OFFSET ?',
+                [*params, *p_ordem, page_size, offset],
             ).fetchall()
             # `chave`: identificador da chave que casou a linha (nome do contrato da v1 e do ZIP).
             data = [{**(row := dict(zip(cols, r))), "chave": row["key_id"]} for r in recs]
-            import re
-            keys = [c for c in cols if re.fullmatch(r"CHAVE_\d+", c)]
         return {
             "page": page, "pageSize": page_size, "total": total,
             "totalPages": ceil(total / page_size) if page_size else 0,
-            "data": data, "keys": keys,
+            "data": data, "keys": keys, "searchColumns": busca.opcoes(keys, colunas),
         }
 
     # ------------------------------------------------------------------ export
@@ -506,17 +519,7 @@ def _table_exists(con: Any, table: str) -> bool:
     ).fetchone() is not None
 
 
-def _result_filter(
-    status: str | None, search: str | None, search_column: str | None, cols: list[str]
-) -> tuple[str, list[object]]:
-    clauses: list[str] = []
-    params: list[object] = []
+def _filtro_de_status(status: str | None) -> tuple[list[str], list[object]]:
     if status == "__NULL__":
-        clauses.append("status IS NULL")
-    elif status:
-        clauses.append("status = ?")
-        params.append(status)
-    if search and search_column and search_column in cols:
-        clauses.append(f'CAST("{search_column}" AS VARCHAR) ILIKE ?')
-        params.append(f"%{search}%")
-    return ((" WHERE " + " AND ".join(clauses)) if clauses else "", params)
+        return ["status IS NULL"], []
+    return (["status = ?"], [status]) if status else ([], [])

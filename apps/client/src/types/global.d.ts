@@ -154,8 +154,9 @@ declare global {
     }
 
     interface ConciliacaoResultRow {
-        id: number;
-        job_id: number;
+        origem: 'A' | 'B';
+        row_id: number;
+        chave_valor?: string | null; // preenchida quando a linha tem par
         chave?: string | null;
         status?: string | null;
         grupo?: string | null;
@@ -175,6 +176,11 @@ declare global {
         total: number;
         totalPages: number;
         data: T[];
+    }
+
+    interface ConciliacaoResultado extends PaginatedResult<ConciliacaoResultRow> {
+        keys: string[];
+        searchColumns: Array<{ id: string; label: string }>;
     }
 
     interface ExportInfo {
