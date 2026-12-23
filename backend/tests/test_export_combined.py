@@ -76,8 +76,8 @@ def test_base_a_headers_e_colunas_finais(tmp_path) -> None:  # type: ignore[no-u
                meta_a=meta_a, meta_b=meta_b, key_ids=["CHAVE_1"])
     ws = _load(out, "Base_A.xlsx")["Base_A"]
     headers = [c.value for c in ws[1]]
-    # Colunas originais de A + CHAVE (com espaço) + status/chave/grupo (fiel à v1).
-    assert headers == ["Conta", "Valor", "Data", "CHAVE 1", "status", "chave", "grupo"]
+    # Colunas originais de A + Chave_01 + status/chave/grupo (fiel à v1).
+    assert headers == ["Conta", "Valor", "Data", "Chave_01", "status", "chave", "grupo"]
     # 2 linhas de A + header.
     assert ws.max_row == 3
 

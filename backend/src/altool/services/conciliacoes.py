@@ -246,9 +246,9 @@ class ConciliacaoService:
                 "JOB_SEM_FOTOGRAFIA", ALERTA,
                 "Conciliação feita em versão anterior do app: o arquivo usa a base e a "
                 "configuração de hoje. Se elas mudaram, rode a conciliação de novo.", 1)])
-        meta_a, meta_b = self._sheet_meta(foto["base_a"]), self._sheet_meta(foto["base_b"])
+        meta_a = self._sheet_meta(foto["base_a"], foto["valor_a"])
+        meta_b = self._sheet_meta(foto["base_b"], foto["valor_b"])
         key_ids = [k["id"] for k in foto["chaves"]]
-        mapping_pairs = [(a, b) for a, b in foto["mapeamentos"]]
 
         table = job.get("result_table_name") or f"conciliacao_result_{job_id}"
         out_path = _export_dir() / f"{_safe_filename(job.get('nome'), job_id)}.zip"
@@ -257,7 +257,8 @@ class ConciliacaoService:
             with self._data.use() as con:
                 export_zip(
                     con, str(out_path), result_table=table, meta_a=meta_a, meta_b=meta_b,
-                    key_ids=key_ids, mapping_pairs=mapping_pairs, sheets=sheets,
+                    key_ids=key_ids, mapping_pairs=_pares_do_comparativo(foto), sheets=sheets,
+                    inverter=foto["inverter"],
                     progress=lambda code, pct: self._set_export(job_id, code, pct),
                 )
         except Exception:
@@ -325,11 +326,12 @@ class ConciliacaoService:
 
     def _colunas(self, base_id: object) -> list[dict[str, Any]]:
         rows = self._store.query_all(
-            "SELECT excel_name, sqlite_name, is_monetary FROM base_columns "
+            "SELECT excel_name, sqlite_name, is_monetary, derivada FROM base_columns "
             "WHERE base_id = ? ORDER BY col_index ASC", (base_id,),
         )
         return [
             {"nome": str(r["sqlite_name"]), "monetaria": bool(r["is_monetary"]),
+             "derivada": r["derivada"],
              "titulo": str(r["sqlite_name"] if r["excel_name"] is None else r["excel_name"])}
             for r in rows
         ]
@@ -340,12 +342,12 @@ class ConciliacaoService:
             raise ValueError(f"base {base_id} sem metadados de colunas")
         return {"id": int(base_id), "tabela": tabela, "colunas": colunas}
 
-    def _sheet_meta(self, base: dict[str, Any]) -> BaseSheetMeta:
+    def _sheet_meta(self, base: dict[str, Any], coluna_valor: str) -> BaseSheetMeta:
         """Colunas da fotografia. O formato monetário é o atual, para o usuário poder corrigir."""
         atuais = {c["nome"]: c["monetaria"] for c in self._colunas(base["id"])}
-        return BaseSheetMeta(table=base["tabela"], columns=[
+        return BaseSheetMeta(table=base["tabela"], coluna_valor=coluna_valor, columns=[
             SheetColumn(sqlite_name=c["nome"], header=c["titulo"],
-                        is_monetary=atuais.get(c["nome"], c["monetaria"]))
+                        is_monetary=bool(c.get("derivada")) or atuais.get(c["nome"], c["monetaria"]))
             for c in base["colunas"]
         ])
 
@@ -402,6 +404,16 @@ def _chaves(
             out.append({"id": kid, "a": cols_a, "b": cols_b, "valores": [
                 a in monetarias_a or b in monetarias_b for a, b in zip(cols_a, cols_b)]})
     return out
+
+
+def _pares_do_comparativo(foto: dict[str, Any]) -> list[tuple[str, str]]:
+    """Colunas ligadas no Comparativo, da maior prioridade à menor: chaves, `ABS` e `Inverter`,
+    e o mapeamento do usuário, que só acrescenta."""
+    chaves = [par for k in foto["chaves"] for par in zip(k["a"], k["b"])]
+    derivadas_b = {c["derivada"]: c["nome"] for c in foto["base_b"]["colunas"] if c.get("derivada")}
+    derivadas = [(c["nome"], derivadas_b[c["derivada"]]) for c in foto["base_a"]["colunas"]
+                 if c.get("derivada") in derivadas_b]
+    return [*chaves, *derivadas, *((a, b) for a, b in foto["mapeamentos"])]
 
 
 def _publico(job: dict[str, Any]) -> dict[str, Any]:

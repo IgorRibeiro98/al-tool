@@ -6,7 +6,7 @@
 
 > **Atenção.** O documento nasceu do código da v1 (Node). A referência hoje é a **conciliação
 > feita pelo contador**; onde ela diverge da v1, vale o que está aqui. As seções 1.5, 1.6, 1.6.1, 2.4 a
-> 2.8, 3.4, 3.5, 3.10, 4 e 5 descrevem o app atual (Python). As demais ainda descrevem a v1.
+> 2.8, 3.4, 3.5, 3.10, 4, 5 e 7 descrevem o app atual (Python). As demais ainda descrevem a v1.
 
 Este documento consolida todas as regras de negócio extraídas do código-fonte da API do AL-Tool, organizadas por domínio funcional.
 
@@ -466,45 +466,36 @@ const DEFAULT_VALIDATION_DAYS = 30;  // intervalo entre validações online
 
 ## 7. Exportação
 
-### 7.1 Formatos de Exportação
+### 7.1 Arquivos (`engine/export_combined.py`)
 
-| Formato | Conteúdo |
-|---------|----------|
-| `.xlsx` | Planilha única com resultados |
-| `.zip` | `Base_A.xlsx`, `Base_B.xlsx`, `Base_Comparativo.xlsx` |
+Um ZIP com as planilhas escolhidas pelo usuário:
 
-### 7.2 Estrutura do ZIP
+| Arquivo | Conteúdo | Cabeçalho | Linhas |
+|---------|----------|-----------|--------|
+| `Base_A.xlsx` | Base contábil | azul `#3C78D8` | `#E8F0FE` |
+| `Base_B.xlsx` | Base fiscal | cinza `#78909C` | brancas |
+| `Base_Comparativo.xlsx` | Base A sobre a Base B, com as colunas da A | azul | como na base de cada linha |
 
-```
-{nome_job}.zip
-├── Base_A.xlsx    # Base contábil com colunas status, chave, grupo
-├── Base_B.xlsx    # Base fiscal com colunas status, chave, grupo
-└── Base_Comparativo.xlsx  # Comparativo lado a lado
-```
+Depois das colunas da base vêm `Chave_01`, `Chave_02`…, `status`, `chave` e `grupo`. `chave` diz
+qual chave casou a linha, `Estorno c/` ou `NULL`.
 
-### 7.3 Formatação Monetária
+O Excel aceita 1.048.576 linhas por aba. Acima disso, o arquivo continua em `Resultado (2)`.
 
-```typescript
-// Colunas identificadas como monetárias
-numFmt = '#,##0.00'
+### 7.2 Valores
 
-// Normalização de valores string
-'12.345,67' → 12345.67  // Remove separador de milhar, troca vírgula por ponto
-```
+- A coluna de valor, `ABS`, `Inverter` e as marcadas como monetárias são números, `#,##0.00`.
+  Vazio vira 0,00; o que não é número sai com o texto original.
+- **Sinal da coluna de valor da Base B:** × −1 com "Inverter Sinal" desligado, original com ele
+  ligado. Assim **a soma do Comparativo é a diferença A − B**, e é zero no que conciliou. Uma
+  devolução continua com o sinal contrário ao das outras notas.
+- As demais colunas saem como texto, com datas em `dd/mm/aaaa` e `NULL` nos vazios. Nota e documento
+  não perdem zeros, e um texto iniciado por `=` não vira fórmula.
 
-### 7.4 Cores de Header
+### 7.3 Colunas do Comparativo
 
-| Base | Cor do Header | Formato ARGB |
-|------|---------------|--------------|
-| Base A (Contábil) | Azul | `FF3C78D8` |
-| Base B (Fiscal) | Cinza | `FF78909C` |
-
-### 7.5 Processamento de Exportação
-
-```typescript
-PARALLEL_BASE_EXPORT = true   // Exporta Base A e B em paralelo (se RAM > 2GB)
-ZIP_COMPRESSION_LEVEL = 6     // Nível de compressão (1-9)
-```
+Cada coluna da Base A recebe a correspondente da B, nesta ordem de prioridade: a de valor; as das
+chaves; `ABS` e `Inverter`; o mapeamento do usuário; as de mesmo nome. Sem correspondência, sai
+`NULL`, ou 0,00 nas numéricas.
 
 ---
 
@@ -841,6 +832,7 @@ const EXCLUDE_COLS = ['dest_row_id', 'orig_row_id', 'created_at', 'updated_at'];
 |------|--------|-----------|
 | 01/02/2026 | 1.0 | Versão inicial extraída do código-fonte |
 | 23/12/2026 | 1.1 | Valores, chaves, três passadas, estorno e cancelamento conforme o contador |
+| 23/12/2026 | 1.2 | Exportação: números, sinal da Base B, coluna chave e limite de linhas |
 
 ---
 

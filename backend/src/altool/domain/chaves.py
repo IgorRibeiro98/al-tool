@@ -17,6 +17,12 @@ DATA_BR = r"(0?[1-9]|[12]\d|3[01])[/.](0?[1-9]|1[0-2])[/.](\d{4})" + _HORA
 _ESPACOS = re.compile(r"[ \t\n\r\f\u00a0\u202f]+")
 
 
+def rotulo_chave(key_id: str) -> str:
+    """Como o usuário lê a chave: "CHAVE_1" → "Chave_01"."""
+    m = re.fullmatch(r"CHAVE_(\d+)", key_id)
+    return f"Chave_{int(m[1]):02d}" if m else key_id
+
+
 def normalizar_parte(texto: object, *, valor: bool = False) -> str | None:
     """Texto comparável, ou None se a parte está vazia (a chave inteira fica sem efeito).
 

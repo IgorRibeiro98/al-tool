@@ -43,6 +43,9 @@ class Cenario:
             wb = openpyxl.Workbook()
             for linha in linhas:
                 wb.active.append(linha)
+                for celula in wb.active[wb.active.max_row]:
+                    if celula.data_type == "f":  # "=1+1" é texto, não fórmula
+                        celula.data_type = "s"
             wb.save(path)
         else:
             buf = io.StringIO()
