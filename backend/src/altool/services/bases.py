@@ -245,7 +245,6 @@ class BasesService:
 
     def _apply_derived(self, base_id: int, table: str, source: str, op: str) -> str:
         target = f"{op.lower()}_{source}"
-        expr = _DERIVED_OPS[op]
         val = f"abs({numeric_sql(source)})" if op == "ABS" else f"-1 * {numeric_sql(source)}"
         with self._data.use() as con:
             cols = [d[0] for d in con.execute(f'SELECT * FROM "{table}" LIMIT 0').description]

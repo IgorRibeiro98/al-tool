@@ -9,7 +9,6 @@ separada; aqui fica o suficiente para resolver as chaves.
 from __future__ import annotations
 
 import json
-from math import ceil
 from typing import Any
 
 from ..metadata.store import MetadataStore
