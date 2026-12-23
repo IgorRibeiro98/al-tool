@@ -20,7 +20,9 @@ import duckdb
 import pyarrow as pa
 
 from ..domain.constants import (
+    CHAVE_ESTORNO,
     EPSILON,
+    GROUP_ESTORNO,
     GROUP_SEM_CHAVE,
     GROUP_VALOR_ILEGIVEL,
     LABEL_BASE_A_MAIOR,
@@ -186,7 +188,9 @@ def _gravar(
         va, vb = ("t.val", "0") if origem == "A" else ("0", "t.val")
         dif = "t.val" if origem == "A" else "-t.val"
         return (
-            f"SELECT '{origem}' AS origem, t.rid AS row_id, r.key_id, "
+            f"SELECT '{origem}' AS origem, t.rid AS row_id, "
+            f"CASE WHEN r.rid IS NULL AND t.grupo = '{GROUP_ESTORNO}' THEN '{CHAVE_ESTORNO}' "
+            f"ELSE r.key_id END AS key_id, "
             f"COALESCE(r.status, t.status, '{STATUS_NOT_FOUND}') AS status, "
             f"CASE WHEN r.rid IS NOT NULL THEN r.grupo WHEN t.status IS NOT NULL THEN t.grupo "
             f"WHEN {tem_chave} THEN '{LABEL_NOT_FOUND}' ELSE '{GROUP_SEM_CHAVE}' END AS grupo, "

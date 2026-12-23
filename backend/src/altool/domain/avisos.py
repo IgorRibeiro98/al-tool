@@ -21,6 +21,11 @@ class Aviso:
     exemplos: list[dict[str, object]] = field(default_factory=list)
 
 
+def reais(v: float) -> str:
+    """1234.5 → "1.234,50"."""
+    return f"{v:,.2f}".translate(str.maketrans(",.", ".,"))
+
+
 def numero(n: int) -> str:
     """Quantidade com ponto de milhar, para as mensagens."""
     return f"{n:,}".replace(",", ".")

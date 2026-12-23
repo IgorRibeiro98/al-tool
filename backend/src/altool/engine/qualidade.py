@@ -6,12 +6,8 @@ import json
 
 import duckdb
 
-from ..domain.avisos import ALERTA, ERRO, MAX_EXEMPLOS, Aviso, numero
+from ..domain.avisos import ALERTA, ERRO, MAX_EXEMPLOS, Aviso, numero, reais
 from ..domain.constants import GROUP_SEM_CHAVE, GROUP_VALOR_ILEGIVEL
-
-
-def _reais(v: float) -> str:
-    return f"{v:,.2f}".translate(str.maketrans(",.", ".,"))
 
 
 def _exemplos(
@@ -47,7 +43,7 @@ def avisos_do_resultado(
 
     def por_lado(grupo: str, *, soma: bool) -> str:
         return "; ".join(
-            f"Base {lado}: {numero(n)}" + (f" (soma {_reais(s)})" if soma else "")
+            f"Base {lado}: {numero(n)}" + (f" (soma {reais(s)})" if soma else "")
             for lado in "AB" for n, s in [contagem.get((grupo, lado), (0, 0.0))] if n
         )
 

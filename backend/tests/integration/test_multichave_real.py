@@ -7,7 +7,7 @@ import time
 import pytest
 
 from altool.engine.conciliacao import KeyDef
-from altool.engine.pipeline import CancelamentoConfig, run_conciliacao
+from altool.engine.pipeline import CancelamentoConfig, EstornoConfig, run_conciliacao
 from altool.engine.sql_chaves import chave_sql
 
 pytestmark = pytest.mark.integration
@@ -48,6 +48,13 @@ def test_ordem_das_chaves_nao_muda_a_base_a(real_con) -> None:  # type: ignore[n
             "SELECT grupo, count(*) FROM conciliacao_result WHERE origem='A' GROUP BY 1").fetchall()))
     assert contagens[0] == contagens[1]
     assert contagens[0]["Conciliado"] == 37676
+
+
+@pytest.mark.parametrize("colunas", [("estorno_c_", "n__doc_"), ("n__doc_", "estorno_c_")])
+def test_estorno_sem_par_fica_fora(real_con, colunas) -> None:  # type: ignore[no-untyped-def]
+    r = run_conciliacao(real_con, [KeyDef("N", ["nota_fiscal"], ["nota_fiscal"])],
+                        estorno=EstornoConfig(*colunas, "mont_emmi"), **VALOR)
+    assert (r.estorno_pares, r.estorno_docs) == (0, 20)
 
 
 def test_chave_com_data_encontra_par(real_con) -> None:  # type: ignore[no-untyped-def]

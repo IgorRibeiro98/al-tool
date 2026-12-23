@@ -37,6 +37,6 @@ def test_base_b_livro_grande_volume(real_con) -> None:  # type: ignore[no-untype
 
     # Normalização numérica: 'valor_cont_bil' tem vírgula decimal ("2790022,95").
     total = real_con.execute(
-        f'SELECT round(sum({valor_sql('valor_cont_bil')}), 2) FROM base_b'
+        f"SELECT round(sum({valor_sql('valor_cont_bil')}), 2) FROM base_b"
     ).fetchone()[0]
     assert total is not None and total > 0

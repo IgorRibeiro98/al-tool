@@ -26,7 +26,6 @@ from ..engine.export_combined import (
     normalize_sheets,
 )
 from ..engine.pipeline import CancelamentoConfig, EstornoConfig, run_conciliacao
-from ..engine.qualidade import avisos_do_resultado
 from ..metadata.store import MetadataStore
 from . import versoes
 from .avisos import AvisosService
@@ -85,7 +84,7 @@ class ConciliacaoService:
         e, c = foto["estorno"], foto["cancelamento"]
         result_table = f"conciliacao_result_{job_id}"
         with self._data.use() as con:
-            run_conciliacao(
+            feito = run_conciliacao(
                 con,
                 [KeyDef(k["id"], k["a"], k["b"], k["valores"]) for k in foto["chaves"]],
                 value_col_a=foto["valor_a"], value_col_b=foto["valor_b"],
@@ -95,9 +94,7 @@ class ConciliacaoService:
                 table_a=foto["base_a"]["tabela"], table_b=foto["base_b"]["tabela"],
                 result=result_table,
             )
-            avisos = avisos_do_resultado(
-                con, result_table, value_col_a=foto["valor_a"], value_col_b=foto["valor_b"])
-        self._avisos.registrar("conciliacao", job_id, avisos)
+        self._avisos.registrar("conciliacao", job_id, feito.avisos)
         with self._store.tx() as con:
             con.execute(
                 f"UPDATE {TABLE} SET pipeline_stage='done', pipeline_progress=100, "
@@ -129,10 +126,11 @@ class ConciliacaoService:
             "inverter": bool(config["inverter_sinal_fiscal"]),
             "limite": float(config["limite_diferenca_imaterial"] or 0),
             "estorno": e and {
-                "col_a": e["coluna_a"], "col_b": e["coluna_b"], "col_soma": e["coluna_soma"],
-                "limite_zero": float(e["limite_zero"] or 0)},
+                "col_a": e["coluna_a"], "col_b": e["coluna_b"],
+                "col_soma": e["coluna_soma"]},
             "cancelamento": c and {
-                "coluna": c["coluna_indicador"], "valor_cancelado": c["valor_cancelado"]},
+                "coluna": c["coluna_indicador"], "valor_cancelado": c["valor_cancelado"],
+                "valor_nao_cancelado": c["valor_nao_cancelado"]},
             "mapeamentos": self._mapping_pairs(
                 job["config_mapeamento_id"], base_a_id, base_b_id),
         }

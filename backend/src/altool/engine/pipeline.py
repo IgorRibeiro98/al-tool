@@ -1,151 +1,40 @@
-"""Pipeline de conciliação encadeado: Estorno(A) → Cancelamento(B) → Conciliação(A×B).
+"""Conciliação completa: Estorno (A) → Cancelamento (B) → Conciliação (A×B).
 
-Ordem fiel à v1 (integration.ts): NullsA → EstornoA → NullsB → CancelamentoB → ConciliaçãoAB.
-Aqui os **nulls (T52) são aplicados inline** em todo compute (ver nota em conciliacao._num /
-matching.compose_key), então as etapas que alteram a composição de linhas são estorno e
-cancelamento (ambas excluem linhas do A×B) seguidas da conciliação sobre o que sobrou.
-
-- Estorno: port fiel do algoritmo guloso O(n) de EstornoBaseAStep.ts (pareamento com estado).
-- Cancelamento: SQL (marca linhas da Base B cuja coluna indicadora == valor cancelado).
-
-Nota de performance do estorno: o pareamento é O(bucket²) DENTRO de cada chave (col_a/col_b).
-Assume cardinalidade razoável dessas colunas (números de documento). Uma coluna de baixa
-cardinalidade (ex.: todas as linhas com o mesmo valor) degrada para O(n²) — igual à v1.
+Estorno e cancelamento viram marcas: a linha já sai com o status e não entra nas chaves.
 """
 
 from __future__ import annotations
 
-import math
-from dataclasses import dataclass
-from typing import Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Sequence
 
 import duckdb
 
-from ..domain.constants import (
-    GROUP_ESTORNO,
-    SOMA_PRECISION,
-    STATUS_CONCILIADO,
-    STATUS_NAO_AVALIADO,
-)
-from ..domain.estorno import soma_to_key
-from ..domain.valores import ler_valor
-from .conciliacao import KeyDef, conciliar_multichave, distribuicao_status
-
-GROUP_DOC_ESTORNADOS = "Documentos estornados"
-GROUP_NF_CANCELADA = "NF Cancelada"
+from ..domain.avisos import ALERTA, INFO, MAX_EXEMPLOS, Aviso, numero, reais
+from ..domain.chaves import normalizar_parte
+from ..domain.constants import GROUP_ESTORNO, GROUP_NF_CANCELADA, STATUS_NAO_AVALIADO
+from ..domain.estorno import SEM_PAR, LinhaEstorno, marcar_estornos
+from .conciliacao import KeyDef, Marcas, conciliar_multichave, distribuicao_status
+from .qualidade import avisos_do_resultado
+from .sql_chaves import parte_sql
+from .sql_valores import ilegivel_sql, usa_ponto_milhar, valor_sql
 
 
 @dataclass(frozen=True)
 class EstornoConfig:
-    col_a: str  # coluna de agrupamento A (ex.: documento)
-    col_b: str  # coluna de agrupamento B (ex.: referência de estorno)
-    col_soma: str  # coluna de valor
-    limite_zero: float = 0.0
+    """`col_a`/`col_b`: "Estorno c/" e número do documento, em qualquer ordem."""
+
+    col_a: str
+    col_b: str
+    col_soma: str
 
 
 @dataclass(frozen=True)
 class CancelamentoConfig:
     coluna: str
-    valor_cancelado: str = "S"
+    valor_cancelado: str = "S"  # aceita vários, separados por vírgula: "S, Sim"
+    valor_nao_cancelado: str = "N"
 
-
-# ------------------------------------------------------------------ estorno
-
-class _Entry:
-    __slots__ = ("id", "soma", "paired")
-
-    def __init__(self, id_: int, soma: float) -> None:
-        self.id = id_
-        self.soma = soma
-        self.paired = False
-
-
-def _match_pairs(
-    list_a: list[_Entry], list_b: list[_Entry], limite_zero: float
-) -> list[tuple[int, int]]:
-    """Port fiel de matchPairsOptimized (EstornoBaseAStep.ts:123-176)."""
-    b_by_soma: dict[int, list[_Entry]] = {}
-    for b in list_b:
-        b_by_soma.setdefault(soma_to_key(b.soma), []).append(b)
-
-    key_tol = math.ceil(limite_zero * SOMA_PRECISION) + 1
-    pairs: list[tuple[int, int]] = []
-    for a in list_a:
-        if a.paired:
-            continue
-        target_key = soma_to_key(-a.soma)
-        found = False
-        k = target_key - key_tol
-        while k <= target_key + key_tol and not found:
-            for b in b_by_soma.get(k, []):
-                if b.paired or a.id == b.id:
-                    continue
-                if abs(a.soma + b.soma) <= limite_zero:
-                    a.paired = b.paired = True
-                    pairs.append((a.id, b.id))
-                    found = True
-                    break
-            k += 1
-    return pairs
-
-
-def estorno_marks(
-    rows: Iterable[tuple[int, object, object, object]], cfg: EstornoConfig
-) -> dict[int, tuple[str, str]]:
-    """Marca linhas da Base A. rows = (row_id, val_col_a, val_col_b, val_col_soma).
-
-    Retorna {row_id: (status, grupo)}. Pareados → Conciliado_Estorno (vencem);
-    não-pareados em chaves com contraparte → Documentos estornados.
-    Port fiel de EstornoBaseAStep.execute (:287-344).
-    """
-    map_a: dict[str, list[_Entry]] = {}
-    map_b: dict[str, list[_Entry]] = {}
-    for row_id, va, vb, vs in rows:
-        key_a = "" if va is None else str(va)
-        key_b = "" if vb is None else str(vb)
-        soma = ler_valor(vs) or 0.0
-        if key_a:  # v1: `if (keyA)` — string vazia é falsy → pulada
-            map_a.setdefault(key_a, []).append(_Entry(row_id, soma))
-        if key_b:
-            map_b.setdefault(key_b, []).append(_Entry(row_id, soma))
-
-    paired_ids: set[int] = set()
-    unpaired_ids: set[int] = set()
-    for key, list_a in map_a.items():
-        list_b = map_b.get(key)
-        if not list_b:
-            continue
-        for a_id, b_id in _match_pairs(list_a, list_b, cfg.limite_zero):
-            paired_ids.add(a_id)
-            paired_ids.add(b_id)
-        for e in list_a:
-            if not e.paired:
-                unpaired_ids.add(e.id)
-        for e in list_b:
-            if not e.paired:
-                unpaired_ids.add(e.id)
-
-    marks: dict[int, tuple[str, str]] = {}
-    for rid in unpaired_ids:
-        marks[rid] = (STATUS_NAO_AVALIADO, GROUP_DOC_ESTORNADOS)
-    for rid in paired_ids:  # pareamento vence
-        marks[rid] = (STATUS_CONCILIADO, GROUP_ESTORNO)
-    return marks
-
-
-# -------------------------------------------------------------- cancelamento
-
-def cancelamento_marks_dict(
-    con: duckdb.DuckDBPyConnection, cfg: CancelamentoConfig, *, table_b: str
-) -> dict[int, tuple[str, str]]:
-    """Row ids das NFs canceladas → (04_Não Avaliado, NF Cancelada)."""
-    rows = con.execute(
-        f'SELECT rowid FROM "{table_b}" WHERE "{cfg.coluna}" = ?', [cfg.valor_cancelado]
-    ).fetchall()
-    return {r[0]: (STATUS_NAO_AVALIADO, GROUP_NF_CANCELADA) for r in rows}
-
-
-# ---------------------------------------------------------------- orquestração
 
 @dataclass(frozen=True)
 class ConciliacaoResult:
@@ -154,7 +43,99 @@ class ConciliacaoResult:
     estorno_docs: int
     canceladas: int
     distribuicao: dict[str, int]  # por status
+    avisos: list[Aviso] = field(default_factory=list)
 
+
+# ------------------------------------------------------------------ estorno
+
+def _documento_sql(ref: str) -> str:
+    return f"NULLIF({parte_sql(ref)}, '0')"
+
+
+def coluna_de_referencia(
+    con: duckdb.DuckDBPyConnection, tabela: str, col_a: str, col_b: str
+) -> tuple[str, str]:
+    """(referência, documento). "Estorno c/" é a menos preenchida; empate mantém `col_a`."""
+    n_a, n_b = con.execute(
+        f"""SELECT count({_documento_sql(f'"{col_a}"')}), count({_documento_sql(f'"{col_b}"')}) """
+        f'FROM "{tabela}"'
+    ).fetchone() or (0, 0)
+    return (col_b, col_a) if n_b < n_a else (col_a, col_b)
+
+
+def marcas_de_estorno(
+    con: duckdb.DuckDBPyConnection, cfg: EstornoConfig, tabela: str
+) -> tuple[Marcas, list[Aviso]]:
+    ref, doc = coluna_de_referencia(con, tabela, cfg.col_a, cfg.col_b)
+    q = f'"{cfg.col_soma}"'
+    pm = usa_ponto_milhar(con, tabela, cfg.col_soma)
+    # Só as linhas envolvidas: citam alguém ou são citadas. Valor ilegível fica fora da soma.
+    linhas = [LinhaEstorno(*r) for r in con.execute(
+        f"""WITH t AS (SELECT rowid AS id, {_documento_sql(f'"{ref}"')} AS ref, """
+        f"""{_documento_sql(f'"{doc}"')} AS doc, """
+        f"CAST(round(COALESCE({valor_sql(q, ponto_milhar=pm)}, 0) * 100) AS BIGINT) AS centavos "
+        f'FROM "{tabela}" WHERE NOT {ilegivel_sql(q, ponto_milhar=pm)}) '
+        "SELECT id, ref, doc, centavos FROM t "
+        "WHERE ref IS NOT NULL OR doc IN (SELECT ref FROM t WHERE ref IS NOT NULL) ORDER BY id"
+    ).fetchall()]
+    marcas = marcar_estornos(linhas)
+    sobras = [ln for ln in linhas if marcas.get(ln.id) == SEM_PAR]
+    if not sobras:
+        return marcas, []
+    soma = reais(sum(ln.centavos for ln in sobras) / 100)
+    return marcas, [Aviso(
+        "ESTORNO_SEM_PAR", ALERTA,
+        f'{numero(len(sobras))} linha(s) com "Estorno c/" preenchido não têm um par que zere '
+        f"(soma {soma}). Ficaram fora da conciliação.", len(sobras),
+        [{"documento": ln.documento, "estorno com": ln.estorno_com,
+          "valor": reais(ln.centavos / 100)} for ln in sobras[:MAX_EXEMPLOS]])]
+
+
+# -------------------------------------------------------------- cancelamento
+
+def _valores(texto: str | None) -> list[str]:
+    return [v for p in (texto or "").split(",") if (v := normalizar_parte(p)) is not None]
+
+
+def indicador_sql(ref: str, valores: str | None) -> tuple[str, list[str]]:
+    """Condição "o indicador é um destes valores", sem ligar para espaço nem maiúscula."""
+    lista = _valores(valores)
+    if not lista:
+        return "false", []
+    return f"COALESCE({parte_sql(ref)} IN ({', '.join('?' * len(lista))}), false)", list(lista)
+
+
+def marcas_de_cancelamento(
+    con: duckdb.DuckDBPyConnection, cfg: CancelamentoConfig, tabela: str
+) -> tuple[Marcas, list[Aviso]]:
+    ref = f'"{cfg.coluna}"'
+    sim, p_sim = indicador_sql(ref, cfg.valor_cancelado)
+    nao, p_nao = indicador_sql(ref, cfg.valor_nao_cancelado)
+    marca = (STATUS_NAO_AVALIADO, GROUP_NF_CANCELADA)
+    marcas = {
+        int(r[0]): marca
+        for r in con.execute(f'SELECT rowid FROM "{tabela}" WHERE {sim}', p_sim).fetchall()
+    }
+    avisos: list[Aviso] = []
+    outros = con.execute(
+        f'SELECT {parte_sql(ref)} AS v, count(*) FROM "{tabela}" '
+        f"WHERE {parte_sql(ref)} IS NOT NULL AND NOT {sim} AND NOT {nao} GROUP BY 1 ORDER BY 2 DESC, 1",
+        [*p_sim, *p_nao],
+    ).fetchall()
+    if outros:
+        n = sum(r[1] for r in outros)
+        avisos.append(Aviso(
+            "INDICADOR_DESCONHECIDO", ALERTA,
+            f"{numero(n)} linha(s) da Base B têm um indicador de cancelamento que não está na "
+            "configuração. Elas entraram na conciliação.", n,
+            [{"valor": v, "linhas": q} for v, q in outros[:MAX_EXEMPLOS]]))
+    if not marcas:
+        avisos.append(Aviso(
+            "NENHUMA_CANCELADA", INFO, "Nenhuma nota cancelada foi encontrada na Base B.", 0))
+    return marcas, avisos
+
+
+# ---------------------------------------------------------------- orquestração
 
 def run_conciliacao(
     con: duckdb.DuckDBPyConnection,
@@ -170,35 +151,29 @@ def run_conciliacao(
     table_b: str = "base_b",
     result: str = "conciliacao_result",
 ) -> ConciliacaoResult:
-    """Pipeline completo → resultado NÍVEL-LINHA com multi-chave priorizada.
-
-    Estorno(A) e Cancelamento(B) entram como marcas pré-casadas; a conciliação
-    multi-chave roda sobre o remanescente. É a saída que alimenta export/API.
-    """
-    marks_a: dict[int, tuple[str, str]] = {}
-    estorno_pares = estorno_docs = 0
+    """Resultado nível-linha em `result`, mais as contagens e os avisos."""
+    avisos: list[Aviso] = []
+    marks_a: Marcas = {}
     if estorno is not None:
-        rows = con.execute(
-            f'SELECT rowid, "{estorno.col_a}", "{estorno.col_b}", "{estorno.col_soma}" '
-            f'FROM "{table_a}"'
-        ).fetchall()
-        marks_a = estorno_marks(rows, estorno)
-        estorno_pares = sum(1 for v in marks_a.values() if v[1] == GROUP_ESTORNO)
-        estorno_docs = sum(1 for v in marks_a.values() if v[1] == GROUP_DOC_ESTORNADOS)
-
-    marks_b: dict[int, tuple[str, str]] = {}
+        marks_a, novos = marcas_de_estorno(con, estorno, table_a)
+        avisos += novos
+    marks_b: Marcas = {}
     if cancelamento is not None:
-        marks_b = cancelamento_marks_dict(con, cancelamento, table_b=table_b)
+        marks_b, novos = marcas_de_cancelamento(con, cancelamento, table_b)
+        avisos += novos
+    else:
+        avisos.append(Aviso(
+            "SEM_CANCELAMENTO", ALERTA,
+            "Esta conciliação rodou sem regra de notas canceladas.", 0))
 
     linhas = conciliar_multichave(
         con, keys, value_col_a=value_col_a, value_col_b=value_col_b,
         inverter=inverter, limite=limite, table_a=table_a, table_b=table_b,
         marks_a=marks_a, marks_b=marks_b, result=result,
     )
+    avisos += avisos_do_resultado(con, result, value_col_a=value_col_a, value_col_b=value_col_b)
+    pares = sum(1 for _, grupo in marks_a.values() if grupo == GROUP_ESTORNO)
     return ConciliacaoResult(
-        linhas=linhas,
-        estorno_pares=estorno_pares,
-        estorno_docs=estorno_docs,
-        canceladas=len(marks_b),
-        distribuicao=distribuicao_status(con, result),
+        linhas=linhas, estorno_pares=pares, estorno_docs=len(marks_a) - pares,
+        canceladas=len(marks_b), distribuicao=distribuicao_status(con, result), avisos=avisos,
     )

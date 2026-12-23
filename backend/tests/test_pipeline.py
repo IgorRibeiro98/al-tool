@@ -14,8 +14,6 @@ from altool.engine.conciliacao import KeyDef
 from altool.engine.pipeline import (
     CancelamentoConfig,
     EstornoConfig,
-    GROUP_DOC_ESTORNADOS,
-    estorno_marks,
     run_conciliacao,
 )
 
@@ -66,29 +64,47 @@ def test_pipeline_completo() -> None:
     ]
 
 
-def test_estorno_documentos_nao_pareados() -> None:
-    # Mesma chave nos dois lados, mas somas não anulam → ambos viram Documentos estornados.
-    marks = estorno_marks(
-        rows=[
-            (0, "D1", "", "1000"),
-            (1, "", "D1", "-700"),  # não anula 1000
-        ],
-        cfg=EstornoConfig(col_a="doc", col_b="ref", col_soma="valor"),
-    )
-    assert marks[0] == (STATUS_NAO_AVALIADO, GROUP_DOC_ESTORNADOS)
-    assert marks[1] == (STATUS_NAO_AVALIADO, GROUP_DOC_ESTORNADOS)
-
-
-def test_estorno_com_limite_zero() -> None:
-    # limite_zero tolera pequena diferença: 1000 e -1000.4 anulam se limite_zero>=0.4.
-    marks = estorno_marks(
-        rows=[(0, "D1", "", "1000"), (1, "", "D1", "-1000.4")],
-        cfg=EstornoConfig(col_a="doc", col_b="ref", col_soma="valor", limite_zero=0.5),
-    )
-    assert marks[0] == (STATUS_CONCILIADO, GROUP_ESTORNO)
-    assert marks[1] == (STATUS_CONCILIADO, GROUP_ESTORNO)
-
-
 def test_sem_config_opcional_roda_so_conciliacao() -> None:
     r = run_conciliacao(_con(), KEYS, **VALOR)
     assert (r.linhas, r.estorno_pares, r.canceladas) == (7, 0, 0)
+
+
+# ------------------------------------------------------------------ cancelamento
+def _canceladas(indicadores: list, cancelado: str = "S", nao_cancelado: str = "N"):  # type: ignore[no-untyped-def]
+    con = duckdb.connect()
+    con.execute("CREATE TABLE base_a(chave VARCHAR, valor VARCHAR)")
+    con.execute("CREATE TABLE base_b(chave VARCHAR, indicador VARCHAR, valor VARCHAR)")
+    con.executemany("INSERT INTO base_b VALUES ('K', ?, '1')", [(x,) for x in indicadores])
+    r = run_conciliacao(con, KEYS, **VALOR,
+                        cancelamento=CancelamentoConfig("indicador", cancelado, nao_cancelado))
+    linhas = [x[0] for x in con.execute(
+        "SELECT row_id FROM conciliacao_result WHERE grupo = 'NF Cancelada' ORDER BY 1").fetchall()]
+    return linhas, {a.codigo: a for a in r.avisos}
+
+
+def test_variacoes_de_cancelado() -> None:
+    linhas, avisos = _canceladas(["S", "s", " S ", "S       ", "SIM", "N", "n       ", "", None], "S, Sim")
+    assert linhas == [0, 1, 2, 3, 4]
+    assert "INDICADOR_DESCONHECIDO" not in avisos and "NENHUMA_CANCELADA" not in avisos
+
+
+def test_valor_com_aspas() -> None:
+    assert _canceladas(["S'", "S"], "S'")[0] == [0]
+
+
+def test_indicador_numerico_e_logico() -> None:
+    assert _canceladas(["1", "0"], "1", "0")[0] == [0]
+    assert _canceladas(["TRUE", "FALSE"], "true", "false")[0] == [0]
+
+
+def test_indicador_desconhecido_avisa_e_continua() -> None:
+    linhas, avisos = _canceladas(["X", "X", "Z", "N", ""])
+    assert linhas == []
+    a = avisos["INDICADOR_DESCONHECIDO"]
+    assert (a.severidade, a.quantidade) == ("alerta", 3)
+    assert a.exemplos == [{"valor": "X", "linhas": 2}, {"valor": "Z", "linhas": 1}]
+    assert avisos["NENHUMA_CANCELADA"].severidade == "info"
+
+
+def test_sem_regra_de_cancelamento_avisa() -> None:
+    assert "SEM_CANCELAMENTO" in {a.codigo for a in run_conciliacao(_con(), KEYS, **VALOR).avisos}
