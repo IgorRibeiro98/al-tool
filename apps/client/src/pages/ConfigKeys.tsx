@@ -2,31 +2,22 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Plus, Pencil, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { FC } from 'react';
-import { useWatch } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import PageSkeletonWrapper from '@/components/PageSkeletonWrapper';
+import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog';
 import * as React from 'react';
-import { useForm } from 'react-hook-form';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Form, FormItem, FormLabel, FormControl } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
-import { fetchBaseSubtypes, fetchBases, getBaseColumns } from '@/services/baseService';
 import { fetchKeys, createKey, updateKey, deleteKey } from '@/services/keysService';
-import type { KeyItem as KeyItemType, Base, BaseColumn } from '@/types/keys';
+import { useBasesQuery, useBaseColumnsQuery } from '@/hooks/useBases';
+import type { KeyItem as KeyItemType, BaseColumn } from '@/types/keys';
 
 type KeyItem = KeyItemType;
 
@@ -61,147 +52,114 @@ const KeyRow = React.memo(KeyRowInner);
 
 const ConfigKeys: FC = () => {
     const navigate = useNavigate();
+    const queryClient = useQueryClient();
 
-    const [items, setItems] = useState<KeyItem[]>([]);
-    const [loading, setLoading] = useState(true);
+    const keysQuery = useQuery<KeyItem[]>({
+        queryKey: ['keys'],
+        queryFn: async () => {
+            const res = await fetchKeys();
+            return res.data.data ?? [];
+        },
+    });
+    const items = useMemo(() => keysQuery.data ?? [], [keysQuery.data]);
+
+    const basesQuery = useBasesQuery();
+    const bases = useMemo(() => basesQuery.data ?? [], [basesQuery.data]);
+
     const [deletePending, setDeletePending] = useState<number | null>(null);
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
     // dialog/form state
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<KeyItem | null>(null);
-
-    const [subtypes, setSubtypes] = useState<{ id: number; name: string }[]>([]);
-    const [bases, setBases] = useState<Base[]>([]);
     const [selectedBaseId, setSelectedBaseId] = useState<number | null>(null);
-    const [baseColumnsItems, setBaseColumnsItems] = useState<BaseColumn[]>([]);
+    // colunas exibidas quando a chave em edição não tem base associada
+    const [fallbackColumns, setFallbackColumns] = useState<BaseColumn[]>([]);
     const [colsSelectOpen, setColsSelectOpen] = useState(false);
-    const baseColsCache = useRef(new Map<number, BaseColumn[]>());
 
-    useEffect(() => {
-        let mounted = true;
-        (async () => {
-            if (!selectedBaseId) {
-                setBaseColumnsItems([]);
-                return;
-            }
-            if (baseColsCache.current.has(selectedBaseId)) {
-                setBaseColumnsItems(baseColsCache.current.get(selectedBaseId)!);
-                return;
-            }
-            try {
-                const r = await getBaseColumns(selectedBaseId);
-                if (!mounted) return;
-                const cols = (r.data.data ?? []).map((c: any) => ({ sqlite_name: String(c.sqlite_name), excel_name: (c.excel_name ?? c.sqlite_name) }));
-                const filtered = cols.filter((x: any) => x.sqlite_name);
-                baseColsCache.current.set(selectedBaseId, filtered);
-                setBaseColumnsItems(filtered);
-            } catch (e) {
-                if (!mounted) return;
-                setBaseColumnsItems([]);
-            }
-        })();
-        return () => { mounted = false; };
-    }, [selectedBaseId]);
+    const baseColumnsQuery = useBaseColumnsQuery(selectedBaseId);
+    const baseColumnsItems = useMemo<BaseColumn[]>(() => {
+        if (!selectedBaseId) return fallbackColumns;
+        return (baseColumnsQuery.data ?? [])
+            .map((c) => ({ sqlite_name: String(c.sqlite_name), excel_name: c.excel_name ?? c.sqlite_name }))
+            .filter((x) => x.sqlite_name);
+    }, [selectedBaseId, fallbackColumns, baseColumnsQuery.data]);
 
     const form = useForm<KeyItem>({ defaultValues: { nome: '', descricao: '', base_id: undefined, base_tipo: 'CONTABIL', base_subtipo: null, columns: [] } });
     const watchedColumns = useWatch({ control: form.control, name: 'columns' }) as string[] | undefined;
-    const [saving, setSaving] = useState(false);
 
-    const load = useCallback(async () => {
-        setLoading(true);
-        try {
-            const [keysRes, subRes, basesRes] = await Promise.all([fetchKeys(), fetchBaseSubtypes(), fetchBases()]);
-            const rows = keysRes.data.data ?? [];
-            setItems(rows as KeyItem[]);
-            const subs = (subRes.data?.data ?? []) as any[];
-            setSubtypes(subs.map(s => ({ id: s.id, name: s.name })));
-            const baseRows = basesRes.data?.data ?? [];
-            setBases(baseRows);
-        } catch (err) {
-            // eslint-disable-next-line no-console
-            console.error(`${SCOPE} - failed to load`, err);
-            toast.error('Falha ao carregar chaves');
-        } finally {
-            setLoading(false);
-        }
-    }, []);
+    const openCreateDialog = useCallback(() => {
+        setEditing(null);
+        form.reset({ nome: '', descricao: '', base_tipo: null, base_subtipo: null, base_id: undefined, columns: [] });
+        setSelectedBaseId(null);
+        setFallbackColumns([]);
+        setDialogOpen(true);
+    }, [form]);
 
-    useEffect(() => { load(); }, [load]);
-
-    const openCreateDialog = useCallback(() => { setEditing(null); form.reset({ nome: '', descricao: '', base_tipo: null, base_subtipo: null, base_id: undefined, columns: [] }); setSelectedBaseId(null); setBaseColumnsItems([]); setDialogOpen(true); }, [form]);
     const openEditDialog = useCallback((it: KeyItem) => {
         setEditing(it);
-        // try to find a base that matches tipo/subtipo
-        const match = bases.find(b => (b.tipo === it.base_tipo) && (String(b.subtype || '') === String(it.base_subtipo || '')));
+        // prefer the stored base_id; fallback: find a base that matches tipo/subtipo
+        const matchById = it.base_id ? bases.find((b) => Number(b.id) === Number(it.base_id)) : undefined;
+        const match = matchById ?? bases.find((b) => (b.tipo === it.base_tipo) && (String(b.subtype || '') === String(it.base_subtipo || '')));
         const baseId = match ? match.id : undefined;
         form.reset({ nome: it.nome, descricao: it.descricao ?? '', base_tipo: it.base_tipo ?? null, base_subtipo: it.base_subtipo ?? null, base_id: baseId, columns: it.columns ?? [] });
         setSelectedBaseId(baseId ?? null);
-        // columns will be loaded by the effect that watches `selectedBaseId`
-        if (!baseId) setBaseColumnsItems((it.columns ?? []).map((c: any) => ({ sqlite_name: String(c), excel_name: String(c) })));
+        // sem base associada: exibe as próprias colunas da chave
+        setFallbackColumns(baseId ? [] : (it.columns ?? []).map((c) => ({ sqlite_name: String(c), excel_name: String(c) })));
         setDialogOpen(true);
     }, [form, bases]);
 
-    const handleSubmit = useCallback(async (values: KeyItem) => {
-        setSaving(true);
-        try {
-            // Validate that a base is selected and all columns belong to that base
-            if (!selectedBaseId) {
-                toast.error('Selecione uma base antes de salvar a chave');
-                return;
-            }
-            const cols = Array.isArray(values.columns) ? values.columns : [];
-            const invalid = cols.some((c) => !baseColumnsItems.some((b) => b.sqlite_name === c));
-            if (invalid) {
-                toast.error('Todas as colunas devem pertencer à base selecionada');
-                return;
-            }
-
-            if (editing && editing.id) {
-                const resp = await updateKey(editing.id, values);
-                const updated = resp.data?.data ?? resp.data;
-                if (updated) setItems((cur) => cur.map((c) => (c.id === updated.id ? updated : c)));
-                toast.success('Chave atualizada');
-            } else {
-                const resp = await createKey(values);
-                const created = resp.data?.data ?? resp.data;
-                if (created) setItems((cur) => [created, ...cur]);
-                toast.success('Chave criada');
-            }
+    const saveMutation = useMutation({
+        mutationFn: (values: KeyItem) => (editing && editing.id ? updateKey(editing.id, values) : createKey(values)),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['keys'] });
+            toast.success(editing && editing.id ? 'Chave atualizada' : 'Chave criada');
             setDialogOpen(false);
-        } catch (err) {
-            // eslint-disable-next-line no-console
+        },
+        onError: (err) => {
             console.error(`${SCOPE} - save failed`, err);
             toast.error('Falha ao salvar chave');
-        } finally {
-            setSaving(false);
+        },
+    });
+
+    const handleSubmit = useCallback((values: KeyItem) => {
+        // Validate that a base is selected and all columns belong to that base
+        if (!selectedBaseId) {
+            toast.error('Selecione uma base antes de salvar a chave');
+            return;
         }
-    }, [editing, selectedBaseId, baseColumnsItems]);
+        const cols = Array.isArray(values.columns) ? values.columns : [];
+        const invalid = cols.some((c) => !baseColumnsItems.some((b) => b.sqlite_name === c));
+        if (invalid) {
+            toast.error('Todas as colunas devem pertencer à base selecionada');
+            return;
+        }
+        saveMutation.mutate(values);
+    }, [selectedBaseId, baseColumnsItems, saveMutation]);
+
+    const deleteMutation = useMutation({
+        mutationFn: (id: number) => deleteKey(id),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['keys'] });
+            toast.success('Chave removida');
+        },
+        onError: (err) => {
+            console.error(`${SCOPE} - delete failed`, err);
+            toast.error('Falha ao remover chave');
+        },
+        onSettled: () => {
+            setDeletePending(null);
+            setDeleteDialogOpen(false);
+        },
+    });
 
     const requestDelete = useCallback((id?: number) => {
         setDeletePending(id ?? null);
         setDeleteDialogOpen(true);
     }, []);
 
-    const confirmDelete = useCallback(async () => {
-        const id = deletePending;
-        if (!id) return;
-        try {
-            await deleteKey(id);
-            setItems((cur) => cur.filter((c) => c.id !== id));
-            toast.success('Chave removida');
-        } catch (err) {
-            // eslint-disable-next-line no-console
-            console.error(`${SCOPE} - delete failed`, err);
-            toast.error('Falha ao remover chave');
-        } finally {
-            setDeletePending(null);
-            setDeleteDialogOpen(false);
-        }
-    }, [deletePending]);
-
     return (
-        <PageSkeletonWrapper loading={loading}>
+        <PageSkeletonWrapper loading={keysQuery.isLoading}>
             <div className="space-y-6">
                 <div className="flex items-center justify-between">
                     <div>
@@ -210,7 +168,7 @@ const ConfigKeys: FC = () => {
                     </div>
                     <div className="flex items-center gap-2">
                         <Button onClick={openCreateDialog}><Plus className="mr-2 h-4 w-4" /> Nova Chave</Button>
-                        <Button variant="outline" onClick={() => navigate('/configs')}>Voltar</Button>
+                        <Button variant="outline" onClick={() => navigate(-1)}>Voltar</Button>
                     </div>
                 </div>
 
@@ -220,35 +178,32 @@ const ConfigKeys: FC = () => {
                     </CardHeader>
                     <CardContent>
                         <div className="space-y-2">
-                            {items.map((it) => (
-                                <KeyRow key={it.id} item={it} onEdit={openEditDialog} onRequestDelete={requestDelete} />
-                            ))}
-                            {!items.length && !loading && <div className="text-sm text-muted-foreground">Nenhuma chave cadastrada</div>}
+                            {keysQuery.isError ? (
+                                <div className="text-sm text-muted-foreground">Falha ao carregar chaves</div>
+                            ) : (
+                                <>
+                                    {items.map((it) => (
+                                        <KeyRow key={it.id} item={it} onEdit={openEditDialog} onRequestDelete={requestDelete} />
+                                    ))}
+                                    {!items.length && <div className="text-sm text-muted-foreground">Nenhuma chave cadastrada</div>}
+                                </>
+                            )}
                         </div>
                     </CardContent>
                 </Card>
 
-                <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-                    <AlertDialogContent>
-                        <AlertDialogHeader>
-                            <AlertDialogTitle>Confirmação de Exclusão</AlertDialogTitle>
-                            <AlertDialogDescription>
-                                Deseja realmente deletar esta chave? Esta ação não pode ser desfeita.
-                            </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                            <AlertDialogCancel
-                                onClick={() => {
-                                    setDeleteDialogOpen(false);
-                                    setDeletePending(null);
-                                }}
-                            >
-                                Cancelar
-                            </AlertDialogCancel>
-                            <AlertDialogAction onClick={confirmDelete}>Excluir</AlertDialogAction>
-                        </AlertDialogFooter>
-                    </AlertDialogContent>
-                </AlertDialog>
+                <ConfirmDeleteDialog
+                    open={deleteDialogOpen}
+                    onOpenChange={(open) => {
+                        setDeleteDialogOpen(open);
+                        if (!open) setDeletePending(null);
+                    }}
+                    onConfirm={() => {
+                        if (deletePending != null) deleteMutation.mutate(deletePending);
+                    }}
+                    deleting={deleteMutation.isPending}
+                    description="Deseja realmente deletar esta chave? Esta ação não pode ser desfeita."
+                />
 
                 {/* Create/Edit dialog */}
                 <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
@@ -264,6 +219,9 @@ const ConfigKeys: FC = () => {
                                     <FormControl>
                                         <Input {...form.register('nome', { required: true })} placeholder="Nome da chave" />
                                     </FormControl>
+                                    {form.formState.errors.nome && (
+                                        <p className="text-sm font-medium text-destructive">Nome é obrigatório</p>
+                                    )}
                                 </FormItem>
 
                                 <FormItem>
@@ -280,9 +238,10 @@ const ConfigKeys: FC = () => {
                                             const id = v === '__NONE__' ? undefined : Number(v);
                                             const normalized = id === undefined ? undefined : Number(id);
                                             setSelectedBaseId(normalized ?? null);
+                                            setFallbackColumns([]);
                                             form.setValue('base_id', normalized);
                                             if (normalized) {
-                                                const b = bases.find(x => x.id === normalized);
+                                                const b = bases.find((x) => x.id === normalized);
                                                 if (b) {
                                                     form.setValue('base_tipo', b.tipo);
                                                     form.setValue('base_subtipo', b.subtype || null);
@@ -335,7 +294,7 @@ const ConfigKeys: FC = () => {
                                                                     <SelectItem
                                                                         key={col.sqlite_name}
                                                                         value={col.sqlite_name}
-                                                                        onMouseDown={(e: any) => {
+                                                                        onMouseDown={(e: React.MouseEvent) => {
                                                                                 // prevent the Radix select from performing the single-select behavior
                                                                                 e.preventDefault();
                                                                                 e.stopPropagation();
@@ -364,7 +323,7 @@ const ConfigKeys: FC = () => {
                                 <DialogFooter>
                                     <div className="flex gap-2">
                                         <Button variant="outline" type="button" onClick={() => setDialogOpen(false)}>Cancelar</Button>
-                                        <Button type="submit" disabled={saving}>{saving ? 'Salvando...' : 'Salvar'}</Button>
+                                        <Button type="submit" disabled={saveMutation.isPending}>{saveMutation.isPending ? 'Salvando...' : 'Salvar'}</Button>
                                     </div>
                                 </DialogFooter>
                             </form>

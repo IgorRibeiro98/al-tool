@@ -3,13 +3,13 @@ import type { FC } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Plus, RefreshCw, Eye, Trash2, ArrowRightLeft, Loader2 } from 'lucide-react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import PageSkeletonWrapper from '@/components/PageSkeletonWrapper';
 import { StatusChip } from '@/components/StatusChip';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog';
 import * as atribuicaoService from '@/services/atribuicaoService';
 import type { AtribuicaoRun } from '@/services/atribuicaoService';
 
@@ -22,7 +22,8 @@ const MESSAGES = {
 } as const;
 
 const STATUS_LABELS: Record<string, string> = {
-    PENDING: 'Pendente',
+    CREATED: 'Pendente',
+    PENDING: 'Na fila',
     RUNNING: 'Executando',
     DONE: 'Concluído',
     FAILED: 'Falhou',
@@ -39,56 +40,53 @@ const getStatusChip = (status?: string): 'pending' | 'running' | 'done' | 'faile
 
 const Atribuicoes: FC = () => {
     const navigate = useNavigate();
-    const [runs, setRuns] = useState<AtribuicaoRun[]>([]);
-    const [loading, setLoading] = useState(true);
+    const queryClient = useQueryClient();
     const [statusFilter, setStatusFilter] = useState<string>('all');
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
     const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
-    const [deleting, setDeleting] = useState(false);
 
-    const loadRuns = useCallback(async (options?: { silent?: boolean }) => {
-        const { silent = false } = options || {};
-        if (!silent) setLoading(true);
-        try {
+    const runsQuery = useQuery<AtribuicaoRun[]>({
+        queryKey: ['atribuicoes', { status: statusFilter }],
+        queryFn: async () => {
             const status = statusFilter !== 'all' ? statusFilter : undefined;
             const res = await atribuicaoService.listRuns(1, 100, status);
-            setRuns(res.data?.data || []);
-        } catch (err) {
-            console.error('Failed to load runs', err);
-            if (!silent) toast.error(MESSAGES.LOAD_FAIL);
-        } finally {
-            if (!silent) setLoading(false);
+            return res.data?.data || [];
+        },
+        placeholderData: keepPreviousData,
+        // Auto-refresh enquanto houver run em execução.
+        refetchInterval: (query) => ((query.state.data ?? []).some((r) => atribuicaoService.isRunActive(r.status)) ? POLL_INTERVAL_MS : false),
+    });
+    const runs = runsQuery.data ?? [];
+    const loading = runsQuery.isLoading;
+
+    useEffect(() => {
+        if (runsQuery.isError) {
+            console.error('Failed to load runs', runsQuery.error);
+            toast.error(MESSAGES.LOAD_FAIL);
         }
-    }, [statusFilter]);
+    }, [runsQuery.isError, runsQuery.error]);
 
-    useEffect(() => {
-        loadRuns();
-    }, [loadRuns]);
-
-    // Auto-refresh for running jobs
-    useEffect(() => {
-        const hasRunning = runs.some(r => r.status === 'RUNNING');
-        if (!hasRunning) return;
-        const interval = setInterval(() => loadRuns({ silent: true }), POLL_INTERVAL_MS);
-        return () => clearInterval(interval);
-    }, [runs, loadRuns]);
-
-    const handleDelete = useCallback(async () => {
-        if (!pendingDeleteId) return;
-        setDeleting(true);
-        try {
-            await atribuicaoService.deleteRun(pendingDeleteId);
+    const deleteMutation = useMutation({
+        mutationFn: (id: number) => atribuicaoService.deleteRun(id),
+        onSuccess: async () => {
             toast.success(MESSAGES.DELETE_SUCCESS);
-            await loadRuns({ silent: true });
-        } catch (err: unknown) {
+            await queryClient.invalidateQueries({ queryKey: ['atribuicoes'] });
+        },
+        onError: (err: unknown) => {
             const e = err as { response?: { data?: { error?: string } } };
             toast.error(e?.response?.data?.error || MESSAGES.DELETE_FAIL);
-        } finally {
-            setDeleting(false);
+        },
+        onSettled: () => {
             setDeleteDialogOpen(false);
             setPendingDeleteId(null);
-        }
-    }, [pendingDeleteId, loadRuns]);
+        },
+    });
+    const deleting = deleteMutation.isPending;
+
+    const handleDelete = useCallback(() => {
+        if (!pendingDeleteId || deleteMutation.isPending) return;
+        deleteMutation.mutate(pendingDeleteId);
+    }, [pendingDeleteId, deleteMutation]);
 
     const confirmDelete = useCallback((id: number) => {
         setPendingDeleteId(id);
@@ -122,14 +120,21 @@ const Atribuicoes: FC = () => {
                             </SelectTrigger>
                             <SelectContent>
                                 <SelectItem value="all">Todos</SelectItem>
-                                <SelectItem value="PENDING">Pendente</SelectItem>
+                                <SelectItem value="CREATED">Pendente</SelectItem>
+                                <SelectItem value="PENDING">Na fila</SelectItem>
                                 <SelectItem value="RUNNING">Executando</SelectItem>
                                 <SelectItem value="DONE">Concluído</SelectItem>
                                 <SelectItem value="FAILED">Falhou</SelectItem>
                             </SelectContent>
                         </Select>
-                        <Button variant="outline" size="icon" onClick={() => loadRuns()} disabled={loading}>
-                            {loading ? (
+                        <Button
+                            variant="outline"
+                            size="icon"
+                            onClick={() => void runsQuery.refetch()}
+                            disabled={runsQuery.isFetching}
+                            aria-label="Atualizar lista"
+                        >
+                            {runsQuery.isFetching ? (
                                 <Loader2 className="h-4 w-4 animate-spin" />
                             ) : (
                                 <RefreshCw className="h-4 w-4" />
@@ -201,29 +206,17 @@ const Atribuicoes: FC = () => {
                     </CardContent>
                 </Card>
 
-                <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-                    <AlertDialogContent>
-                        <AlertDialogHeader>
-                            <AlertDialogTitle>Confirmar exclusão</AlertDialogTitle>
-                            <AlertDialogDescription>
-                                Tem certeza que deseja excluir esta atribuição? Esta ação não pode ser desfeita.
-                            </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                            <AlertDialogCancel disabled={deleting}>Cancelar</AlertDialogCancel>
-                            <AlertDialogAction onClick={handleDelete} disabled={deleting}>
-                                {deleting ? (
-                                    <>
-                                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                        Excluindo...
-                                    </>
-                                ) : (
-                                    'Excluir'
-                                )}
-                            </AlertDialogAction>
-                        </AlertDialogFooter>
-                    </AlertDialogContent>
-                </AlertDialog>
+                <ConfirmDeleteDialog
+                    open={deleteDialogOpen}
+                    onOpenChange={(open) => {
+                        setDeleteDialogOpen(open);
+                        if (!open) setPendingDeleteId(null);
+                    }}
+                    onConfirm={handleDelete}
+                    deleting={deleting}
+                    title="Confirmar exclusão"
+                    description="Tem certeza que deseja excluir esta atribuição? Esta ação não pode ser desfeita."
+                />
             </div>
         </PageSkeletonWrapper>
     );

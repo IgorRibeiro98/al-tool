@@ -120,16 +120,22 @@ def _mount_spa(app: FastAPI) -> None:
     index = str(root / "index.html")
     assets = root / "assets"
     if assets.is_dir():
+        # Assets têm hash no nome (imutáveis) → podem ser cacheados agressivamente.
         app.mount("/assets", StaticFiles(directory=str(assets)), name="assets")
+
+    # index.html NUNCA pode ser cacheado sem revalidar: ele aponta para o bundle com hash,
+    # e um build novo troca o hash. Sem isso, o Chromium/Electron reusa o index.html antigo
+    # do cache e continua carregando o JS velho após um `client:build`.
+    no_cache = {"Cache-Control": "no-cache, must-revalidate"}
 
     @app.get("/{full_path:path}")
     def spa(full_path: str):  # type: ignore[no-untyped-def]
         if full_path.startswith("api/"):
             return JSONResponse(status_code=404, content={"error": "not found"})
         candidate = root / full_path
-        if full_path and candidate.is_file():
+        if full_path and candidate != root / "index.html" and candidate.is_file():
             return FileResponse(str(candidate))
-        return FileResponse(index)
+        return FileResponse(index, headers=no_cache)
 
 
 app = create_app()

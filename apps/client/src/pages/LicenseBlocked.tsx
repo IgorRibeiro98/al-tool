@@ -1,17 +1,23 @@
 import { useCallback, useRef, useState, useEffect } from 'react';
 import type { FC } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ShieldX, RefreshCw, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { fetchLicenseStatus } from '@/services/licenseService';
+
+const BLOCKED_STATUSES = ['not_activated', 'expired', 'blocked', 'blocked_offline'];
 
 const MESSAGES = {
-    REFRESH_SUCCESS: 'Status da licença revalidado',
+    REFRESH_SUCCESS: 'Licença válida! Redirecionando...',
+    REFRESH_STILL_BLOCKED: 'A licença continua bloqueada',
     REFRESH_FAIL: 'Falha ao revalidar status da licença',
 } as const;
 
 const LicenseBlocked: FC = () => {
+    const navigate = useNavigate();
     const queryClient = useQueryClient();
     const [isRefreshing, setIsRefreshing] = useState(false);
     const mountedRef = useRef(true);
@@ -25,9 +31,16 @@ const LicenseBlocked: FC = () => {
         if (isRefreshing) return;
         setIsRefreshing(true);
         try {
-            await queryClient.invalidateQueries({ queryKey: ['licenseStatus'] });
+            const res = await fetchLicenseStatus();
+            const status = res.data?.status;
+            queryClient.invalidateQueries({ queryKey: ['licenseStatus'] });
             if (!mountedRef.current) return;
-            toast.success(MESSAGES.REFRESH_SUCCESS);
+            if (status && !BLOCKED_STATUSES.includes(status)) {
+                toast.success(MESSAGES.REFRESH_SUCCESS);
+                navigate('/', { replace: true });
+            } else {
+                toast.error(MESSAGES.REFRESH_STILL_BLOCKED);
+            }
         } catch (err) {
             console.error('license revalidation failed', err);
             if (!mountedRef.current) return;
@@ -35,7 +48,7 @@ const LicenseBlocked: FC = () => {
         } finally {
             if (mountedRef.current) setIsRefreshing(false);
         }
-    }, [queryClient, isRefreshing]);
+    }, [queryClient, navigate, isRefreshing]);
 
     return (
         <div className="flex min-h-screen items-center justify-center bg-muted p-6">

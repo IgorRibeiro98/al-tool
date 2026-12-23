@@ -22,7 +22,7 @@ export function getConciliacao(id: number) {
 }
 
 export function fetchConciliacaoResultado(id: number, page: number, pageSize: number, status?: string | null, search?: string | null, searchColumn?: string | null) {
-    const params: any = { page, pageSize };
+    const params: { page: number; pageSize: number; status?: string; search?: string; searchColumn?: string } = { page, pageSize };
     // special token for filtering NULL status
     if (status === null) params.status = '__NULL__';
     else if (typeof status === 'string' && status.length > 0) params.status = status;
@@ -31,17 +31,10 @@ export function fetchConciliacaoResultado(id: number, page: number, pageSize: nu
     return api.get(`/conciliacoes/${id}/resultado`, { params });
 }
 
-export function exportConciliacao(id: number) {
-    return api.post(`/conciliacoes/${id}/exportar`);
-}
+export type ExportSheet = 'base_a' | 'base_b' | 'comparativo';
 
-export function getExportStatus(id: number) {
-    return api.get(`/conciliacoes/${id}/export-status`);
-}
-
-export function getDownloadUrl(id: number) {
-    // returns a fully qualified download URL based on axios baseURL
-    return `${api.defaults.baseURL || ''}/conciliacoes/${id}/download`;
+export function exportConciliacao(id: number, sheets?: ExportSheet[]) {
+    return api.post(`/conciliacoes/${id}/exportar`, sheets && sheets.length ? { sheets } : {});
 }
 
 export function downloadConciliacaoFile(id: number) {
@@ -52,4 +45,4 @@ export function deleteConciliacao(id: number) {
     return api.delete(`/conciliacoes/${id}`);
 }
 
-export default { fetchConciliacoes, createConciliacao, getConciliacao, fetchConciliacaoResultado, exportConciliacao, getExportStatus, getDownloadUrl, downloadConciliacaoFile, deleteConciliacao };
+export default { fetchConciliacoes, createConciliacao, getConciliacao, fetchConciliacaoResultado, exportConciliacao, downloadConciliacaoFile, deleteConciliacao };

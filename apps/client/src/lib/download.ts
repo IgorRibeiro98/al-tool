@@ -5,9 +5,11 @@ const DEFAULT_CONTENT_TYPE = 'application/octet-stream';
 const URL_REVOKE_DELAY_MS = 1000; // Allow time for browser to start download before revoking
 const DEFAULT_FILENAME = 'download';
 
-function getHeaderValue(headers: Record<string, any> | undefined, key: string): string | undefined {
+function getHeaderValue(headers: AxiosResponse['headers'] | undefined, key: string): string | undefined {
     if (!headers) return undefined;
-    return headers[key] ?? headers[key.toLowerCase()] ?? headers[key.toUpperCase()];
+    const value = headers[key] ?? headers[key.toLowerCase()] ?? headers[key.toUpperCase()];
+    if (value == null) return undefined;
+    return Array.isArray(value) ? value.join(', ') : String(value);
 }
 
 function parseFilenameFromContentDisposition(header?: string | null): string | null {
@@ -36,11 +38,12 @@ function sanitizeFilename(name: string): string {
 }
 
 function deriveFilename(response: AxiosResponse, explicitName?: string | null): string {
-    if (explicitName) return sanitizeFilename(explicitName);
-
+    // O header Content-Disposition tem precedência: ele traz o nome com a extensão correta.
     const contentDisposition = getHeaderValue(response.headers, 'content-disposition') ?? '';
     const fromContentDisposition = parseFilenameFromContentDisposition(contentDisposition);
     if (fromContentDisposition) return sanitizeFilename(fromContentDisposition);
+
+    if (explicitName) return sanitizeFilename(explicitName);
 
     // Fallback: try to infer from request URL
     try {

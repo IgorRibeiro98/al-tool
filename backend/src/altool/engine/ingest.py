@@ -9,10 +9,17 @@ sob PRAGMA memory_limit='900MB' (ver tests/integration/test_ingest_real.py).
 Lemos tudo como texto (all_varchar) — fiel à planilha, sem cast lossy no ingest. A tipagem
 (monetário/numérico) é aplicada nas etapas de compute via os helpers de nulls.py, reproduzindo
 a normalização vírgula→ponto que os dados reais exigem (ex.: "2790022,95").
+
+Exceção: data do .xlsx é só um número com formato de data, e all_varchar devolve o número
+("45992"). `_convert_excel_dates` regrava essas colunas como ISO ("2025-12-01"), o mesmo texto
+que o caminho do calamine (.xlsb/.xls) produz e que o export converte para dd/mm/aaaa.
 """
 
 from __future__ import annotations
 
+import re
+import zipfile
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +29,8 @@ from ..domain.columns import sanitize_column_name
 
 # Linha máxima do formato xlsx (limite do Excel).
 _XLSX_MAX_ROW = 1_048_576
+# Maior data do Excel (31/12/9999) como número serial.
+_EXCEL_MAX_DATE = 2_958_465
 
 
 def col_letter(n: int) -> str:
@@ -106,7 +115,62 @@ def ingest_xlsx(
     select_list = ", ".join(f'#{i + 1} AS "{name}"' for i, name in enumerate(sanitized))
     con.execute(f'DROP TABLE IF EXISTS "{table}"')
     con.execute(f'CREATE TABLE "{table}" AS SELECT {select_list} FROM {reader}')
+    _convert_excel_dates(con, path, table, spec, sanitized)
     return con.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]  # type: ignore[index]
+
+
+def _convert_excel_dates(
+    con: duckdb.DuckDBPyConnection, path: str, table: str, spec: IngestSpec, columns: list[str]
+) -> None:
+    """Regrava como ISO as colunas que a planilha formata como data.
+
+    O número sozinho não diz se é data (45992 também pode ser um código), então perguntamos ao
+    DuckDB o tipo da primeira célula numérica de cada coluna, que ele deduz do formato da célula.
+    Só a linha dessa célula é relida, o que mantém o custo baixo em planilhas grandes.
+    """
+    num = 'TRY_CAST("{0}" AS DOUBLE)'
+    probes = con.execute("SELECT " + ", ".join(
+        # Coluna com número negativo ou acima da maior data não é data: nem consulta.
+        f"CASE WHEN min({n}) >= 0 AND max({n}) <= {_EXCEL_MAX_DATE} "
+        f"THEN min(rowid) FILTER ({n} >= 1) END"
+        for n in (num.format(c) for c in columns)
+    ) + f' FROM "{table}"').fetchone()
+
+    by_row: dict[int, list[int]] = defaultdict(list)
+    for i, rowid in enumerate(probes or ()):
+        if rowid is not None:
+            by_row[rowid].append(i)
+
+    date_columns: list[str] = []
+    first, last = col_letter(spec.start_col), col_letter(spec.start_col + len(columns) - 1)
+    sheet = f", sheet='{spec.sheet}'" if spec.sheet else ""
+    for rowid, idxs in by_row.items():
+        row = spec.header_row + 1 + rowid
+        types = con.execute(
+            f"DESCRIBE SELECT * FROM read_xlsx('{_esc(path)}', header=false, "
+            f"range='{first}{row}:{last}{row}'{sheet})"
+        ).fetchall()
+        date_columns += [columns[i] for i in idxs if types[i][1] in ("DATE", "TIMESTAMP")]
+    if not date_columns:
+        return
+
+    epoch = "1904-01-01" if _uses_1904_dates(path) else "1899-12-30"
+    sets = []
+    for c in date_columns:
+        n = num.format(c)
+        ts = f"(TIMESTAMP '{epoch}' + to_seconds(CAST(round({n} * 86400) AS BIGINT)))"
+        sets.append(
+            f'"{c}" = CASE WHEN {n} >= 1 THEN '
+            f"replace(strftime({ts}, '%Y-%m-%d %H:%M:%S'), ' 00:00:00', '') ELSE \"{c}\" END"
+        )
+    con.execute(f'UPDATE "{table}" SET {", ".join(sets)}')
+
+
+def _uses_1904_dates(path: str) -> bool:
+    """Planilhas do Excel antigo para Mac contam os dias a partir de 1904."""
+    with zipfile.ZipFile(path) as z:
+        workbook = z.read("xl/workbook.xml")
+    return re.search(rb'date1904="(1|true)"', workbook) is not None
 
 
 def ingest_csv(

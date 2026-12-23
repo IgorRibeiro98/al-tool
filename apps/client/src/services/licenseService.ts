@@ -1,6 +1,6 @@
 import api from '@/services/api';
 
-export function fetchLicenseStatus(params?: Record<string, any>) {
+export function fetchLicenseStatus(params?: Record<string, unknown>) {
     return api.get('/license/status', { params });
 }
 

@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FC } from "react";
 import { useNavigate } from "react-router-dom";
 import { Database, CheckCircle2, PlayCircle, Plus, Eraser, Trash, Loader2 } from "lucide-react";
 import { toast } from 'sonner';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MetricCard } from "@/components/MetricCard";
+import PageSkeletonWrapper from "@/components/PageSkeletonWrapper";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,12 +19,15 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { fetchBases } from '@/services/baseService';
+import { useBasesQuery, basesQueryKey } from '@/hooks/useBases';
 import { fetchConciliacoes } from '@/services/conciliacaoService';
 import { fetchConfigsConciliacao, fetchConfigsEstorno, fetchConfigsCancelamento, fetchConfigsMapeamento } from '@/services/configsService';
 import { maintenanceCleanup, maintenanceCleanupStorage } from '@/services/maintenanceService';
 
 const DAYS_30_MS = 30 * 24 * 60 * 60 * 1000;
+
+const conciliacoesQueryKey = ['conciliacoes'] as const;
+const configsSummaryQueryKey = ['configs', 'summary'] as const;
 
 const MESSAGES = {
     CLEANUP_FAILED: 'Falha ao executar limpeza',
@@ -64,94 +69,95 @@ const JobRow: FC<JobRowProps> = ({ job, onView }) => (
 
 const Dashboard: FC = () => {
     const navigate = useNavigate();
+    const queryClient = useQueryClient();
 
-    const [bases, setBases] = useState<Base[]>([]);
-    const [conciliacoes, setConciliacoes] = useState<JobConciliacao[]>([]);
-    const [configsConciliacao, setConfigsConciliacao] = useState<ConfigConciliacao[]>([]);
-    const [configsEstorno, setConfigsEstorno] = useState<ConfigEstorno[]>([]);
-    const [configsCancelamento, setConfigsCancelamento] = useState<ConfigCancelamento[]>([]);
-    const [configsMapeamento, setConfigsMapeamento] = useState<ConfigMapeamento[]>([]);
-    const [cleaning, setCleaning] = useState(false);
-    const [cleaningStorage, setCleaningStorage] = useState(false);
     const [confirmCleanupOpen, setConfirmCleanupOpen] = useState(false);
     const [confirmCleanupStorageOpen, setConfirmCleanupStorageOpen] = useState(false);
 
-    const loadAll = useCallback(async () => {
-        try {
-            const [basesRes, jobsRes, cfgCRes, cfgERes, cfgCancRes, cfgMapRes] = await Promise.all([
-                fetchBases(),
-                fetchConciliacoes(),
+    const basesQuery = useBasesQuery();
+    const bases = useMemo(() => basesQuery.data ?? [], [basesQuery.data]);
+
+    const conciliacoesQuery = useQuery<JobConciliacao[]>({
+        queryKey: conciliacoesQueryKey,
+        queryFn: async () => {
+            const res = await fetchConciliacoes();
+            return (res.data?.data || res.data || []) as JobConciliacao[];
+        },
+    });
+    const conciliacoes = useMemo(() => conciliacoesQuery.data ?? [], [conciliacoesQuery.data]);
+
+    const configsQuery = useQuery({
+        queryKey: configsSummaryQueryKey,
+        queryFn: async () => {
+            const [cfgCRes, cfgERes, cfgCancRes, cfgMapRes] = await Promise.all([
                 fetchConfigsConciliacao(),
                 fetchConfigsEstorno(),
                 fetchConfigsCancelamento(),
                 fetchConfigsMapeamento(),
             ]);
+            return {
+                conciliacao: (cfgCRes.data?.data || cfgCRes.data || []) as ConfigConciliacao[],
+                estorno: (cfgERes.data?.data || cfgERes.data || []) as ConfigEstorno[],
+                cancelamento: (cfgCancRes.data?.data || cfgCancRes.data || []) as ConfigCancelamento[],
+                mapeamento: (cfgMapRes.data?.data || cfgMapRes.data || []) as ConfigMapeamento[],
+            };
+        },
+    });
 
-            setBases((basesRes.data?.data || basesRes.data || []) as Base[]);
-            setConciliacoes((jobsRes.data?.data || jobsRes.data || []) as JobConciliacao[]);
-            setConfigsConciliacao((cfgCRes.data?.data || cfgCRes.data || []) as ConfigConciliacao[]);
-            setConfigsEstorno((cfgERes.data?.data || cfgERes.data || []) as ConfigEstorno[]);
-            setConfigsCancelamento((cfgCancRes.data?.data || cfgCancRes.data || []) as ConfigCancelamento[]);
-            setConfigsMapeamento((cfgMapRes.data?.data || cfgMapRes.data || []) as ConfigMapeamento[]);
-        } catch (err) {
-            console.error('Dashboard: failed to load data', err);
-            toast.error(MESSAGES.LOAD_FAILED);
-            setBases([]);
-            setConciliacoes([]);
-            setConfigsConciliacao([]);
-            setConfigsEstorno([]);
-            setConfigsCancelamento([]);
-            setConfigsMapeamento([]);
-        }
-    }, []);
+    const loading = basesQuery.isLoading || conciliacoesQuery.isLoading || configsQuery.isLoading;
+    const hasLoadError = basesQuery.isError || conciliacoesQuery.isError || configsQuery.isError;
 
     useEffect(() => {
-        loadAll();
-    }, [loadAll]);
+        if (hasLoadError) {
+            toast.error(MESSAGES.LOAD_FAILED);
+        }
+    }, [hasLoadError]);
 
-    const executeCleanup = useCallback(async () => {
-        if (cleaning) return;
-        setCleaning(true);
-        try {
-            const res = await maintenanceCleanup();
-            const payload = res.data || res || {};
+    const cleanupMutation = useMutation({
+        mutationFn: () => maintenanceCleanup(),
+        onSuccess: (res) => {
+            const payload = res.data || {};
             toast.success(MESSAGES.CLEANUP_DONE, {
-                description: `Uploads: ${payload.deletedUploads ?? 0}, Ingests: ${payload.deletedIngests ?? 0}, Exports: ${payload.deletedExports ?? 0}, Bases removidas: ${payload.deletedBases ?? 0}, Conciliações removidas: ${payload.deletedJobs ?? 0}, Tabelas base dropadas: ${(payload.droppedTables || []).length}, Resultados dropados: ${(payload.droppedResultTables || []).length}`,
+                description: `Uploads: ${payload.deletedUploads ?? 0}, Ingests: ${payload.deletedIngests ?? 0}, Exports: ${payload.deletedExports ?? 0}, Bases removidas: ${payload.deletedBases ?? 0}, Conciliações removidas: ${payload.deletedJobs ?? 0}, Atribuições removidas: ${payload.deletedRuns ?? 0}, Tabelas base dropadas: ${(payload.droppedTables || []).length}, Resultados dropados: ${(payload.droppedResultTables || []).length}`,
             });
-            await loadAll();
-        } catch (e: unknown) {
+            queryClient.invalidateQueries({ queryKey: basesQueryKey });
+            queryClient.invalidateQueries({ queryKey: conciliacoesQueryKey });
+            queryClient.invalidateQueries({ queryKey: configsSummaryQueryKey });
+        },
+        onError: (e: unknown) => {
             const err = e as { response?: { data?: { error?: string } }; message?: string };
             console.error('Dashboard: cleanup failed', e);
             toast.error(MESSAGES.CLEANUP_FAILED, { description: err?.response?.data?.error || err?.message });
-        } finally {
-            setCleaning(false);
-        }
-    }, [cleaning, loadAll]);
+        },
+    });
+    const cleaning = cleanupMutation.isPending;
 
-    const executeCleanupStorage = useCallback(async () => {
-        if (cleaningStorage) return;
-        setCleaningStorage(true);
-        try {
-            const res = await maintenanceCleanupStorage();
-            const payload = res.data || res || {};
+    const cleanupStorageMutation = useMutation({
+        mutationFn: () => maintenanceCleanupStorage(),
+        onSuccess: (res) => {
+            const payload = res.data || {};
             toast.success(MESSAGES.CLEANUP_STORAGE_DONE, {
                 description: `Uploads: ${payload.deletedUploads ?? 0}, Ingests: ${payload.deletedIngests ?? 0}, Exports: ${payload.deletedExports ?? 0}`,
             });
-        } catch (e: unknown) {
+        },
+        onError: (e: unknown) => {
             const err = e as { response?: { data?: { error?: string } }; message?: string };
             console.error('Dashboard: cleanup storage failed', e);
             toast.error(MESSAGES.CLEANUP_STORAGE_FAILED, { description: err?.response?.data?.error || err?.message });
-        } finally {
-            setCleaningStorage(false);
-        }
-    }, [cleaningStorage]);
+        },
+    });
+    const cleaningStorage = cleanupStorageMutation.isPending;
 
     const contabilCount = useMemo(() => bases.filter(b => b.tipo === 'CONTABIL').length, [bases]);
     const fiscalCount = useMemo(() => bases.filter(b => b.tipo === 'FISCAL').length, [bases]);
     const totalConciliacoes = conciliacoes.length;
     const runningJobs = useMemo(() => conciliacoes.filter(j => j.status === 'RUNNING').length, [conciliacoes]);
     const basesNotIngested = useMemo(() => bases.filter(b => !b.tabela_sqlite).length, [bases]);
-    const totalConfigs = configsConciliacao.length + configsEstorno.length + configsCancelamento.length + configsMapeamento.length;
+    const totalConfigs = useMemo(() => {
+        const configs = configsQuery.data;
+        if (!configs) return 0;
+        return configs.conciliacao.length + configs.estorno.length + configs.cancelamento.length + configs.mapeamento.length;
+    }, [configsQuery.data]);
 
     const recentJobs = useMemo(() => conciliacoes.slice(0, 6), [conciliacoes]);
 
@@ -161,6 +167,7 @@ const Dashboard: FC = () => {
     const percentActive = totalConciliacoes > 0 ? Math.round((runningJobs / totalConciliacoes) * 100) : 0;
 
     return (
+        <PageSkeletonWrapper loading={loading}>
         <div className="space-y-6">
             <div>
                 <h1 className="text-3xl font-bold">Dashboard</h1>
@@ -262,12 +269,12 @@ const Dashboard: FC = () => {
                     <AlertDialogHeader>
                         <AlertDialogTitle>Confirmar limpeza completa</AlertDialogTitle>
                         <AlertDialogDescription>
-                            Essa ação remove uploads, ingests, exports, conciliações e todos os registros de bases. Deseja continuar?
+                            Essa ação remove uploads, ingests, exports, conciliações, atribuições e todos os registros de bases. Configurações, chaves e subtipos são mantidos. Deseja continuar?
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel disabled={cleaning} onClick={() => setConfirmCleanupOpen(false)}>Cancelar</AlertDialogCancel>
-                        <AlertDialogAction disabled={cleaning} onClick={() => { setConfirmCleanupOpen(false); executeCleanup(); }}>Confirmar</AlertDialogAction>
+                        <AlertDialogAction disabled={cleaning} onClick={() => { setConfirmCleanupOpen(false); cleanupMutation.mutate(); }}>Confirmar</AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
@@ -282,11 +289,12 @@ const Dashboard: FC = () => {
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel disabled={cleaningStorage} onClick={() => setConfirmCleanupStorageOpen(false)}>Cancelar</AlertDialogCancel>
-                        <AlertDialogAction disabled={cleaningStorage} onClick={() => { setConfirmCleanupStorageOpen(false); executeCleanupStorage(); }}>Confirmar</AlertDialogAction>
+                        <AlertDialogAction disabled={cleaningStorage} onClick={() => { setConfirmCleanupStorageOpen(false); cleanupStorageMutation.mutate(); }}>Confirmar</AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
         </div>
+        </PageSkeletonWrapper>
     );
 };
 

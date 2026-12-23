@@ -41,7 +41,13 @@ function createWindow(url: string) {
         height: DEFAULT_WINDOW_HEIGHT,
         webPreferences: { nodeIntegration: false, contextIsolation: true },
     });
-    win.loadURL(url);
+    // Em dev, limpa o cache HTTP antes de carregar: garante que um `client:build` novo
+    // apareça imediatamente, sem index.html/JS antigos servidos do cache do Chromium.
+    if (!app.isPackaged) {
+        win.webContents.session.clearCache().finally(() => win.loadURL(url));
+    } else {
+        win.loadURL(url);
+    }
 }
 
 async function waitForHealth(port: number): Promise<boolean> {

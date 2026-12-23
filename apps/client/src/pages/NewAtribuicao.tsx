@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import type { FC } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ArrowLeft, ArrowRightLeft, ChevronUp, ChevronDown, X, Loader2 } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,8 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
+import { useBasesQuery, useBaseColumnsQuery } from '@/hooks/useBases';
 import * as atribuicaoService from '@/services/atribuicaoService';
-import * as baseService from '@/services/baseService';
 import api from '@/services/api';
 
 const MESSAGES = {
@@ -24,12 +25,6 @@ const MESSAGES = {
     CREATE_FAIL: 'Falha ao criar atribuição',
 } as const;
 
-type Base = {
-    id: number;
-    nome: string;
-    tipo: string;
-};
-
 type KeysPair = {
     id: number;
     nome: string;
@@ -37,16 +32,9 @@ type KeysPair = {
     fiscal_key?: { nome: string } | null;
 };
 
-type BaseColumn = {
-    id: number;
-    sqlite_name: string;
-    excel_name?: string;
-    col_name?: string;
-    header?: string;
-};
-
 const NewAtribuicao: FC = () => {
     const navigate = useNavigate();
+    const queryClient = useQueryClient();
 
     const [nome, setNome] = useState('');
     const [baseOrigemId, setBaseOrigemId] = useState<number | null>(null);
@@ -56,58 +44,36 @@ const NewAtribuicao: FC = () => {
     const [selectedColumns, setSelectedColumns] = useState<string[]>([]);
     const [selectedKeys, setSelectedKeys] = useState<Array<{ keysPairId: number; keyIdentifier: string }>>([]);
 
-    const [bases, setBases] = useState<Base[]>([]);
-    const [keysPairs, setKeysPairs] = useState<KeysPair[]>([]);
-    const [origemColumns, setOrigemColumns] = useState<BaseColumn[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [submitting, setSubmitting] = useState(false);
-
     // Load bases
+    const basesQuery = useBasesQuery();
+    const bases = useMemo(
+        () => (basesQuery.data ?? []).filter((b) => ['FISCAL', 'CONTABIL'].includes((b.tipo || '').toUpperCase())),
+        [basesQuery.data]
+    );
+
     useEffect(() => {
-        const loadBases = async () => {
-            try {
-                const res = await baseService.fetchBases();
-                const data = res.data?.data || res.data || [];
-                setBases(data.filter((b: any) => ['FISCAL', 'CONTABIL'].includes((b.tipo || '').toUpperCase())));
-            } catch (err) {
-                console.error('Failed to load bases', err);
-            }
-        };
-        loadBases();
-    }, []);
+        if (basesQuery.isError) console.error('Failed to load bases', basesQuery.error);
+    }, [basesQuery.isError, basesQuery.error]);
 
     // Load keys pairs
-    useEffect(() => {
-        const loadKeysPairs = async () => {
-            try {
-                const res = await api.get('/keys-pairs');
-                setKeysPairs(res.data?.data || []);
-            } catch (err) {
-                console.error('Failed to load keys pairs', err);
-            }
-        };
-        loadKeysPairs();
-    }, []);
+    const keysPairsQuery = useQuery<KeysPair[]>({
+        queryKey: ['keysPairs'],
+        queryFn: async () => (await api.get('/keys-pairs')).data?.data ?? [],
+    });
+    const keysPairs = keysPairsQuery.data ?? [];
 
-    // Load origem columns when origem changes
     useEffect(() => {
-        if (!baseOrigemId) {
-            setOrigemColumns([]);
-            return;
-        }
-        const loadColumns = async () => {
-            try {
-                const res = await api.get(`/bases/${baseOrigemId}/columns`);
-                // API returns { data: cols }
-                const cols = res.data?.data || res.data || [];
-                setOrigemColumns(Array.isArray(cols) ? cols : []);
-            } catch (err) {
-                console.error('Failed to load columns', err);
-                setOrigemColumns([]);
-            }
-        };
-        loadColumns();
-    }, [baseOrigemId]);
+        if (keysPairsQuery.isError) console.error('Failed to load keys pairs', keysPairsQuery.error);
+    }, [keysPairsQuery.isError, keysPairsQuery.error]);
+
+    // Load origem columns when origem changes (cacheadas por base)
+    const origemColumnsQuery = useBaseColumnsQuery(baseOrigemId);
+    const origemColumns = origemColumnsQuery.data ?? [];
+    const loadingColumns = origemColumnsQuery.isLoading;
+
+    useEffect(() => {
+        if (origemColumnsQuery.isError) console.error('Failed to load columns', origemColumnsQuery.error);
+    }, [origemColumnsQuery.isError, origemColumnsQuery.error]);
 
     // Validate base types
     const baseOrigem = bases.find(b => b.id === baseOrigemId);
@@ -143,7 +109,22 @@ const NewAtribuicao: FC = () => {
         }
     };
 
-    const handleSubmit = async () => {
+    const createMutation = useMutation({
+        mutationFn: (payload: Parameters<typeof atribuicaoService.createRun>[0]) => atribuicaoService.createRun(payload),
+        onSuccess: async (res) => {
+            await queryClient.invalidateQueries({ queryKey: ['atribuicoes'] });
+            toast.success(MESSAGES.CREATE_SUCCESS);
+            navigate(`/atribuicoes/${res.data.id}`);
+        },
+        onError: (err: unknown) => {
+            const e = err as { response?: { data?: { error?: string } }; message?: string };
+            console.error('Failed to create run', err);
+            toast.error(e?.response?.data?.error || MESSAGES.CREATE_FAIL);
+        },
+    });
+    const submitting = createMutation.isPending;
+
+    const handleSubmit = () => {
         if (!baseOrigemId || !baseDestinoId) {
             toast.error(MESSAGES.SELECT_ORIGEM_DESTINO);
             return;
@@ -161,36 +142,25 @@ const NewAtribuicao: FC = () => {
             return;
         }
 
-        setSubmitting(true);
-        try {
-            const res = await atribuicaoService.createRun({
-                nome: nome || undefined,
-                baseOrigemId,
-                baseDestinoId,
-                modeWrite,
-                updateOriginalBase,
-                selectedColumns,
-                keysPairs: selectedKeys.map((k, i) => ({
-                    keysPairId: k.keysPairId,
-                    keyIdentifier: k.keyIdentifier,
-                    ordem: i,
-                })),
-            });
-            toast.success(MESSAGES.CREATE_SUCCESS);
-            navigate(`/atribuicoes/${res.data.id}`);
-        } catch (err: unknown) {
-            const e = err as { response?: { data?: { error?: string } }; message?: string };
-            console.error('Failed to create run', err);
-            toast.error(e?.response?.data?.error || MESSAGES.CREATE_FAIL);
-        } finally {
-            setSubmitting(false);
-        }
+        createMutation.mutate({
+            nome: nome || undefined,
+            baseOrigemId,
+            baseDestinoId,
+            modeWrite,
+            updateOriginalBase,
+            selectedColumns,
+            keysPairs: selectedKeys.map((k, i) => ({
+                keysPairId: k.keysPairId,
+                keyIdentifier: k.keyIdentifier,
+                ordem: i,
+            })),
+        });
     };
 
     return (
-        <div className="p-6 space-y-6">
+        <div className="space-y-6">
             <div className="flex items-center gap-4">
-                <Button variant="ghost" size="icon" onClick={() => navigate('/atribuicoes')}>
+                <Button variant="ghost" size="icon" onClick={() => navigate('/atribuicoes')} aria-label="Voltar">
                     <ArrowLeft className="h-5 w-5" />
                 </Button>
                 <div className="flex items-center gap-3">
@@ -244,12 +214,12 @@ const NewAtribuicao: FC = () => {
                         </CardHeader>
                         <CardContent className="space-y-4">
                             <div>
-                                <Label>Base Origem</Label>
+                                <Label htmlFor="base-origem">Base Origem</Label>
                                 <Select
                                     value={baseOrigemId?.toString() || ''}
                                     onValueChange={(v) => setBaseOrigemId(Number(v))}
                                 >
-                                    <SelectTrigger>
+                                    <SelectTrigger id="base-origem">
                                         <SelectValue placeholder="Selecione a base de origem" />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -266,12 +236,12 @@ const NewAtribuicao: FC = () => {
                                 </Select>
                             </div>
                             <div>
-                                <Label>Base Destino</Label>
+                                <Label htmlFor="base-destino">Base Destino</Label>
                                 <Select
                                     value={baseDestinoId?.toString() || ''}
                                     onValueChange={(v) => setBaseDestinoId(Number(v))}
                                 >
-                                    <SelectTrigger>
+                                    <SelectTrigger id="base-destino">
                                         <SelectValue placeholder="Selecione a base de destino" />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -293,7 +263,7 @@ const NewAtribuicao: FC = () => {
                                 </p>
                             )}
                             {isValidTypes && (
-                                <p className="text-sm text-green-600">
+                                <p className="text-sm text-success">
                                     ✓ {baseOrigem?.tipo} → {baseDestino?.tipo}
                                 </p>
                             )}
@@ -363,6 +333,7 @@ const NewAtribuicao: FC = () => {
                                                     size="icon"
                                                     onClick={() => handleMoveKey(idx, 'up')}
                                                     disabled={idx === 0}
+                                                    aria-label="Mover para cima"
                                                 >
                                                     <ChevronUp className="h-4 w-4" />
                                                 </Button>
@@ -371,6 +342,7 @@ const NewAtribuicao: FC = () => {
                                                     size="icon"
                                                     onClick={() => handleMoveKey(idx, 'down')}
                                                     disabled={idx === selectedKeys.length - 1}
+                                                    aria-label="Mover para baixo"
                                                 >
                                                     <ChevronDown className="h-4 w-4" />
                                                 </Button>
@@ -378,6 +350,7 @@ const NewAtribuicao: FC = () => {
                                                     variant="ghost"
                                                     size="icon"
                                                     onClick={() => handleRemoveKey(sk.keysPairId)}
+                                                    aria-label="Remover chave"
                                                 >
                                                     <X className="h-4 w-4" />
                                                 </Button>
@@ -417,29 +390,35 @@ const NewAtribuicao: FC = () => {
                         <CardContent>
                             {!baseOrigemId ? (
                                 <p className="text-sm text-muted-foreground">Selecione a base de origem primeiro</p>
-                            ) : origemColumns.length === 0 ? (
+                            ) : loadingColumns ? (
                                 <p className="text-sm text-muted-foreground">Carregando colunas...</p>
+                            ) : origemColumns.length === 0 ? (
+                                <p className="text-sm text-muted-foreground">Nenhuma coluna encontrada</p>
                             ) : (
                                 <div className="max-h-64 overflow-y-auto space-y-2">
                                     {origemColumns.map((col, idx) => {
-                                        const colKey = col.sqlite_name || col.col_name || `col_${idx}`;
-                                        const colLabel = col.excel_name || col.header || col.sqlite_name || colKey;
+                                        const colKey = col.sqlite_name || `col_${idx}`;
+                                        const colLabel = col.excel_name || colKey;
+                                        const checkboxId = `col-${idx}-${colKey}`;
                                         return (
                                             <div
                                                 key={`${idx}-${colKey}`}
-                                                className={`flex items-center gap-2 p-2 border rounded-md cursor-pointer transition-colors ${selectedColumns.includes(colKey)
+                                                className={`flex items-center gap-2 p-2 border rounded-md transition-colors ${selectedColumns.includes(colKey)
                                                     ? 'bg-primary/10 border-primary'
                                                     : 'hover:bg-muted'
                                                     }`}
-                                                onClick={() => toggleColumn(colKey)}
                                             >
-                                                <input
-                                                    type="checkbox"
+                                                <Checkbox
+                                                    id={checkboxId}
                                                     checked={selectedColumns.includes(colKey)}
-                                                    onChange={() => toggleColumn(colKey)}
-                                                    className="pointer-events-none"
+                                                    onCheckedChange={() => toggleColumn(colKey)}
                                                 />
-                                                <span className="text-sm">{colLabel}</span>
+                                                <Label
+                                                    htmlFor={checkboxId}
+                                                    className="flex-1 cursor-pointer text-sm font-normal"
+                                                >
+                                                    {colLabel}
+                                                </Label>
                                             </div>
                                         );
                                     })}
@@ -453,9 +432,9 @@ const NewAtribuicao: FC = () => {
                         </CardContent>
                     </Card>
                 </div>
+
+
             </div>
-
-
         </div>
     );
 };

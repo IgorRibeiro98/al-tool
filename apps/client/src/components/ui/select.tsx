@@ -58,35 +58,42 @@ const SelectScrollDownButton = React.forwardRef<
 ));
 SelectScrollDownButton.displayName = SelectPrimitive.ScrollDownButton.displayName;
 
+type SelectChildProps = { children?: React.ReactNode };
+
+const normalize = (s: unknown) => String(s ?? '').toLowerCase();
+
+const childText = (child: React.ReactNode): string => {
+    if (!child) return '';
+    if (typeof child === 'string') return child;
+    if (Array.isArray(child)) return child.map(childText).join(' ');
+    if (React.isValidElement<SelectChildProps>(child) && child.props.children) {
+        return childText(child.props.children);
+    }
+    return '';
+};
+
 const SelectContent = React.forwardRef<
     React.ElementRef<typeof SelectPrimitive.Content>,
     React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content> & { searchable?: boolean }
 >(({ className, children, position = "popper", searchable = true, ...props }, ref) => {
     const [query, setQuery] = React.useState('');
 
-    const normalize = (s: any) => String(s ?? '').toLowerCase();
-
-    const childText = (child: any): string => {
-        if (!child) return '';
-        if (typeof child === 'string') return child;
-        if (Array.isArray(child)) return child.map(childText).join(' ');
-        if (child.props && child.props.children) return childText(child.props.children);
-        return '';
-    };
-
     const filteredChildren = React.useMemo(() => {
         if (!searchable || !query) return children;
         const q = normalize(query);
         const arr = React.Children.toArray(children);
-        return arr.map((ch: any) => {
-            if (!ch) return null;
+        return arr.map((ch): React.ReactNode => {
+            if (!ch || !React.isValidElement<SelectChildProps>(ch)) return null;
             const isGroup = ch.type && (ch.type === SelectGroup || String(ch.type).toLowerCase().includes('group'));
-            if (isGroup && ch.props && ch.props.children) {
-                const groupChildren = React.Children.toArray(ch.props.children).filter((gc: any) => normalize(childText(gc.props?.children || gc)).includes(q));
+            if (isGroup && ch.props.children) {
+                const groupChildren = React.Children.toArray(ch.props.children).filter((gc) => {
+                    const source = React.isValidElement<SelectChildProps>(gc) && gc.props.children ? gc.props.children : gc;
+                    return normalize(childText(source)).includes(q);
+                });
                 if (groupChildren.length === 0) return null;
-                return React.cloneElement(ch as any, { ...ch.props }, groupChildren);
+                return React.cloneElement(ch, { ...ch.props }, groupChildren);
             }
-            const text = normalize(childText(ch.props?.children));
+            const text = normalize(childText(ch.props.children));
             if (text.includes(q)) return ch;
             return null;
         }).filter(Boolean);

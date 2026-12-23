@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import { useEffect, useMemo, useCallback } from 'react';
 import type { FC } from 'react';
 import { useNavigate } from "react-router-dom";
 import { z } from 'zod';
@@ -6,6 +6,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from "sonner";
 import { ArrowLeft, Loader2 } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import PageSkeletonWrapper from '@/components/PageSkeletonWrapper';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,21 +25,44 @@ const MESSAGES = {
 
 const NewConciliacao: FC = () => {
     const navigate = useNavigate();
+    const queryClient = useQueryClient();
 
-    const [bases, setBases] = useState<Base[]>([]);
-    const [configs, setConfigs] = useState<ConfigConciliacao[]>([]);
-    const [estornos, setEstornos] = useState<ConfigEstorno[]>([]);
-    const [cancelamentos, setCancelamentos] = useState<ConfigCancelamento[]>([]);
-    const [mapConfigs, setMapConfigs] = useState<ConfigMapeamento[]>([]);
+    const basesQuery = useQuery<Base[]>({
+        queryKey: ['bases', { pageSize: 200 }],
+        queryFn: async () => {
+            const res = await fetchBases({ pageSize: 200 });
+            return Array.isArray(res.data) ? res.data : res.data?.data ?? [];
+        },
+    });
+    const configsQuery = useQuery<ConfigConciliacao[]>({
+        queryKey: ['configsConciliacao'],
+        queryFn: async () => (await fetchConfigsConciliacao()).data || [],
+    });
+    const estornosQuery = useQuery<ConfigEstorno[]>({
+        queryKey: ['configsEstorno'],
+        queryFn: async () => (await fetchConfigsEstorno()).data || [],
+    });
+    const cancelamentosQuery = useQuery<ConfigCancelamento[]>({
+        queryKey: ['configsCancelamento'],
+        queryFn: async () => (await fetchConfigsCancelamento()).data || [],
+    });
+    const mapConfigsQuery = useQuery<ConfigMapeamento[]>({
+        queryKey: ['configsMapeamento'],
+        queryFn: async () => (await fetchConfigsMapeamento()).data || [],
+    });
 
-    const [loading, setLoading] = useState(false);
-    const [submitting, setSubmitting] = useState(false);
-    const mountedRef = useRef(true);
+    const bases = useMemo<Base[]>(() => basesQuery.data ?? [], [basesQuery.data]);
+    const configs = useMemo<ConfigConciliacao[]>(() => configsQuery.data ?? [], [configsQuery.data]);
+    const estornos = estornosQuery.data ?? [];
+    const cancelamentos = cancelamentosQuery.data ?? [];
+    const mapConfigs = mapConfigsQuery.data ?? [];
+
+    const loading = basesQuery.isLoading || configsQuery.isLoading || estornosQuery.isLoading || cancelamentosQuery.isLoading || mapConfigsQuery.isLoading;
+    const loadError = basesQuery.isError || configsQuery.isError || estornosQuery.isError || cancelamentosQuery.isError || mapConfigsQuery.isError;
 
     useEffect(() => {
-        mountedRef.current = true;
-        return () => { mountedRef.current = false; };
-    }, []);
+        if (loadError) toast.error(MESSAGES.LOAD_FAIL);
+    }, [loadError]);
 
     const schema = z.object({
         nome: z.string().min(1, { message: 'Nome é obrigatório' }),
@@ -62,7 +86,7 @@ const NewConciliacao: FC = () => {
         resolver: zodResolver(schema),
         defaultValues: {
             nome: '',
-            configConciliacaoId: undefined as any,
+            configConciliacaoId: undefined,
             configEstornoId: null,
             configCancelamentoId: null,
             configMapeamentoId: null,
@@ -73,19 +97,10 @@ const NewConciliacao: FC = () => {
 
     const { control, watch } = form;
     const watchConciliacaoId = watch('configConciliacaoId');
-    const watchMapeamentoId = watch('configMapeamentoId');
-    const watchBaseContabilId = watch('baseContabilId');
-    const watchBaseFiscalId = watch('baseFiscalId');
 
     const selectedConciliacao = useMemo(() => configs.find((cfg) => cfg.id === watchConciliacaoId), [configs, watchConciliacaoId]);
     const contabilBases = useMemo(() => bases.filter((b) => b.tipo === 'CONTABIL'), [bases]);
     const fiscalBases = useMemo(() => bases.filter((b) => b.tipo === 'FISCAL'), [bases]);
-
-    const effectiveBaseContabilId = watchBaseContabilId ?? selectedConciliacao?.base_contabil_id ?? null;
-    const effectiveBaseFiscalId = watchBaseFiscalId ?? selectedConciliacao?.base_fiscal_id ?? null;
-
-    // Allow user to pick any mapping config (do not filter by selected bases)
-    const availableMapConfigs = useMemo(() => mapConfigs, [mapConfigs]);
 
     const configBaseContabil = useMemo(() => {
         if (!selectedConciliacao) return null;
@@ -105,69 +120,38 @@ const NewConciliacao: FC = () => {
 
     // NOTE: We intentionally allow selecting any mapping config regardless of currently selected bases.
 
-    const loadInitialData = useCallback(async () => {
-        setLoading(true);
-        try {
-            const [basesRes, conciliacaoRes, estornoRes, cancelRes, mapRes] = await Promise.all([
-                fetchBases({ pageSize: 200 }),
-                fetchConfigsConciliacao(),
-                fetchConfigsEstorno(),
-                fetchConfigsCancelamento(),
-                fetchConfigsMapeamento(),
-            ]);
-
-            const basesPayload = Array.isArray(basesRes.data) ? basesRes.data : basesRes.data?.data ?? [];
-            if (mountedRef.current) setBases(basesPayload);
-            if (mountedRef.current) setConfigs(conciliacaoRes.data || []);
-            if (mountedRef.current) setEstornos(estornoRes.data || []);
-            if (mountedRef.current) setCancelamentos(cancelRes.data || []);
-            if (mountedRef.current) setMapConfigs(mapRes.data || []);
-        } catch (err) {
-            console.error('initial load failed', err);
-            toast.error(MESSAGES.LOAD_FAIL);
-            if (mountedRef.current) {
-                setBases([]);
-                setConfigs([]);
-                setEstornos([]);
-                setCancelamentos([]);
-                setMapConfigs([]);
-            }
-        } finally {
-            if (mountedRef.current) setLoading(false);
-        }
-    }, []);
-
-    useEffect(() => { void loadInitialData(); }, [loadInitialData]);
-
     const formatBaseLabel = useCallback((base?: Base | null) => {
         if (!base) return '';
         const nome = base.nome && base.nome.trim().length > 0 ? base.nome.trim() : `Base ${base.id}`;
         return base.periodo ? `${nome} (${base.periodo})` : nome;
     }, []);
 
-    const onSubmit = useCallback(async (data: FormValues) => {
-        setSubmitting(true);
-        try {
-            await createConciliacao({
-                nome: data.nome,
-                configConciliacaoId: Number(data.configConciliacaoId),
-                configEstornoId: data.configEstornoId ? Number(data.configEstornoId) : null,
-                configCancelamentoId: data.configCancelamentoId ? Number(data.configCancelamentoId) : null,
-                configMapeamentoId: data.configMapeamentoId ? Number(data.configMapeamentoId) : null,
-                baseContabilId: data.baseContabilId ? Number(data.baseContabilId) : null,
-                baseFiscalId: data.baseFiscalId ? Number(data.baseFiscalId) : null,
-            });
-            if (!mountedRef.current) return;
+    const createMutation = useMutation({
+        mutationFn: (payload: Parameters<typeof createConciliacao>[0]) => createConciliacao(payload),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: ['conciliacoes'] });
             toast.success(MESSAGES.CREATE_SUCCESS);
             navigate('/conciliacoes');
-        } catch (err: unknown) {
+        },
+        onError: (err: unknown) => {
             const e = err as { response?: { data?: { error?: string } }; message?: string };
             console.error('create conciliacao failed', err);
             toast.error(e?.response?.data?.error || MESSAGES.CREATE_FAIL);
-        } finally {
-            if (mountedRef.current) setSubmitting(false);
-        }
-    }, [navigate]);
+        },
+    });
+    const submitting = createMutation.isPending;
+
+    const onSubmit = (data: FormValues) => {
+        createMutation.mutate({
+            nome: data.nome,
+            configConciliacaoId: Number(data.configConciliacaoId),
+            configEstornoId: data.configEstornoId ? Number(data.configEstornoId) : null,
+            configCancelamentoId: data.configCancelamentoId ? Number(data.configCancelamentoId) : null,
+            configMapeamentoId: data.configMapeamentoId ? Number(data.configMapeamentoId) : null,
+            baseContabilId: data.baseContabilId ? Number(data.baseContabilId) : null,
+            baseFiscalId: data.baseFiscalId ? Number(data.baseFiscalId) : null,
+        });
+    };
 
     return (
         <PageSkeletonWrapper loading={loading}>
@@ -283,11 +267,11 @@ const NewConciliacao: FC = () => {
                                             <FormControl>
                                                 <Select value={field.value != null ? String(field.value) : 'none'} onValueChange={(v) => field.onChange(v === 'none' ? null : Number(v))}>
                                                     <SelectTrigger>
-                                                        <SelectValue placeholder={effectiveBaseContabilId && effectiveBaseFiscalId ? 'Selecione o mapeamento' : 'Selecione as bases primeiro'} />
+                                                        <SelectValue placeholder="Selecione o mapeamento" />
                                                     </SelectTrigger>
                                                     <SelectContent>
                                                         <SelectItem value="none">Nenhuma</SelectItem>
-                                                        {availableMapConfigs.map((cfg) => (
+                                                        {mapConfigs.map((cfg) => (
                                                             <SelectItem key={cfg.id} value={String(cfg.id)}>{cfg.nome}</SelectItem>
                                                         ))}
                                                     </SelectContent>

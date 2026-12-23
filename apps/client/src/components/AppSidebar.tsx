@@ -53,7 +53,7 @@ const CONFIG_ITEMS: NavItem[] = [
     { title: 'Subtipos', url: '/configs/subtypes', icon: Tag },
 ];
 
-export function isPathActive(currentPath: string, candidate: string): boolean {
+function isPathActive(currentPath: string, candidate: string): boolean {
     if (candidate === '/') return currentPath === '/';
     return currentPath.startsWith(candidate);
 }

@@ -2,8 +2,8 @@ import { z } from 'zod';
 
 const DEFAULT_MESSAGE = 'Valor inválido';
 
-function invalidTypeMessage(issue: any): { message: string } {
-    const expected = issue?.expected;
+function invalidTypeMessage(issue: z.ZodInvalidTypeIssue): { message: string } {
+    const expected = issue.expected;
     switch (expected) {
         case 'string':
             return { message: 'Deve ser texto' };
@@ -16,25 +16,25 @@ function invalidTypeMessage(issue: any): { message: string } {
     }
 }
 
-function invalidStringMessage(issue: any): { message: string } {
-    const validation = issue?.validation as string | undefined;
+function invalidStringMessage(issue: z.ZodInvalidStringIssue): { message: string } {
+    const validation = issue.validation;
     if (validation === 'email') return { message: 'Email inválido' };
     if (validation === 'regex') return { message: 'Formato inválido' };
     return { message: 'Texto inválido' };
 }
 
-function sizeConstraintMessage(issue: any): { message: string } {
-    const type = issue?.type as string | undefined;
-    const minimum = issue?.minimum;
-    const maximum = issue?.maximum;
+function sizeConstraintMessage(issue: z.ZodTooSmallIssue | z.ZodTooBigIssue): { message: string } {
+    const type = issue.type;
 
-    if (issue?.code === z.ZodIssueCode.too_small) {
+    if (issue.code === z.ZodIssueCode.too_small) {
+        const minimum = issue.minimum;
         if (type === 'string') return { message: `Deve ter no mínimo ${minimum} caracteres` };
         if (type === 'number') return { message: `Deve ser no mínimo ${minimum}` };
         if (type === 'array') return { message: `Deve ter pelo menos ${minimum} itens` };
     }
 
-    if (issue?.code === z.ZodIssueCode.too_big) {
+    if (issue.code === z.ZodIssueCode.too_big) {
+        const maximum = issue.maximum;
         if (type === 'string') return { message: `Deve ter no máximo ${maximum} caracteres` };
         if (type === 'number') return { message: `Deve ser no máximo ${maximum}` };
         if (type === 'array') return { message: `Deve ter no máximo ${maximum} itens` };

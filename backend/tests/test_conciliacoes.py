@@ -112,13 +112,36 @@ def test_export_e_download_service(tmp_path, monkeypatch) -> None:  # type: igno
     assert st["export_status"] == "READY"
     assert Path(st["arquivo_exportado"]).exists()
 
+    # Export robusto da v1: ZIP com Base_A/Base_B/Base_Comparativo.
     info = concil.download_info(job["id"])
-    assert info["media_type"].endswith("spreadsheetml.sheet")
-    assert info["filename"] == f"conciliacao_{job['id']}.xlsx"
+    assert info["media_type"] == "application/zip"
+    assert info["filename"] == f"conciliacao_{job['id']}.zip"
+    import zipfile
+    with zipfile.ZipFile(info["path"]) as zf:
+        assert set(zf.namelist()) == {"Base_A.xlsx", "Base_B.xlsx", "Base_Comparativo.xlsx"}
 
     # já existe → 200 { path, filename }
     code, payload = concil.exportar(job["id"])
-    assert code == 200 and payload["filename"].endswith(".xlsx")
+    assert code == 200 and payload["filename"].endswith(".zip")
+
+
+def test_export_selecao_de_planilhas(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Usuário escolhe quais planilhas exportar; a seleção é persistida e honrada."""
+    import zipfile
+
+    monkeypatch.setenv("EXPORT_DIR", str(tmp_path / "exports"))
+    store, _data, _bases, _configs, concil, config = _setup(tmp_path)
+    job = concil.create_job({"configConciliacaoId": config["id"]})
+    process_pending_once(store, "jobs_conciliacao", concil.process)
+
+    # seleção explícita → 202 (regenera mesmo que já exista) + eco da seleção normalizada
+    code, payload = concil.exportar(job["id"], ["comparativo"])
+    assert code == 202 and payload["sheets"] == ["comparativo"]
+
+    assert process_pending_once(store, "export_jobs", concil.process_export) is True
+    info = concil.download_info(job["id"])
+    with zipfile.ZipFile(info["path"]) as zf:
+        assert zf.namelist() == ["Base_Comparativo.xlsx"]
 
 
 def test_export_download_http(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -156,10 +179,10 @@ def test_export_download_http(tmp_path, monkeypatch) -> None:  # type: ignore[no
     st = client.get(f"/api/conciliacoes/{jid}/export-status").json()
     assert st["export_status"] == "READY"
 
-    # download → stream xlsx
+    # download → stream do ZIP (Base_A/Base_B/Base_Comparativo)
     dl = client.get(f"/api/conciliacoes/{jid}/download")
     assert dl.status_code == 200
-    assert "spreadsheetml.sheet" in dl.headers["content-type"]
+    assert dl.headers["content-type"] == "application/zip"
     assert len(dl.content) > 0  # bytes do arquivo
 
 
@@ -212,3 +235,51 @@ def test_http(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     assert client.get("/api/conciliacoes").json()["total"] == 1
     assert client.get("/api/conciliacoes/99999").status_code == 404
     assert client.delete(f"/api/conciliacoes/{jid}").json() == {"success": True}
+
+
+def test_resultado_informa_a_chave_que_casou(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    store, _data, _bases, _configs, concil, config = _setup(tmp_path)
+    job = concil.create_job({"configConciliacaoId": config["id"]})
+    process_pending_once(store, "jobs_conciliacao", concil.process)
+    linhas = concil.resultado(job["id"])["data"]
+    # K1 casou pela CHAVE_1; K2 e K3 não casaram (mesma regra da coluna `chave` do ZIP).
+    assert {(r["CHAVE_1"], r["chave"]) for r in linhas} == {
+        ("K1", "CHAVE_1"), ("K2", None), ("K3", None),
+    }
+
+
+def test_limpeza_completa_remove_bases_conciliacoes_e_atribuicoes(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from altool.services.atribuicoes import AtribuicaoService
+    from altool.services.keys import KeysService
+    from altool.services.maintenance import MaintenanceService
+
+    for var in ("UPLOAD_DIR", "EXPORT_DIR", "INGESTS_DIR"):
+        monkeypatch.setenv(var, str(tmp_path / var))
+    store, data, bases, configs, concil, config = _setup(tmp_path)
+    job = concil.create_job({"configConciliacaoId": config["id"]})
+    process_pending_once(store, "jobs_conciliacao", concil.process)
+    concil.exportar(job["id"])
+    keys = KeysService(store)
+    ck = keys.create_key(nome="c", base_tipo="CONTABIL", base_subtipo=None, columns=["nota"])
+    fk = keys.create_key(nome="f", base_tipo="FISCAL", base_subtipo=None, columns=["nota"])
+    pair = keys.create_pair(nome="p", contabil_key_id=ck["id"], fiscal_key_id=fk["id"])
+    atrib = AtribuicaoService(store, data, keys)
+    atrib.create_run({"baseOrigemId": config["base_contabil_id"],
+                      "baseDestinoId": config["base_fiscal_id"], "selectedColumns": ["valor"],
+                      "keysPairs": [{"keysPairId": pair["id"]}]})
+
+    r = MaintenanceService(store, data).cleanup()
+
+    assert (r["deletedBases"], r["deletedJobs"], r["deletedRuns"]) == (2, 1, 1)
+    assert bases.list_bases()["total"] == 0
+    assert concil.list_jobs()["total"] == 0
+    assert atrib.list_runs()["total"] == 0
+    # Nada fica apontando para o que sumiu, nem na fila nem no DuckDB.
+    for tabela in ("base_columns", "ingest_jobs", "export_jobs", "atribuicao_run_keys"):
+        assert store.query_one(f"SELECT count(*) c FROM {tabela}")["c"] == 0, tabela
+    with data.use() as con:
+        assert con.execute("SELECT count(*) FROM information_schema.tables "
+                           "WHERE table_name SIMILAR TO '(base|conciliacao_result)_.*'").fetchone()[0] == 0
+    # Configurações e chaves são preservadas, como na v1.
+    assert configs.get_conciliacao(config["id"]) is not None
+    assert keys.get_key(ck["id"]) is not None

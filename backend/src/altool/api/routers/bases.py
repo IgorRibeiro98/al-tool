@@ -3,7 +3,6 @@ upload multipart, ingest assíncrono, delete)."""
 
 from __future__ import annotations
 
-import os
 import shutil
 import uuid
 from pathlib import Path
@@ -13,7 +12,7 @@ from typing import Any
 from fastapi import APIRouter, Body, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
 
-from ...services.bases import BasesService
+from ...services.bases import BasesService, upload_dir
 
 router = APIRouter(prefix="/bases", tags=["bases"])
 
@@ -50,12 +49,6 @@ def update_subtype(sub_id: int, request: Request, body: dict[str, Any] = Body(de
 @router.delete("/subtypes/{sub_id:int}")
 def delete_subtype(sub_id: int, request: Request) -> dict:
     return _svc(request).delete_subtype(sub_id)
-
-
-def _upload_dir() -> Path:
-    d = Path(os.environ.get("UPLOAD_DIR") or (Path(os.environ.get("DATA_DIR", ".")) / "uploads"))
-    d.mkdir(parents=True, exist_ok=True)
-    return d
 
 
 @router.get("")
@@ -144,32 +137,73 @@ def delete_base(base_id: int, request: Request) -> dict:
     return _svc(request).delete_base(base_id)
 
 
+_TIPOS = ("CONTABIL", "FISCAL")
+
+
+def _pick(values: list[str], index: int) -> str:
+    """Valor do arquivo `index` num campo repetido do multipart (fiel ao pickValue da v1).
+
+    A tela envia cada campo uma vez por arquivo, na mesma ordem; um valor único vale para todos.
+    """
+    if len(values) == 1:
+        return values[0].strip()
+    return values[index].strip() if index < len(values) else ""
+
+
+def _positive_int(value: str, campo: str, arquivo: str) -> int:
+    """Inteiro >= 1; vazio vira 1 (padrão de linha/coluna de cabeçalho)."""
+    try:
+        n = int(value or 1)
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise ValueError(f'Campo "{campo}" inválido para o arquivo {arquivo}.')
+    return n
+
+
 @router.post("")
 async def create_bases(  # type: ignore[no-untyped-def]
     request: Request,
     arquivo: list[UploadFile] = File(...),
-    tipo: str = Form(...),
-    subtype: str = Form(...),
-    nome: str | None = Form(None),
-    periodo: str | None = Form(None),
-    header_linha_inicial: int = Form(1),
-    header_coluna_inicial: int = Form(1),
-    reference_base_id: int | None = Form(None),
+    tipo: list[str] = Form([]),
+    subtype: list[str] = Form([]),
+    nome: list[str] = Form([]),
+    periodo: list[str] = Form([]),
+    header_linha_inicial: list[str] = Form([]),
+    header_coluna_inicial: list[str] = Form([]),
+    reference_base_id: list[str] = Form([]),
 ):
-    updir = _upload_dir()
-    items = []
-    for f in arquivo:
-        safe = f"{uuid.uuid4().hex}_{Path(f.filename or 'arquivo').name}"
-        dest = updir / safe
+    # Valida todos os arquivos antes de gravar qualquer um: um lote inválido não deixa sobras.
+    items: list[dict[str, Any]] = []
+    try:
+        for i, f in enumerate(arquivo):
+            filename = Path(f.filename or "arquivo").name
+            if _pick(tipo, i) not in _TIPOS:
+                raise ValueError(
+                    f'Campo "tipo" inválido para o arquivo {filename}. Use CONTABIL ou FISCAL.'
+                )
+            ref = _pick(reference_base_id, i)
+            items.append({
+                "tipo": _pick(tipo, i),
+                "subtype": _pick(subtype, i) or None,
+                "nome": _pick(nome, i) or Path(filename).stem,
+                "periodo": _pick(periodo, i) or None,
+                "header_linha_inicial": _positive_int(
+                    _pick(header_linha_inicial, i), "header_linha_inicial", filename),
+                "header_coluna_inicial": _positive_int(
+                    _pick(header_coluna_inicial, i), "header_coluna_inicial", filename),
+                "reference_base_id": (
+                    _positive_int(ref, "reference_base_id", filename) if ref else None),
+            })
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
+
+    updir = upload_dir()
+    updir.mkdir(parents=True, exist_ok=True)
+    for f, item in zip(arquivo, items):
+        dest = updir / f"{uuid.uuid4().hex}_{Path(f.filename or 'arquivo').name}"
         with dest.open("wb") as out:
             shutil.copyfileobj(f.file, out)
-        items.append({
-            "tipo": tipo, "subtype": subtype,
-            "nome": nome or Path(f.filename or safe).stem,
-            "periodo": periodo, "arquivo_caminho": str(dest),
-            "header_linha_inicial": header_linha_inicial,
-            "header_coluna_inicial": header_coluna_inicial,
-            "reference_base_id": reference_base_id,
-        })
+        item["arquivo_caminho"] = str(dest)
     bases = _svc(request).create_bases(items)
     return JSONResponse(status_code=201, content={"data": bases})

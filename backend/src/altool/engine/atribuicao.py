@@ -114,6 +114,27 @@ def atribuir(
     return AtribuicaoResult(linhas=total, por_chave=por_chave)  # type: ignore[arg-type]
 
 
+def aplicar_no_destino(
+    con: duckdb.DuckDBPyConnection, columns: Sequence[str], *, table_destino: str, result: str
+) -> None:
+    """Grava as colunas atribuídas na própria base de destino, criando as que faltam.
+
+    `result` já traz o valor final de cada célula (modo de escrita aplicado); as linhas sem
+    correspondência não são tocadas.
+    """
+    if not columns:
+        return
+    existing = _columns(con, table_destino)
+    for c in columns:
+        if c not in existing:
+            con.execute(f'ALTER TABLE "{table_destino}" ADD COLUMN "{c}" VARCHAR')
+    sets = ", ".join(f'"{c}" = r."{c}"' for c in columns)
+    con.execute(
+        f'UPDATE "{table_destino}" SET {sets} FROM "{result}" r '
+        f'WHERE "{table_destino}".rowid = r.dest_row_id'
+    )
+
+
 def _atribuir_uma_chave(
     con: duckdb.DuckDBPyConnection, kd: AtribKey, config: AtribuicaoConfig,
     cols_o: set[str], cols_d: set[str], sel: list[str], *,

@@ -8,11 +8,11 @@ export function getConfigConciliacao(id: number) {
     return api.get(`/configs/conciliacao/${id}`);
 }
 
-export function createConfigConciliacao(payload: any) {
+export function createConfigConciliacao(payload: unknown) {
     return api.post('/configs/conciliacao', payload);
 }
 
-export function updateConfigConciliacao(id: number, payload: any) {
+export function updateConfigConciliacao(id: number, payload: unknown) {
     return api.put(`/configs/conciliacao/${id}`, payload);
 }
 
@@ -28,11 +28,11 @@ export function getConfigEstorno(id: number) {
     return api.get(`/configs/estorno/${id}`);
 }
 
-export function createConfigEstorno(payload: any) {
+export function createConfigEstorno(payload: unknown) {
     return api.post('/configs/estorno', payload);
 }
 
-export function updateConfigEstorno(id: number, payload: any) {
+export function updateConfigEstorno(id: number, payload: unknown) {
     return api.put(`/configs/estorno/${id}`, payload);
 }
 
@@ -48,11 +48,11 @@ export function getConfigCancelamento(id: number) {
     return api.get(`/configs/cancelamento/${id}`);
 }
 
-export function createConfigCancelamento(payload: any) {
+export function createConfigCancelamento(payload: unknown) {
     return api.post('/configs/cancelamento', payload);
 }
 
-export function updateConfigCancelamento(id: number, payload: Partial<any>) {
+export function updateConfigCancelamento(id: number, payload: unknown) {
     return api.put(`/configs/cancelamento/${id}`, payload);
 }
 
@@ -68,11 +68,11 @@ export function getConfigMapeamento(id: number) {
     return api.get(`/configs/mapeamento/${id}`);
 }
 
-export function createConfigMapeamento(payload: any) {
+export function createConfigMapeamento(payload: unknown) {
     return api.post('/configs/mapeamento', payload);
 }
 
-export function updateConfigMapeamento(id: number, payload: any) {
+export function updateConfigMapeamento(id: number, payload: unknown) {
     return api.put(`/configs/mapeamento/${id}`, payload);
 }
 
@@ -80,12 +80,3 @@ export function deleteConfigMapeamento(id: number) {
     return api.delete(`/configs/mapeamento/${id}`);
 }
 
-export default {
-    fetchConfigsConciliacao,
-    fetchConfigsEstorno,
-    fetchConfigsCancelamento,
-    createConfigCancelamento,
-    updateConfigCancelamento,
-    deleteConfigCancelamento,
-    fetchConfigsMapeamento,
-};

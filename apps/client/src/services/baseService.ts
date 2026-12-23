@@ -1,6 +1,6 @@
 import api from '@/services/api';
 
-export function fetchBases(params?: Record<string, any>) {
+export function fetchBases(params?: Record<string, unknown>) {
     return api.get('/bases', { params });
 }
 
@@ -44,7 +44,7 @@ export function reuseMonetaryFlags(baseId: number, body: { targetBaseIds?: numbe
     return api.post(`/bases/${baseId}/reuse-monetary`, body);
 }
 
-export function updateBase(id: number, body: Record<string, any>) {
+export function updateBase(id: number, body: Record<string, unknown>) {
     return api.patch(`/bases/${id}`, body);
 }
 
@@ -83,6 +83,7 @@ export default {
     getDerivedColumnJobStatus,
     setBaseColumnMonetary,
     reuseMonetaryFlags,
+    updateBase,
     fetchBaseSubtypes,
     createBaseSubtype,
     updateBaseSubtype,

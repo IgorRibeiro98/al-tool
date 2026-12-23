@@ -14,6 +14,8 @@
         "backend:test": "cd backend && . .venv/bin/activate && pytest",
         "sidecar:build": "bash packaging/build-sidecar.sh",
         "app:dist": "npm run client:build && npm run sidecar:build && npm run desktop:build && npm --workspace=apps/desktop run dist",
+        "dist:linux": "bash scripts/build-desktop.sh",
+        "dist:win": "powershell -ExecutionPolicy Bypass -File scripts/build-desktop.ps1",
         "install:all": "npm install"
     }
 }

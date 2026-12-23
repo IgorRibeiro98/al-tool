@@ -15,6 +15,11 @@ from ..engine.data_store import DuckDBStore
 from ..metadata.store import MetadataStore
 
 _RESULT_PREFIXES = ("conciliacao_result_", "atribuicao_result_")
+# Tabelas de metadados com dados do usuário e suas filas (tudo que a limpeza completa zera).
+_DATA_TABLES = (
+    "base_columns", "ingest_jobs", "derived_column_jobs", "export_jobs", "jobs_conciliacao",
+    "atribuicao_run_keys", "atribuicao_export_jobs", "atribuicao_runs", "bases",
+)
 
 
 def _clear_dir(env_key: str) -> int:
@@ -45,13 +50,13 @@ class MaintenanceService:
             "message": "storage cleanup finished",
         }
 
-    def _drop_result_tables(self) -> list[str]:
+    def _drop_tables(self, prefixes: tuple[str, ...]) -> list[str]:
         with self._data.use() as con:
             names = [
                 r[0] for r in con.execute(
                     "SELECT table_name FROM information_schema.tables"
                 ).fetchall()
-                if any(str(r[0]).startswith(p) for p in _RESULT_PREFIXES)
+                if str(r[0]).startswith(prefixes)
             ]
             for t in names:
                 con.execute(f'DROP TABLE IF EXISTS "{t}"')
@@ -59,7 +64,7 @@ class MaintenanceService:
 
     def cleanup_results(self, ttl_days: int = 7) -> dict[str, Any]:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=ttl_days)).isoformat()
-        dropped = self._drop_result_tables()
+        dropped = self._drop_tables(_RESULT_PREFIXES)
         deleted_exports = _clear_dir("EXPORT_DIR")
         with self._store.tx() as con:
             updated = con.execute(
@@ -72,23 +77,25 @@ class MaintenanceService:
         }
 
     def cleanup(self) -> dict[str, Any]:
+        """Zera os dados do app: arquivos, bases, conciliações e atribuições.
+
+        Preserva configurações, chaves e subtipos, como na v1.
+        """
         storage = self.cleanup_storage()
-        dropped_results = self._drop_result_tables()
-        # dropa tabelas base_* órfãs (sem base correspondente)
-        base_ids = {int(r["id"]) for r in self._store.query_all("SELECT id FROM bases")}
-        dropped_tables: list[str] = []
-        with self._data.use() as con:
-            for r in con.execute("SELECT table_name FROM information_schema.tables").fetchall():
-                name = str(r[0])
-                if name.startswith("base_") and name[5:].isdigit() and int(name[5:]) not in base_ids:
-                    con.execute(f'DROP TABLE IF EXISTS "{name}"')
-                    dropped_tables.append(name)
+        dropped_results = self._drop_tables(_RESULT_PREFIXES)
+        dropped_tables = self._drop_tables(("base_",))
+        with self._store.tx() as con:
+            deleted = {
+                table: con.execute(f"DELETE FROM {table}").rowcount for table in _DATA_TABLES
+            }
         return {
             "deletedUploads": storage["deletedUploads"],
             "deletedIngests": storage["deletedIngests"],
             "deletedExports": storage["deletedExports"],
             "droppedTables": dropped_tables,
             "droppedResultTables": dropped_results,
-            "deletedBases": 0, "deletedJobs": 0,
+            "deletedBases": deleted["bases"],
+            "deletedJobs": deleted["jobs_conciliacao"],
+            "deletedRuns": deleted["atribuicao_runs"],
             "message": "cleanup finished",
         }

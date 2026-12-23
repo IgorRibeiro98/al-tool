@@ -56,8 +56,10 @@ def resultado(
 
 
 @router.post("/{job_id:int}/exportar")
-def exportar(job_id: int, request: Request):  # type: ignore[no-untyped-def]
-    code, payload = _svc(request).exportar(job_id)
+def exportar(job_id: int, request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
+    raw = body.get("sheets") if isinstance(body, dict) else None
+    sheets = [str(s) for s in raw] if isinstance(raw, list) else None
+    code, payload = _svc(request).exportar(job_id, sheets)
     return JSONResponse(status_code=code, content=payload)
 
 

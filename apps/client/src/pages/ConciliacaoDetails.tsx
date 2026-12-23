@@ -2,57 +2,31 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from "@/components/ui/select";
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { StatusChip } from "@/components/StatusChip";
-import { ArrowLeft, Download, Trash } from "lucide-react";
+import { ArrowLeft, ChevronDown, Download, Trash } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useEffect, useState, useRef } from 'react';
 import type { FC } from 'react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import PageSkeletonWrapper from '@/components/PageSkeletonWrapper';
 import { getConciliacao, fetchConciliacaoResultado, exportConciliacao, deleteConciliacao, downloadConciliacaoFile } from '@/services/conciliacaoService';
+import type { ExportSheet } from '@/services/conciliacaoService';
 import { downloadFromResponse } from '@/lib/download';
-import {
-    AlertDialog,
-    AlertDialogContent,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogAction,
-    AlertDialogCancel,
-} from '@/components/ui/alert-dialog';
-
-const EXPORT_STATUS_MESSAGES: Record<string, string> = {
-    IN_PROGRESS: 'Exportação em andamento',
-    STARTING: 'Preparando exportação',
-    EXPORT_BUILDING_A: 'Exportando resultados da Base A',
-    EXPORT_BUILT_A: 'Base A concluída',
-    EXPORT_BUILDING_B: 'Exportando resultados da Base B',
-    EXPORT_BUILT_B: 'Base B concluída',
-    EXPORT_BUILDING_COMBINED: 'Gerando planilha comparativa',
-    EXPORT_BUILT_COMBINED: 'Comparativo concluído',
-    EXPORT_ZIPPED: 'Compactando arquivos',
-    EXPORT_DONE: 'Exportação finalizada',
-    FAILED: 'Exportação falhou'
-};
-
-const getExportStatusLabel = (code?: string | null) => {
-    if (!code) return 'Iniciando...';
-    const normalized = String(code).toUpperCase();
-    return EXPORT_STATUS_MESSAGES[normalized] ?? code;
-};
+import { getExportStatusLabel, isExportStatusActive, isExportStatusDone, isExportStatusFailed, shouldPollJob } from '@/lib/conciliacaoStatus';
+import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog';
 
 const POLL_INTERVAL_MS = 5000;
-const EXPORT_POLL_DELAY_MS = 800;
 
-function formatDateOrDash(date?: string | null): string {
-    if (!date) return '-';
-    try {
-        return new Date(date).toLocaleDateString('pt-BR');
-    } catch {
-        return '-';
-    }
-}
+// Planilhas que o usuário pode escolher exportar. O Comparativo é a entrega principal
+// (A empilhada sobre B); as bases individuais são pesadas em conciliações fiscais grandes.
+const EXPORT_SHEETS: Array<{ key: ExportSheet; label: string; hint: string }> = [
+    { key: 'comparativo', label: 'Comparativo', hint: 'A e B empilhadas (principal)' },
+    { key: 'base_a', label: 'Base A (contábil)', hint: 'Base contábil completa' },
+    { key: 'base_b', label: 'Base B (fiscal)', hint: 'Base fiscal completa (mais pesada)' },
+];
 
 function formatCurrency(value: unknown): string {
     if (value == null || value === '') return '-';
@@ -61,171 +35,192 @@ function formatCurrency(value: unknown): string {
     return n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
+type ConciliacaoMetrics = {
+    totalRows?: number | string | null;
+    byStatus?: Array<{ status?: string | null; count?: number | string | null }>;
+    byGroup?: Array<{ grupo?: string | null; count?: number | string | null }>;
+};
 
+type ConciliacaoDetailsData = {
+    job: JobConciliacao | null;
+    metrics: ConciliacaoMetrics | null;
+};
 
 const ConciliacaoDetails: FC = () => {
     const navigate = useNavigate();
     const { id } = useParams();
+    const queryClient = useQueryClient();
+    const jobId = Number(id);
+    const hasValidId = Number.isFinite(jobId) && jobId > 0;
 
-    const [job, setJob] = useState<JobConciliacao | null>(null);
-    const [metrics, setMetrics] = useState<any>(null);
-    const [results, setResults] = useState<ConciliacaoResultRow[]>([]);
     const [keyIds, setKeyIds] = useState<string[]>([]);
     const [statusFilter, setStatusFilter] = useState<string | null | undefined>(undefined);
     const [searchTerm, setSearchTerm] = useState<string>('');
     const [selectedSearchColumn, setSelectedSearchColumn] = useState<string>('');
+    // A busca só dispara no botão/Enter: o que vai para a query é o par "submitted".
+    const [submittedSearch, setSubmittedSearch] = useState<string>('');
+    const [submittedSearchColumn, setSubmittedSearchColumn] = useState<string>('');
     const [page, setPage] = useState<number>(1);
     const [pageSize] = useState<number>(50);
-    const [totalPages, setTotalPages] = useState<number>(1);
-    const [loading, setLoading] = useState<boolean>(true);
-    const [exporting, setExporting] = useState<boolean>(false);
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-    const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
-    const [exportProgress, setExportProgress] = useState<number | null>(null);
-    const [exportStatus, setExportStatus] = useState<string | null>(null);
-    const [exportFile, setExportFile] = useState<string | null>(null);
-    const pollRef = useRef<number | null>(null);
+    const [selectedSheets, setSelectedSheets] = useState<ExportSheet[]>(['comparativo', 'base_a', 'base_b']);
+    const lastNotifiedExportStatusRef = useRef<string | null | undefined>(undefined);
 
-    const loadResults = async (jobId: number, p = 1, search?: string, searchColumn?: string) => {
-        setLoading(true);
-        try {
-            const r = await fetchConciliacaoResultado(jobId, p, pageSize, statusFilter, search ?? (searchTerm || undefined), searchColumn ?? selectedSearchColumn ?? undefined);
-            const b = r.data;
-            const rows = b.data || [];
-            setResults(rows);
-            if (rows && rows.length > 0) {
-                const first = rows[0];
-                const keys = Object.keys(first).filter((k) => /^CHAVE_\d+/.test(k));
-                setKeyIds(keys);
-                // ensure selectedSearchColumn is valid; if not set, default to first key or 'chave'
-                setSelectedSearchColumn(prev => {
-                    if (prev && prev.length > 0) return prev;
-                    return keys.length > 0 ? keys[0] : 'chave';
-                });
-            } else {
-                setKeyIds([]);
-            }
-            setPage(b.page || p);
-            setTotalPages(b.totalPages || 1);
-        } catch (err) {
-            console.error('fetchConciliacaoResultado failed', err);
-            toast.error('Falha ao carregar resultados');
-        } finally {
-            setLoading(false);
-        }
+    const toggleSheet = (key: ExportSheet) => {
+        setSelectedSheets((prev) => (prev.includes(key) ? prev.filter((s) => s !== key) : [...prev, key]));
     };
 
-    const loadJobAndMetrics = async (jobId: number) => {
-        try {
+    const jobQuery = useQuery<ConciliacaoDetailsData>({
+        queryKey: ['conciliacoes', jobId],
+        queryFn: async () => {
             const res = await getConciliacao(jobId);
-            const body = res.data;
-            const jb = body.job ?? null;
-            setJob(jb);
-            if (jb) {
-                if ((jb as any).export_progress != null) setExportProgress(Number((jb as any).export_progress));
-                if ((jb as any).export_status != null) setExportStatus(String((jb as any).export_status));
-                if (jb.arquivo_exportado) setExportFile(String(jb.arquivo_exportado));
-            }
-            setMetrics(body.metrics ?? null);
-        } catch (err) {
-            console.error('getConciliacao failed', err);
+            return { job: res.data.job ?? null, metrics: res.data.metrics ?? null };
+        },
+        enabled: hasValidId,
+        // Polla enquanto o job processa ou há exportação em andamento.
+        refetchInterval: (query) => {
+            const jb = query.state.data?.job;
+            if (!jb) return false;
+            return (shouldPollJob(jb) || isExportStatusActive(jb.export_status)) ? POLL_INTERVAL_MS : false;
+        },
+    });
+    const job = jobQuery.data?.job ?? null;
+    const metrics = jobQuery.data?.metrics ?? null;
+
+    useEffect(() => {
+        if (jobQuery.isError) {
+            console.error('getConciliacao failed', jobQuery.error);
             toast.error('Falha ao obter dados da conciliação');
         }
-    };
+    }, [jobQuery.isError, jobQuery.error]);
 
-    useEffect(() => {
-        if (!id) return;
-        const jid = Number(id);
-        let mounted = true;
-        setLoading(true);
-
-        // load job and first page of results
-        (async () => {
-            await loadJobAndMetrics(jid);
-            if (!mounted) return;
-            await loadResults(jid, 1, searchTerm || undefined);
-        })()
-            .catch(() => { })
-            .finally(() => { if (mounted) setLoading(false); });
-
-        return () => { mounted = false; };
-    }, [id, statusFilter]);
-
-    // cleanup polling on unmount
-    useEffect(() => {
-        return () => {
-            if (pollRef.current) {
-                clearInterval(pollRef.current);
-                pollRef.current = null;
-            }
-        };
-    }, []);
-
-    const updateExportFromJob = (jb: any) => {
-        if (!jb) return;
-        if (jb.export_progress != null) setExportProgress(Number(jb.export_progress));
-        if (jb.export_status != null) setExportStatus(String(jb.export_status));
-        if (jb.arquivo_exportado) setExportFile(String(jb.arquivo_exportado));
-        setJob(jb);
-    };
-
-    const startExportPolling = (jobId: number) => {
-        if (pollRef.current) return;
-        const iv = window.setInterval(async () => {
-            try {
-                const r = await getConciliacao(jobId);
-                const jb = r.data.job ?? null;
-                if (!jb) return;
-                updateExportFromJob(jb);
-                if (jb.arquivo_exportado) {
-                    setExporting(false);
-                    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
-                    toast.success('Exportação concluída');
-                }
-            } catch (e) {
-                console.error('poll export status failed', e);
-            }
-        }, POLL_INTERVAL_MS);
-        pollRef.current = iv;
-    };
-
-    const handleExport = async () => {
-        if (!id) return;
-        const jobId = Number(id);
-        setExporting(true);
-        setExportProgress(null);
-        setExportStatus('STARTING');
-        setExportFile(null);
-        try {
-            await exportConciliacao(jobId);
+    const exportMutation = useMutation({
+        mutationFn: (sheets: ExportSheet[]) => exportConciliacao(jobId, sheets),
+        onSuccess: async () => {
             toast.success('Exportação iniciada em background');
-            setTimeout(() => startExportPolling(jobId), EXPORT_POLL_DELAY_MS);
-        } catch (err: any) {
+            await queryClient.invalidateQueries({ queryKey: ['conciliacoes', jobId] });
+        },
+        onError: (err) => {
             console.error('export failed', err);
-            toast.error(err?.response?.data?.error || 'Falha ao iniciar exportação');
-            setExporting(false);
-            setExportStatus('FAILED');
+            const axiosErr = err as { response?: { data?: { error?: string } } };
+            toast.error(axiosErr?.response?.data?.error || 'Falha ao iniciar exportação');
+        },
+    });
+
+    // Estado do export derivado do job (sem useState duplicado).
+    const exportStatus = job?.export_status != null ? String(job.export_status) : null;
+    const exportProgress = job?.export_progress != null ? Number(job.export_progress) : null;
+    const exportFile = job?.arquivo_exportado ? String(job.arquivo_exportado) : null;
+    const activeExport = isExportStatusActive(exportStatus);
+    const exporting = activeExport || exportMutation.isPending;
+    // Enquanto o backend ainda não refletiu o início, mostra o estágio inicial.
+    const displayExportStatus = activeExport ? exportStatus : 'STARTING';
+    const displayExportProgress = activeExport ? exportProgress : null;
+
+    // Toast de conclusão/falha do export uma única vez, apenas na transição a partir de um status ativo.
+    useEffect(() => {
+        if (!job) return;
+        const status = job.export_status != null ? String(job.export_status) : null;
+        const prev = lastNotifiedExportStatusRef.current;
+        if (prev === status) return;
+        lastNotifiedExportStatusRef.current = status;
+        const wasActive = prev !== undefined && isExportStatusActive(prev);
+        if (!wasActive) return;
+        // Concluído somente quando o status indica READY/DONE (o arquivo antigo pode continuar presente num re-export).
+        if (isExportStatusDone(status)) {
+            toast.success('Exportação concluída');
+        } else if (isExportStatusFailed(status)) {
+            toast.error('Exportação falhou', { description: job.erro || undefined });
         }
+    }, [job]);
+
+    const resultsQuery = useQuery<PaginatedResult<ConciliacaoResultRow>>({
+        queryKey: ['conciliacoes', jobId, 'results', { page, statusFilter, search: submittedSearch, column: submittedSearchColumn }],
+        queryFn: async () => {
+            const res = await fetchConciliacaoResultado(jobId, page, pageSize, statusFilter, submittedSearch || undefined, submittedSearchColumn || undefined);
+            return res.data;
+        },
+        enabled: hasValidId,
+        placeholderData: keepPreviousData,
+    });
+    const results = resultsQuery.data?.data ?? [];
+    const totalPages = resultsQuery.data?.totalPages ?? 1;
+    const loading = jobQuery.isLoading || resultsQuery.isLoading;
+    const fetchingResults = resultsQuery.isFetching;
+
+    useEffect(() => {
+        if (resultsQuery.isError) {
+            console.error('fetchConciliacaoResultado failed', resultsQuery.error);
+            toast.error('Falha ao carregar resultados');
+        }
+    }, [resultsQuery.isError, resultsQuery.error]);
+
+    // keyIds só atualiza quando há linhas: uma busca vazia não apaga as opções de chave.
+    useEffect(() => {
+        const rows = resultsQuery.data?.data;
+        if (!rows || rows.length === 0) return;
+        const keys = Object.keys(rows[0]).filter((k) => /^CHAVE_\d+/.test(k));
+        setKeyIds(keys);
+        // ensure selectedSearchColumn is valid; if not set, default to first key or 'chave'
+        setSelectedSearchColumn((prev) => {
+            if (prev && prev.length > 0) return prev;
+            return keys.length > 0 ? keys[0] : 'chave';
+        });
+    }, [resultsQuery.data]);
+
+    const deleteMutation = useMutation({
+        mutationFn: (jid: number) => deleteConciliacao(jid),
+        onSuccess: () => {
+            toast.success('Conciliação deletada');
+            navigate('/conciliacoes');
+        },
+        onError: (e) => {
+            console.error('Failed to delete conciliacao', e);
+            toast.error('Falha ao deletar conciliação');
+        },
+        onSettled: () => {
+            setDeleteDialogOpen(false);
+        },
+    });
+
+    const handleExport = () => {
+        if (!hasValidId) return;
+        if (selectedSheets.length === 0) {
+            toast.error('Selecione ao menos uma planilha para exportar');
+            return;
+        }
+        exportMutation.mutate(selectedSheets);
     };
 
-    const handlePageChange = async (newPage: number) => {
-        if (!id) return;
-        await loadResults(Number(id), newPage, searchTerm || undefined, selectedSearchColumn || undefined);
+    const handlePageChange = (newPage: number) => {
+        setPage(newPage);
     };
 
-    const handleSearch = async () => {
-        if (!id) return;
+    const handleSearch = () => {
         setPage(1);
-        await loadResults(Number(id), 1, searchTerm || undefined, selectedSearchColumn || undefined);
+        setSubmittedSearch(searchTerm);
+        setSubmittedSearchColumn(selectedSearchColumn);
     };
 
-    const displayAccount = (values: any, rowId?: number) => {
-        if (!values) return rowId ? `#${rowId}` : '-';
-        if (typeof values === 'string') return values;
-        if (typeof values === 'number') return String(values);
-        const vals = Object.values(values);
-        if (vals.length === 0) return rowId ? `#${rowId}` : '-';
-        return String(vals[1] ?? vals[0]);
+    // Valor legível da chave da linha (índice contábil/fiscal), no lugar do JSON cru de
+    // a_values/b_values. Prioriza a chave que resolveu a conciliação (chave_valor); se não
+    // resolveu (ex.: 03_Não Encontrado), usa a CHAVE_n da própria linha.
+    const getRowKeyValue = (rowInput: ConciliacaoResultRow): string | null => {
+        // Linhas de resultado carregam colunas dinâmicas (CHAVE_n, key_id, chave_valor)
+        // além do shape declarado em ConciliacaoResultRow.
+        const row = rowInput as unknown as Record<string, unknown>;
+        if (row?.chave_valor != null && row.chave_valor !== '') return String(row.chave_valor);
+        const byKeyId = row?.key_id ? row[String(row.key_id)] : null;
+        if (byKeyId != null && byKeyId !== '') return String(byKeyId);
+        const firstKey = Object.keys(row || {}).find((k) => /^CHAVE_\d+/.test(k) && row[k] != null && row[k] !== '');
+        return firstKey ? String(row[firstKey]) : null;
+    };
+
+    // Mostra o índice de um lado só quando aquele lado tem linha (a_values p/ contábil,
+    // b_values p/ fiscal); senão '-'.
+    const displayIndice = (sideValues: unknown, row: ConciliacaoResultRow): string => {
+        if (sideValues == null || sideValues === '') return '-';
+        return getRowKeyValue(row) ?? '-';
     };
 
     const getPageList = () => {
@@ -267,24 +262,59 @@ const ConciliacaoDetails: FC = () => {
                     </Button>
                     <div className="flex-1">
                         <h1 className="text-3xl font-bold">Detalhes da Conciliação</h1>
-                        <p className="text-muted-foreground">Conciliação Janeiro 2024</p>
+                        <p className="text-muted-foreground">{job?.nome ?? `Job ${id}`}</p>
                     </div>
                     <div className="flex items-center gap-2">
                         <div className="flex items-center gap-2">
-                            {!exportFile ? (
-                                job?.status === 'DONE' && (
-                                    <Button onClick={handleExport} disabled={exporting}>
-                                        <Download className="mr-2 h-4 w-4" />
-                                        {exporting ? 'Exportando...' : 'Exportar ZIP'}
-                                    </Button>
-                                )
-                            ) : (
+                            {job?.status === 'DONE' && (
+                                <Popover>
+                                    <PopoverTrigger asChild>
+                                        <Button variant="outline" disabled={exporting}>
+                                            {exporting ? 'Exportando...' : 'Escolher planilhas'}
+                                            <ChevronDown className="ml-2 h-4 w-4" />
+                                        </Button>
+                                    </PopoverTrigger>
+                                    <PopoverContent align="end" className="w-72">
+                                        <div className="space-y-1">
+                                            <p className="text-sm font-medium">Planilhas para exportar</p>
+                                            <p className="text-xs text-muted-foreground">
+                                                Gerar só o Comparativo é bem mais rápido em bases fiscais grandes.
+                                            </p>
+                                        </div>
+                                        <div className="mt-3 space-y-3">
+                                            {EXPORT_SHEETS.map((sheet) => (
+                                                <label key={sheet.key} className="flex items-start gap-3 cursor-pointer">
+                                                    <Checkbox
+                                                        checked={selectedSheets.includes(sheet.key)}
+                                                        onCheckedChange={() => toggleSheet(sheet.key)}
+                                                        className="mt-0.5"
+                                                    />
+                                                    <span className="flex flex-col">
+                                                        <span className="text-sm font-medium leading-none">{sheet.label}</span>
+                                                        <span className="text-xs text-muted-foreground mt-0.5">{sheet.hint}</span>
+                                                    </span>
+                                                </label>
+                                            ))}
+                                        </div>
+                                        <Button
+                                            className="w-full mt-4"
+                                            onClick={handleExport}
+                                            disabled={exporting || selectedSheets.length === 0}
+                                        >
+                                            <Download className="mr-2 h-4 w-4" />
+                                            {exporting ? 'Exportando...' : 'Exportar'}
+                                        </Button>
+                                    </PopoverContent>
+                                </Popover>
+                            )}
+                            {exportFile && !exporting && (
                                 <Button
                                     onClick={async () => {
-                                        if (!id) return;
+                                        if (!hasValidId) return;
                                         try {
-                                            const res = await downloadConciliacaoFile(Number(id));
-                                            downloadFromResponse(res as any, job?.nome || 'conciliacao');
+                                            const res = await downloadConciliacaoFile(jobId);
+                                            // Sem explicitName: o Content-Disposition do backend define o nome (com .zip).
+                                            downloadFromResponse(res);
                                         } catch (err) {
                                             console.error('Falha ao baixar exportação', err);
                                             toast.error('Falha ao baixar exportação');
@@ -292,7 +322,7 @@ const ConciliacaoDetails: FC = () => {
                                     }}
                                 >
                                     <Download className="mr-2 h-4 w-4" />
-                                    Baixar ZIP
+                                    Baixar
                                 </Button>
                             )}
 
@@ -300,12 +330,23 @@ const ConciliacaoDetails: FC = () => {
                             {exporting && (
                                 <div className="w-48">
                                     <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
-                                        <div className="h-2 bg-primary transition-all" style={{ width: `${exportProgress ?? 4}%` }} />
+                                        <div className="h-2 bg-primary transition-all" style={{ width: `${displayExportProgress ?? 4}%` }} />
                                     </div>
-                                    <div className="text-xs text-muted-foreground mt-1">{getExportStatusLabel(exportStatus)} {exportProgress != null ? `— ${Math.round(exportProgress)}%` : ''}</div>
+                                    <div className="text-xs text-muted-foreground mt-1">{getExportStatusLabel(displayExportStatus)} {displayExportProgress != null ? `— ${Math.round(displayExportProgress)}%` : ''}</div>
                                 </div>
                             )}
                         </div>
+                        <Button
+                            variant="destructive"
+                            size="icon"
+                            aria-label="Excluir conciliação"
+                            onClick={() => {
+                                if (!hasValidId) return;
+                                setDeleteDialogOpen(true);
+                            }}
+                        >
+                            <Trash className="h-4 w-4" />
+                        </Button>
                     </div>
                 </div>
 
@@ -352,7 +393,7 @@ const ConciliacaoDetails: FC = () => {
                             <div>
                                 <p className="text-sm text-muted-foreground">Por Status</p>
                                 {metrics?.byStatus && metrics.byStatus.length > 0 ? (
-                                    metrics.byStatus.map((s: any) => (
+                                    metrics.byStatus.map((s) => (
                                         <div key={s.status} className="flex justify-between">
                                             <span className="text-sm">{s.status}</span>
                                             <span className="font-bold">{Number(s.count).toLocaleString('pt-BR')}</span>
@@ -367,7 +408,7 @@ const ConciliacaoDetails: FC = () => {
                             <div>
                                 <p className="text-sm text-muted-foreground">Por Grupo</p>
                                 {metrics?.byGroup && metrics.byGroup.length > 0 ? (
-                                    metrics.byGroup.map((g: any) => (
+                                    metrics.byGroup.map((g) => (
                                         <div key={g.grupo} className="flex justify-between">
                                             <span className="text-sm">{g.grupo}</span>
                                             <span className="font-bold">{Number(g.count).toLocaleString('pt-BR')}</span>
@@ -383,10 +424,10 @@ const ConciliacaoDetails: FC = () => {
 
                 <Card>
                     <CardHeader>
-                        <div className="flex items-center justify-between w-full">
+                        <div className="flex flex-wrap items-center justify-between gap-4 w-full">
                             <CardTitle>Resultados da Conciliação</CardTitle>
                             <div>
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                     <Select
                                         onValueChange={(v) => {
                                             if (v === '__ALL__') setStatusFilter(undefined);
@@ -396,12 +437,12 @@ const ConciliacaoDetails: FC = () => {
                                         }}
                                         value={statusFilter === undefined ? '__ALL__' : (statusFilter === null ? '__NULL__' : statusFilter)}
                                     >
-                                        <SelectTrigger className="w-56">
+                                        <SelectTrigger className="w-52">
                                             <SelectValue placeholder="Todos" />
                                         </SelectTrigger>
                                         <SelectContent>
                                             <SelectItem value="__ALL__">Todos</SelectItem>
-                                            {metrics?.byStatus && metrics.byStatus.map((s: any) => {
+                                            {metrics?.byStatus && metrics.byStatus.map((s) => {
                                                 const val = s.status != null ? String(s.status) : '__NULL__';
                                                 const label = `${s.status ?? 'Sem status'} (${Number(s.count).toLocaleString('pt-BR')})`;
                                                 return <SelectItem key={String(val)} value={val}>{label}</SelectItem>;
@@ -412,7 +453,7 @@ const ConciliacaoDetails: FC = () => {
                                         onValueChange={(v) => setSelectedSearchColumn(v)}
                                         value={selectedSearchColumn}
                                     >
-                                        <SelectTrigger className="w-48">
+                                        <SelectTrigger className="w-36">
                                             <SelectValue placeholder="Escolha por qual chave quer buscar" />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -424,12 +465,12 @@ const ConciliacaoDetails: FC = () => {
 
                                     <Input
                                         value={searchTerm}
-                                        onChange={(e: any) => setSearchTerm(e.target.value)}
+                                        onChange={(e) => setSearchTerm(e.target.value)}
                                         placeholder="Buscar por texto..."
-                                        className="w-64"
-                                        onKeyDown={(e: any) => { if (e.key === 'Enter') { e.preventDefault(); void handleSearch(); } }}
+                                        className="w-48"
+                                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleSearch(); } }}
                                     />
-                                    <Button size="sm" onClick={() => void handleSearch()}>Buscar</Button>
+                                    <Button size="sm" onClick={() => handleSearch()}>Buscar</Button>
 
                                 </div>
 
@@ -456,14 +497,10 @@ const ConciliacaoDetails: FC = () => {
                                 <tbody>
                                     {results.map((row) => (
                                         <tr key={row.id} className="border-b hover:bg-muted/50 transition-colors">
-                                            <td className="px-4 py-3 font-mono">{displayAccount(row.a_values, row.a_row_id)}</td>
-                                            <td className="px-4 py-3 text-right font-mono">
-                                                {row.value_a != null ? Number(row.value_a).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : "-"}
-                                            </td>
-                                            <td className="px-4 py-3 font-mono">{displayAccount(row.b_values, row.b_row_id)}</td>
-                                            <td className="px-4 py-3 text-right font-mono">
-                                                {row.value_b != null ? Number(row.value_b).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : "-"}
-                                            </td>
+                                            <td className="px-4 py-3 font-mono">{displayIndice(row.a_values, row)}</td>
+                                            <td className="px-4 py-3 text-right font-mono">{formatCurrency(row.value_a)}</td>
+                                            <td className="px-4 py-3 font-mono">{displayIndice(row.b_values, row)}</td>
+                                            <td className="px-4 py-3 text-right font-mono">{formatCurrency(row.value_b)}</td>
                                             {keyIds.map(k => (
                                                 <td key={k} className="px-4 py-3 font-mono">{row[k] ?? '-'}</td>
                                             ))}
@@ -482,7 +519,7 @@ const ConciliacaoDetails: FC = () => {
                             <div className="flex items-center gap-3">
                                 <button
                                     onClick={() => handlePageChange(Math.max(1, page - 1))}
-                                    disabled={page <= 1 || loading}
+                                    disabled={page <= 1 || fetchingResults}
                                     className="inline-flex items-center px-3 py-1 rounded-md border text-sm"
                                     aria-label="Página anterior"
                                 >
@@ -499,7 +536,7 @@ const ConciliacaoDetails: FC = () => {
                                                 onClick={() => handlePageChange(Number(p))}
                                                 className={`inline-flex items-center justify-center min-w-[44px] px-3 h-9 text-sm rounded-md border ${Number(p) === page ? 'bg-primary text-white' : 'bg-stone text-white-700'}`}
                                                 aria-current={Number(p) === page ? 'page' : undefined}
-                                                disabled={loading}
+                                                disabled={fetchingResults}
                                             >
                                                 {p}
                                             </button>
@@ -509,7 +546,7 @@ const ConciliacaoDetails: FC = () => {
 
                                 <button
                                     onClick={() => handlePageChange(Math.min(totalPages, page + 1))}
-                                    disabled={page >= totalPages || loading}
+                                    disabled={page >= totalPages || fetchingResults}
                                     className="inline-flex items-center px-3 py-1 rounded-md border text-sm"
                                     aria-label="Próxima página"
                                 >
@@ -519,31 +556,16 @@ const ConciliacaoDetails: FC = () => {
                         </div>
                     </CardContent>
                 </Card>
-                <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-                    <AlertDialogContent>
-                        <AlertDialogHeader>
-                            <AlertDialogTitle>Confirmação de Exclusão</AlertDialogTitle>
-                            <AlertDialogDescription>Deseja realmente deletar esta conciliação e seus resultados? Esta ação não pode ser desfeita.</AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                            <AlertDialogCancel onClick={() => { setDeleteDialogOpen(false); setPendingDeleteId(null); }}>Cancelar</AlertDialogCancel>
-                            <AlertDialogAction onClick={async () => {
-                                if (!pendingDeleteId) return;
-                                try {
-                                    await deleteConciliacao(pendingDeleteId);
-                                    toast.success('Conciliação deletada');
-                                    navigate('/conciliacoes');
-                                } catch (e) {
-                                    console.error('Failed to delete conciliacao', e);
-                                    toast.error('Falha ao deletar conciliação');
-                                } finally {
-                                    setDeleteDialogOpen(false);
-                                    setPendingDeleteId(null);
-                                }
-                            }}>Excluir</AlertDialogAction>
-                        </AlertDialogFooter>
-                    </AlertDialogContent>
-                </AlertDialog>
+                <ConfirmDeleteDialog
+                    open={deleteDialogOpen}
+                    onOpenChange={setDeleteDialogOpen}
+                    onConfirm={() => {
+                        if (!hasValidId || deleteMutation.isPending) return;
+                        deleteMutation.mutate(jobId);
+                    }}
+                    deleting={deleteMutation.isPending}
+                    description="Deseja realmente deletar esta conciliação e seus resultados? Esta ação não pode ser desfeita."
+                />
             </div>
         </PageSkeletonWrapper>
     );

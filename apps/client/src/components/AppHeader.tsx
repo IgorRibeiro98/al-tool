@@ -12,8 +12,8 @@ type AppHeaderProps = {
 const DEFAULT_TITLE = 'Conciliação Fiscal';
 
 const AppLogo: FC<{ title: string }> = ({ title }) => (
-    <div className="flex items-center gap-2" aria-hidden>
-        <FileCheck className="h-5 w-5 text-primary" />
+    <div className="flex items-center gap-2">
+        <FileCheck className="h-5 w-5 text-primary" aria-hidden />
         <span className="font-semibold text-lg">{title}</span>
     </div>
 );

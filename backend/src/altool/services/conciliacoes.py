@@ -7,14 +7,23 @@ por polling. `process` é o processador chamado pelo JobWorker.
 
 from __future__ import annotations
 
+import json
 import os
 from math import ceil
 from pathlib import Path
 from typing import Any
 
+import re
+import unicodedata
+
 from ..engine.conciliacao import KeyDef
 from ..engine.data_store import DuckDBStore
-from ..engine.export import export_resultado_xlsx
+from ..engine.export_combined import (
+    BaseSheetMeta,
+    SheetColumn,
+    export_zip,
+    normalize_sheets,
+)
 from ..engine.pipeline import CancelamentoConfig, EstornoConfig, run_conciliacao
 from ..metadata.store import MetadataStore
 from .configs import ConfigsService
@@ -153,7 +162,8 @@ class ConciliacaoService:
                 f'SELECT * FROM "{table}"{where} ORDER BY row_id LIMIT ? OFFSET ?',
                 params + [page_size, offset],
             ).fetchall()
-            data = [dict(zip(cols, r)) for r in recs]
+            # `chave`: identificador da chave que casou a linha (nome do contrato da v1 e do ZIP).
+            data = [{**(row := dict(zip(cols, r))), "chave": row["key_id"]} for r in recs]
             import re
             keys = [c for c in cols if re.fullmatch(r"CHAVE_\d+", c)]
         return {
@@ -163,39 +173,68 @@ class ConciliacaoService:
         }
 
     # ------------------------------------------------------------------ export
-    def exportar(self, job_id: int) -> tuple[int, dict[str, Any]]:
-        """Dispara/retorna o export. (404 sem job, 409 se não DONE, 200 se já existe, 202 senão)."""
+    def exportar(
+        self, job_id: int, sheets: list[str] | None = None
+    ) -> tuple[int, dict[str, Any]]:
+        """Dispara/retorna o export. (404 sem job, 409 se não DONE, 200 se já existe, 202 senão).
+
+        `sheets`: quais planilhas gerar (base_a/base_b/comparativo). Quando o usuário escolhe
+        explicitamente, sempre regenera (a seleção pode ter mudado); sem seleção, reaproveita
+        o arquivo já gerado.
+        """
         job = self._job(job_id)
         if job is None:
             return 404, {"error": "job not found"}
         if job.get("status") != "DONE":
             return 409, {"error": "job not completed yet"}
         arq = job.get("arquivo_exportado")
-        if arq and Path(arq).exists():
+        if sheets is None and arq and Path(arq).exists():
             return 200, {"path": arq, "filename": Path(arq).name}
+        sel = normalize_sheets(sheets)
         with self._store.tx() as con:
             cur = con.execute(
-                "INSERT INTO export_jobs (conciliacao_id, status) VALUES (?, 'PENDING')", (job_id,)
+                "INSERT INTO export_jobs (conciliacao_id, status, sheets) VALUES (?, 'PENDING', ?)",
+                (job_id, json.dumps(sel)),
             )
             export_job_id = int(cur.lastrowid or 0)
             con.execute(
                 f"UPDATE {TABLE} SET export_status='PENDING', export_progress=0, "
                 "updated_at=datetime('now') WHERE id=?", (job_id,),
             )
-        return 202, {"jobId": export_job_id, "status": "export_started"}
+        return 202, {"jobId": export_job_id, "status": "export_started", "sheets": sel}
 
     def process_export(self, export_row: Any) -> None:
-        """Processador do export_job: gera o XLSX e atualiza export_status no job."""
+        """Processador do export_job: gera o ZIP robusto (Base_A/B/Comparativo) e atualiza o job.
+
+        Recupera a principal entrega da v1: três planilhas estilizadas (colunas originais),
+        sendo o Comparativo A empilhada sobre B com o esquema de colunas da A.
+        """
         job_id = int(export_row["conciliacao_id"])
+        sheets = _parse_sheets(export_row)
         job = self._job(job_id)
         if job is None:
             raise ValueError("job de conciliação não encontrado")
+        config = self._configs.get_conciliacao(int(job["config_conciliacao_id"]))
+        if config is None:
+            raise ValueError("config de conciliação não encontrada")
+
+        base_a_id = job["base_contabil_id_override"] or config["base_contabil_id"]
+        base_b_id = job["base_fiscal_id_override"] or config["base_fiscal_id"]
+        meta_a = self._sheet_meta(base_a_id)
+        meta_b = self._sheet_meta(base_b_id)
+        key_ids = list(config["chaves_contabil"].keys())
+        mapping_pairs = self._mapping_pairs(job.get("config_mapeamento_id"), base_a_id, base_b_id)
+
         table = job.get("result_table_name") or f"conciliacao_result_{job_id}"
-        out_path = _export_dir() / f"conciliacao_{job_id}.xlsx"
-        self._set_export(job_id, "RUNNING", 0)
+        out_path = _export_dir() / f"{_safe_filename(job.get('nome'), job_id)}.zip"
+        self._set_export(job_id, "STARTING", 0)
         try:
             with self._data.use() as con:
-                export_resultado_xlsx(con, table, str(out_path))
+                export_zip(
+                    con, str(out_path), result_table=table, meta_a=meta_a, meta_b=meta_b,
+                    key_ids=key_ids, mapping_pairs=mapping_pairs, sheets=sheets,
+                    progress=lambda code, pct: self._set_export(job_id, code, pct),
+                )
         except Exception:
             self._set_export(job_id, "FAILED", None)
             raise
@@ -254,6 +293,44 @@ class ConciliacaoService:
             raise ValueError(f"base {base_id} não ingerida")
         return str(row["tabela_sqlite"])
 
+    def _sheet_meta(self, base_id: object) -> BaseSheetMeta:
+        """Monta os metadados de planilha da base: ordem/cabeçalhos/monetário originais."""
+        table = self._base_table(base_id)
+        rows = self._store.query_all(
+            "SELECT excel_name, sqlite_name, is_monetary FROM base_columns "
+            "WHERE base_id = ? ORDER BY col_index ASC", (base_id,),
+        )
+        if not rows:
+            raise ValueError(f"base {base_id} sem metadados de colunas")
+        cols = [
+            SheetColumn(
+                sqlite_name=str(r["sqlite_name"]),
+                header=str(r["excel_name"]) if r["excel_name"] is not None else str(r["sqlite_name"]),
+                is_monetary=bool(r["is_monetary"]),
+            )
+            for r in rows
+        ]
+        return BaseSheetMeta(table=table, columns=cols)
+
+    def _mapping_pairs(
+        self, config_mapeamento_id: Any, base_a_id: Any, base_b_id: Any
+    ) -> list[tuple[str, str]]:
+        """Pares (coluna_contabil, coluna_fiscal) do mapeamento, se casar com as bases do job."""
+        if not config_mapeamento_id:
+            return []
+        m = self._configs.get_mapeamento(int(config_mapeamento_id))
+        if m is None:
+            return []
+        if m.get("base_contabil_id") != base_a_id or m.get("base_fiscal_id") != base_b_id:
+            return []
+        pairs: list[tuple[str, str]] = []
+        for item in m.get("mapeamentos") or []:
+            ca = str(item.get("coluna_contabil") or "").strip()
+            cf = str(item.get("coluna_fiscal") or "").strip()
+            if ca and cf:
+                pairs.append((ca, cf))
+        return pairs
+
     def _metrics(self, job: dict[str, Any]) -> dict[str, Any]:
         table = job.get("result_table_name") or f"conciliacao_result_{job['id']}"
         with self._data.use() as con:
@@ -283,6 +360,34 @@ def _build_keys(chaves_a: dict[str, list[str]], chaves_b: dict[str, list[str]]) 
         if cols_a and cols_b:
             keys.append(KeyDef(kid, cols_a, cols_b))
     return keys
+
+
+def _parse_sheets(export_row: Any) -> list[str] | None:
+    """Extrai a seleção de planilhas do export_row (JSON em `sheets`); ausente → None (todas)."""
+    try:
+        raw = export_row["sheets"]
+    except (KeyError, IndexError, TypeError):
+        return None
+    if not raw:
+        return None
+    try:
+        val = json.loads(raw) if isinstance(raw, str) else raw
+    except (ValueError, TypeError):
+        return None
+    return list(val) if isinstance(val, list) else None
+
+
+def _safe_filename(nome: object, job_id: int) -> str:
+    """Nome de arquivo seguro a partir do nome do job (fiel à v1): sem acento/char inseguro.
+
+    Remove diacríticos, mantém só [a-zA-Z0-9-_. espaço] e troca espaços por '_'. Vazio →
+    `conciliacao_{job_id}`.
+    """
+    raw = str(nome).strip() if nome and str(nome).strip() else f"conciliacao_{job_id}"
+    no_accents = unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode("ascii")
+    sanitized = re.sub(r"[^a-zA-Z0-9\-_. ]+", "", no_accents)
+    sanitized = re.sub(r"\s+", "_", sanitized).strip("_")
+    return sanitized or f"conciliacao_{job_id}"
 
 
 def _int_or_none(v: object) -> int | None:

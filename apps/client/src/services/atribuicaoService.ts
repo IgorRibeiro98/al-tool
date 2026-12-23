@@ -8,7 +8,8 @@ export type AtribuicaoRun = {
     mode_write: 'OVERWRITE' | 'ONLY_EMPTY';
     selected_columns: string[];
     update_original_base?: boolean;  // default true
-    status: 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED';
+    // CREATED: criada, aguardando o usuário iniciar; PENDING: na fila de execução.
+    status: 'CREATED' | 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED';
     pipeline_stage?: string | null;
     pipeline_progress?: number | null;
     pipeline_stage_label?: string | null;
@@ -23,12 +24,15 @@ export type AtribuicaoRun = {
         keys_pair_id: number;
         key_identifier: string;
         ordem: number;
-        keys_pair?: any;
+        keys_pair?: { nome?: string | null } | null;
     }>;
 };
 
+/** Já iniciada e ainda não terminou (na fila ou executando). */
+export const isRunActive = (status?: string) => status === 'PENDING' || status === 'RUNNING';
+
 export function listRuns(page = 1, pageSize = 20, status?: string) {
-    const params: any = { page, pageSize };
+    const params: { page: number; pageSize: number; status?: string } = { page, pageSize };
     if (status) params.status = status;
     return api.get('/atribuicoes/runs', { params });
 }
@@ -54,7 +58,7 @@ export function startRun(id: number) {
 }
 
 export function getResults(id: number, page = 1, pageSize = 50, search?: string) {
-    const params: any = { page, pageSize };
+    const params: { page: number; pageSize: number; search?: string } = { page, pageSize };
     if (search) params.search = search;
     return api.get(`/atribuicoes/runs/${id}/results`, { params });
 }

@@ -50,7 +50,7 @@ export const StatusChip: FC<StatusChipProps> = memo(function StatusChip({ status
     const content = label || config.label;
 
     return (
-        <Badge className={cn('font-medium', config.color, className)} aria-label={`Status: ${content}`}>
+        <Badge className={cn('font-medium', config.color, className)}>
             {content}
         </Badge>
     );
