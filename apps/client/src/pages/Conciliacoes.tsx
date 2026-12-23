@@ -1,23 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FC } from 'react';
 import { useNavigate } from "react-router-dom";
 import { Plus, Eye, Trash } from "lucide-react";
 import { toast } from "sonner";
+import { isAxiosError } from "axios";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import PageSkeletonWrapper from "@/components/PageSkeletonWrapper";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatusChip } from "@/components/StatusChip";
+import ConfirmDeleteDialog from "@/components/ConfirmDeleteDialog";
 import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { getJobStatusMeta, getPipelineStageInfo, shouldPollJob } from "@/lib/conciliacaoStatus";
+    getExportStatusLabel,
+    getJobStatusMeta,
+    getPipelineStageInfo,
+    isExportStatusActive,
+    isExportStatusFailed,
+    shouldPollJob,
+} from "@/lib/conciliacaoStatus";
 import { downloadFromResponse } from '@/lib/download';
 import {
     deleteConciliacao,
@@ -26,33 +26,14 @@ import {
     downloadConciliacaoFile,
 } from "@/services/conciliacaoService";
 
-const EXPORT_STATUS_MESSAGES: Record<string, string> = {
-    IN_PROGRESS: "Exportação em andamento",
-    STARTING: "Preparando exportação",
-    EXPORT_BUILDING_A: "Exportando resultados da Base A",
-    EXPORT_BUILT_A: "Base A concluída",
-    EXPORT_BUILDING_B: "Exportando resultados da Base B",
-    EXPORT_BUILT_B: "Base B concluída",
-    EXPORT_BUILDING_COMBINED: "Gerando planilha comparativa",
-    EXPORT_BUILT_COMBINED: "Comparativo concluído",
-    EXPORT_ZIPPED: "Compactando arquivos",
-    EXPORT_DONE: "Exportação finalizada",
-    FAILED: "Exportação falhou",
-};
-
 const POLL_INTERVAL_MS = 5000;
 
-const getExportStatusLabel = (code?: string | null) => {
-    if (!code) return 'Exportação em preparação';
-    const normalized = String(code).toUpperCase();
-    return EXPORT_STATUS_MESSAGES[normalized] ?? code;
-};
+const conciliacoesQueryKey = ['conciliacoes'] as const;
 
 const isJobExporting = (job?: JobConciliacao | null) => {
     if (!job) return false;
-    if (job.arquivo_exportado) return false;
-    const status = String(job.export_status ?? '').toUpperCase();
-    return status !== '' && status !== 'DONE' && status !== 'FAILED';
+    // Um re-export mantém o arquivo antigo em `arquivo_exportado`; o que vale é o status ativo.
+    return isExportStatusActive(job.export_status);
 };
 
 function formatDateOrDash(date?: string | null) {
@@ -67,7 +48,7 @@ function formatDateOrDash(date?: string | null) {
 type JobRowProps = {
     job: JobConciliacao;
     onExport: (id: number) => void;
-    onDownload: (id: number, name?: string) => void;
+    onDownload: (id: number) => void;
     onView: (id: number) => void;
     onRequestDelete: (id: number) => void;
 };
@@ -79,7 +60,6 @@ const JobRow: FC<JobRowProps> = ({ job, onExport, onDownload, onView, onRequestD
     const pipelineInfo = getPipelineStageInfo(job);
     const isProcessing = shouldPollJob(job);
     const progressWidth = clamp(typeof pipelineInfo.progress === 'number' ? pipelineInfo.progress : (isProcessing ? 15 : 0), 8, 100);
-    const disableActions = isProcessing || isJobExporting(job);
 
     return (
         <div
@@ -89,7 +69,7 @@ const JobRow: FC<JobRowProps> = ({ job, onExport, onDownload, onView, onRequestD
             <div className="flex-1 space-y-1">
                 <p className="font-medium">{job.nome ?? `Job ${job.id}`}</p>
                 <div className="text-sm text-muted-foreground flex flex-wrap gap-x-2 gap-y-1">
-                    <span>Config: {job.nome ?? String(job.config_conciliacao_id ?? '-')}</span>
+                    <span>Config: #{job.config_conciliacao_id}</span>
                     <span>•</span>
                     <span>Estorno: {job.config_estorno_nome ?? (job.config_estorno_id ? `#${job.config_estorno_id}` : 'Nenhum')}</span>
                     <span>•</span>
@@ -125,21 +105,26 @@ const JobRow: FC<JobRowProps> = ({ job, onExport, onDownload, onView, onRequestD
                     )}
                 </div>
                 <div className="flex flex-wrap items-center justify-end gap-2 min-w-[220px]">
-                    {job.arquivo_exportado ? (
-                        <Button variant="link" className="px-0" onClick={() => onDownload(job.id, job.nome)}>
-                            Baixar ZIP
-                        </Button>
-                    ) : job.export_status && job.export_status !== 'DONE' ? (
+                    {isJobExporting(job) ? (
                         <div className="text-sm text-muted-foreground text-right">
                             {getExportStatusLabel(job.export_status)}
                             {job.export_progress != null ? ` — ${Math.round(job.export_progress)}%` : ''}
                         </div>
-                    ) : job.status === 'DONE' ? (
-                        <Button size="sm" variant="outline" onClick={() => onExport(job.id)}>
-                            Exportar
+                    ) : job.arquivo_exportado ? (
+                        <Button variant="link" className="px-0" onClick={() => onDownload(job.id)}>
+                            Baixar ZIP
                         </Button>
+                    ) : job.status === 'DONE' ? (
+                        <div className="flex items-center gap-2">
+                            {isExportStatusFailed(job.export_status) && (
+                                <span className="text-xs text-red-600">Exportação falhou</span>
+                            )}
+                            <Button size="sm" variant="outline" onClick={() => onExport(job.id)}>
+                                Exportar
+                            </Button>
+                        </div>
                     ) : null}
-                    <Button variant="ghost" size="icon" onClick={() => onView(job.id)} aria-label="Ver conciliação" disabled={disableActions}>
+                    <Button variant="ghost" size="icon" onClick={() => onView(job.id)} aria-label="Ver conciliação">
                         <Eye className="h-4 w-4" />
                     </Button>
                     <Button
@@ -147,7 +132,6 @@ const JobRow: FC<JobRowProps> = ({ job, onExport, onDownload, onView, onRequestD
                         size="icon"
                         onClick={() => onRequestDelete(job.id)}
                         aria-label="Deletar conciliação"
-                        disabled={disableActions}
                     >
                         <Trash className="h-4 w-4" />
                     </Button>
@@ -159,100 +143,99 @@ const JobRow: FC<JobRowProps> = ({ job, onExport, onDownload, onView, onRequestD
 
 const Conciliacoes = () => {
     const navigate = useNavigate();
-    const [jobs, setJobs] = useState<JobConciliacao[]>([]);
-    const [loading, setLoading] = useState<boolean>(true);
+    const queryClient = useQueryClient();
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
     const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
     const statusSnapshotRef = useRef<Record<number, { status?: JobStatus | null; stage?: string | null }>>({});
     const snapshotBootstrappedRef = useRef(false);
 
-        const applyStatusFeedback = useCallback((list: JobConciliacao[], notify: boolean) => {
-            const snapshot = { ...statusSnapshotRef.current };
-            list.forEach((job) => {
-                const prev = snapshot[job.id];
-                const jobLabel = job.nome || `Job #${job.id}`;
-                if (notify && prev?.status !== job.status) {
-                    if (job.status === 'RUNNING') toast.info(`${jobLabel} em processamento`);
-                    else if (job.status === 'DONE') toast.success(`${jobLabel} finalizado`);
-                    else if (job.status === 'FAILED') toast.error(`${jobLabel} falhou`, { description: job.erro || undefined });
-                }
-                if (notify && prev?.stage !== job.pipeline_stage && job.pipeline_stage_label && shouldPollJob(job)) {
-                    // show pipeline stage label as info
-                    toast.message?.(job.pipeline_stage_label, { description: jobLabel });
-                }
-                snapshot[job.id] = { status: job.status, stage: job.pipeline_stage };
-            });
-            statusSnapshotRef.current = snapshot;
-        }, []);
-
-    const loadJobs = useCallback(async (options?: { silent?: boolean; notify?: boolean }) => {
-        const { silent = false, notify } = options || {};
-        if (!silent) setLoading(true);
-        try {
+    const jobsQuery = useQuery<JobConciliacao[]>({
+        queryKey: conciliacoesQueryKey,
+        queryFn: async () => {
             const res = await fetchConciliacoes();
-            const data = res.data?.data ?? res.data ?? [];
-            setJobs(data);
-            const shouldNotify = notify ?? snapshotBootstrappedRef.current;
-            applyStatusFeedback(data, shouldNotify);
-            if (!snapshotBootstrappedRef.current) snapshotBootstrappedRef.current = true;
-        } catch (err) {
-            console.error('Failed to fetch conciliacoes', err);
-            toast.error('Falha ao carregar conciliações');
-        } finally {
-            if (!silent) setLoading(false);
-        }
-    }, [applyStatusFeedback]);
+            return res.data?.data ?? res.data ?? [];
+        },
+        // Polla enquanto houver job em processamento ou exportação ativa.
+        refetchInterval: (query) => {
+            const list = query.state.data ?? [];
+            return list.some((job) => shouldPollJob(job) || isJobExporting(job)) ? POLL_INTERVAL_MS : false;
+        },
+    });
+    const jobs = jobsQuery.data ?? [];
+    const loading = jobsQuery.isLoading;
 
     useEffect(() => {
-        loadJobs({ notify: false });
-    }, [loadJobs]);
+        if (jobsQuery.isError) {
+            console.error('Failed to fetch conciliacoes', jobsQuery.error);
+            toast.error('Falha ao carregar conciliações');
+        }
+    }, [jobsQuery.isError, jobsQuery.error]);
 
-    const shouldPollProcessing = useMemo(() => jobs.some((job) => shouldPollJob(job)), [jobs]);
-    const shouldPollExports = useMemo(() => jobs.some((job) => isJobExporting(job)), [jobs]);
-    const shouldPollAnything = shouldPollProcessing || shouldPollExports;
+    const applyStatusFeedback = useCallback((list: JobConciliacao[], notify: boolean) => {
+        const snapshot = { ...statusSnapshotRef.current };
+        list.forEach((job) => {
+            const prev = snapshot[job.id];
+            const jobLabel = job.nome || `Job #${job.id}`;
+            if (notify && prev?.status !== job.status) {
+                if (job.status === 'RUNNING') toast.info(`${jobLabel} em processamento`);
+                else if (job.status === 'DONE') toast.success(`${jobLabel} finalizado`);
+                else if (job.status === 'FAILED') toast.error(`${jobLabel} falhou`, { description: job.erro || undefined });
+            }
+            if (notify && prev?.stage !== job.pipeline_stage && job.pipeline_stage_label && shouldPollJob(job)) {
+                // show pipeline stage label as info
+                toast.message?.(job.pipeline_stage_label, { description: jobLabel });
+            }
+            snapshot[job.id] = { status: job.status, stage: job.pipeline_stage };
+        });
+        statusSnapshotRef.current = snapshot;
+    }, []);
 
-        useEffect(() => {
-            if (!shouldPollAnything) return undefined;
-            const interval = window.setInterval(() => {
-                loadJobs({ silent: true, notify: true });
-            }, POLL_INTERVAL_MS);
-            return () => window.clearInterval(interval);
-        }, [shouldPollAnything, loadJobs]);
+    // Notifica transições de status a cada atualização da query; a primeira carga só popula o snapshot.
+    useEffect(() => {
+        if (!jobsQuery.data) return;
+        applyStatusFeedback(jobsQuery.data, snapshotBootstrappedRef.current);
+        snapshotBootstrappedRef.current = true;
+    }, [jobsQuery.data, applyStatusFeedback]);
 
-    const handleDeleteConfirm = useCallback(async () => {
-        if (!pendingDeleteId) return;
-        try {
-            await deleteConciliacao(pendingDeleteId);
+    const deleteMutation = useMutation({
+        mutationFn: (jobId: number) => deleteConciliacao(jobId),
+        onSuccess: async () => {
             toast.success("Conciliação deletada");
-            await loadJobs({ silent: true, notify: false });
-        } catch (error) {
+            await queryClient.invalidateQueries({ queryKey: conciliacoesQueryKey });
+        },
+        onError: (error) => {
             console.error("Failed to delete conciliacao", error);
             toast.error("Falha ao deletar conciliação");
-        } finally {
+        },
+        onSettled: () => {
             setDeleteDialogOpen(false);
             setPendingDeleteId(null);
-        }
-    }, [pendingDeleteId, loadJobs]);
+        },
+    });
 
-        const handleExportClick = useCallback(
-            async (jobId: number) => {
-                try {
-                    await exportConciliacao(jobId);
-                    toast.success('Exportação iniciada');
-                    await loadJobs({ silent: true, notify: true });
-                } catch (error) {
-                    console.error('Falha ao iniciar exportação', error);
-                    const message = (error as any)?.response?.data?.error || 'Falha ao iniciar exportação';
-                    toast.error(message);
-                }
-            },
-            [loadJobs]
-        );
+    const exportMutation = useMutation({
+        mutationFn: (jobId: number) => exportConciliacao(jobId),
+        onSuccess: async () => {
+            toast.success('Exportação iniciada');
+            await queryClient.invalidateQueries({ queryKey: conciliacoesQueryKey });
+        },
+        onError: (error) => {
+            console.error('Falha ao iniciar exportação', error);
+            const responseError = isAxiosError<{ error?: string }>(error) ? error.response?.data?.error : undefined;
+            toast.error(responseError || 'Falha ao iniciar exportação');
+        },
+    });
 
-    const handleDownload = useCallback(async (jobId: number, jobName?: string) => {
+    const handleDeleteConfirm = useCallback(() => {
+        if (!pendingDeleteId || deleteMutation.isPending) return;
+        deleteMutation.mutate(pendingDeleteId);
+    }, [pendingDeleteId, deleteMutation]);
+
+    const handleDownload = useCallback(async (jobId: number) => {
         try {
             const res = await downloadConciliacaoFile(jobId);
-            downloadFromResponse(res as any, jobName || 'conciliacao');
+            // Sem explicitName: o Content-Disposition do backend define o nome (com .zip).
+            downloadFromResponse(res);
         } catch (error) {
             console.error('Falha ao baixar exportação', error);
             toast.error('Falha ao baixar exportação');
@@ -283,47 +266,36 @@ const Conciliacoes = () => {
                         ) : (
                             <div className="space-y-3">
                                 {jobs.length === 0 ? (
-                                  <div className="p-4 text-sm text-muted-foreground">Nenhuma conciliação encontrada.</div>
+                                    <div className="p-4 text-sm text-muted-foreground">Nenhuma conciliação encontrada.</div>
                                 ) : (
-                                  jobs.map((job) => (
-                                    <JobRow
-                                      key={job.id}
-                                      job={job}
-                                      onExport={handleExportClick}
-                                      onDownload={handleDownload}
-                                      onView={(id) => navigate(`/conciliacoes/${id}`)}
-                                      onRequestDelete={(id) => {
-                                        setPendingDeleteId(id);
-                                        setDeleteDialogOpen(true);
-                                      }}
-                                    />
-                                  ))
+                                    jobs.map((job) => (
+                                        <JobRow
+                                            key={job.id}
+                                            job={job}
+                                            onExport={(id) => exportMutation.mutate(id)}
+                                            onDownload={handleDownload}
+                                            onView={(id) => navigate(`/conciliacoes/${id}`)}
+                                            onRequestDelete={(id) => {
+                                                setPendingDeleteId(id);
+                                                setDeleteDialogOpen(true);
+                                            }}
+                                        />
+                                    ))
                                 )}
                             </div>
                         )}
                     </CardContent>
                 </Card>
-                <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-                    <AlertDialogContent>
-                        <AlertDialogHeader>
-                            <AlertDialogTitle>Confirmação de Exclusão</AlertDialogTitle>
-                            <AlertDialogDescription>
-                                Deseja realmente deletar esta conciliação e seus resultados? Esta ação não pode ser desfeita.
-                            </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                            <AlertDialogCancel
-                                onClick={() => {
-                                    setDeleteDialogOpen(false);
-                                    setPendingDeleteId(null);
-                                }}
-                            >
-                                Cancelar
-                            </AlertDialogCancel>
-                            <AlertDialogAction onClick={handleDeleteConfirm}>Excluir</AlertDialogAction>
-                        </AlertDialogFooter>
-                    </AlertDialogContent>
-                </AlertDialog>
+                <ConfirmDeleteDialog
+                    open={deleteDialogOpen}
+                    onOpenChange={(open) => {
+                        setDeleteDialogOpen(open);
+                        if (!open) setPendingDeleteId(null);
+                    }}
+                    onConfirm={handleDeleteConfirm}
+                    deleting={deleteMutation.isPending}
+                    description="Deseja realmente deletar esta conciliação e seus resultados? Esta ação não pode ser desfeita."
+                />
             </div>
         </PageSkeletonWrapper>
     );

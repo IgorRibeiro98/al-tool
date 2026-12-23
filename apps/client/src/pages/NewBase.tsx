@@ -1,4 +1,4 @@
-import { useMemo, useState, useCallback, useRef, useEffect } from "react";
+import { useMemo, useState, useCallback, useEffect } from "react";
 import type { FC } from "react";
 import { useNavigate } from "react-router-dom";
 import { z } from 'zod';
@@ -6,12 +6,14 @@ import { useForm, useFieldArray } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from "sonner";
 import { ArrowLeft, Plus, Trash2, Upload, Loader2 } from "lucide-react";
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createBases, fetchBaseSubtypes, fetchBases as fetchBasesApi } from '@/services/baseService';
+import { basesQueryKey } from '@/hooks/useBases';
 
 const MESSAGES = {
     CREATE_SUCCESS: (count: number) => `${count} base(s) cadastrada(s) com sucesso!`,
@@ -45,21 +47,28 @@ type FormValues = z.infer<typeof schema>;
 
 const ACCEPTED_FORMATS = ['.xlsx', '.xls', '.csv', '.xlsb'] as const;
 
+type ReferenceBase = {
+    id: number;
+    nome?: string | null;
+    header_coluna_inicial?: number | null;
+    header_linha_inicial?: number | null;
+};
+
+const referencePairKey = (tipo: string, subtype: string) => `${tipo}|||${subtype}`;
+
 const NewBase: FC = () => {
     const navigate = useNavigate();
-    const [submitting, setSubmitting] = useState(false);
-    const [subtypesList, setSubtypesList] = useState<Array<{ id?: number; name: string }>>([]);
-    const [referenceBasesMap, setReferenceBasesMap] = useState<Record<string, Array<any>>>({});
+    const queryClient = useQueryClient();
     const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
 
     const form = useForm<FormValues>({
         resolver: zodResolver(schema),
         defaultValues: {
             bases: [{
-                tipo: undefined as any,
+                tipo: undefined as unknown as FormValues['bases'][number]['tipo'],
                 nome: '',
                 periodo: '',
-                arquivo: undefined as any,
+                arquivo: undefined as unknown as File,
                 header_linha_inicial: 1,
                 header_coluna_inicial_letter: 'A',
             }],
@@ -70,7 +79,7 @@ const NewBase: FC = () => {
     const { fields, append, remove } = useFieldArray({ name: 'bases', control });
     const baseValues = watch('bases');
 
-    const selectedFiles = baseValues?.map((base) => base?.arquivo) ?? [];
+    const selectedFiles = useMemo(() => baseValues?.map((base) => base?.arquivo) ?? [], [baseValues]);
 
     const acceptMime = useMemo(() => ACCEPTED_FORMATS, []);
 
@@ -89,20 +98,14 @@ const NewBase: FC = () => {
 
     const addBaseRow = useCallback(() => {
         append({
-            tipo: undefined as any,
+            tipo: undefined as unknown as FormValues['bases'][number]['tipo'],
             nome: '',
             periodo: '',
-            arquivo: undefined as any,
+            arquivo: undefined as unknown as File,
             header_linha_inicial: 1,
             header_coluna_inicial_letter: 'A',
         });
     }, [append]);
-
-    const mountedRef = useRef(true);
-    useEffect(() => {
-        mountedRef.current = true;
-        return () => { mountedRef.current = false; };
-    }, []);
 
     const letterToNumber = useCallback((l: string) => {
         if (!l) return 1;
@@ -120,7 +123,78 @@ const NewBase: FC = () => {
         return String.fromCharCode(base + n - 1);
     }, [])
 
-    const onSubmit = useCallback(async (values: FormValues) => {
+    // Subtipos disponíveis (carregados uma vez, com cache).
+    const subtypesQuery = useQuery<Array<{ id?: number; name: string }>>({
+        queryKey: ['baseSubtypes'],
+        queryFn: async () => (await fetchBaseSubtypes()).data?.data ?? [],
+    });
+    const subtypesList = subtypesQuery.data ?? [];
+
+    useEffect(() => {
+        if (subtypesQuery.isError) {
+            toast.error('Falha ao carregar subtipos');
+        }
+    }, [subtypesQuery.isError]);
+
+    // Pares únicos tipo+subtipo preenchidos nas linhas do formulário.
+    const referencePairs = useMemo(() => {
+        const seen = new Set<string>();
+        const pairs: Array<{ tipo: string; subtype: string }> = [];
+        (baseValues ?? []).forEach((b) => {
+            if (b?.tipo && b?.subtype) {
+                const key = referencePairKey(b.tipo, b.subtype);
+                if (!seen.has(key)) {
+                    seen.add(key);
+                    pairs.push({ tipo: b.tipo, subtype: b.subtype });
+                }
+            }
+        });
+        return pairs;
+    }, [baseValues]);
+
+    // Bases de referência por par tipo+subtipo: uma query por par, disparada automaticamente
+    // quando ambos os campos estão preenchidos (substitui o fetch manual com cache local).
+    const referenceBases = useQueries({
+        queries: referencePairs.map(({ tipo, subtype }) => ({
+            queryKey: ['bases', 'reference', tipo, subtype] as const,
+            queryFn: async () => ((await fetchBasesApi({ tipo, subtype, pageSize: 200 })).data?.data ?? []) as ReferenceBase[],
+        })),
+        combine: (results) => ({
+            map: results.reduce<Record<string, ReferenceBase[]>>((acc, r, i) => {
+                const { tipo, subtype } = referencePairs[i];
+                acc[referencePairKey(tipo, subtype)] = r.data ?? [];
+                return acc;
+            }, {}),
+            hasError: results.some((r) => r.isError),
+        }),
+    });
+    const referenceBasesMap = referenceBases.map;
+
+    useEffect(() => {
+        if (referenceBases.hasError) {
+            toast.error('Falha ao carregar bases de referência');
+        }
+    }, [referenceBases.hasError]);
+
+    const createBasesMutation = useMutation({
+        mutationFn: (fd: FormData) => createBases(fd),
+        onSuccess: (resp) => {
+            const createdList: Base[] = resp?.data?.data ?? resp?.data ?? [];
+            const total = Array.isArray(createdList) ? createdList.length : 1;
+            toast.success(MESSAGES.CREATE_SUCCESS(total));
+            queryClient.invalidateQueries({ queryKey: basesQueryKey });
+            navigate('/bases');
+        },
+        onError: (err: unknown) => {
+            const e = err as { response?: { data?: { error?: string } }; message?: string };
+            console.error('create base failed', err);
+            toast.error(e?.response?.data?.error || e?.message || MESSAGES.CREATE_FAIL);
+        },
+    });
+    const submitting = createBasesMutation.isPending;
+    const { mutate: createBasesMutate } = createBasesMutation;
+
+    const onSubmit = useCallback((values: FormValues) => {
         const fd = new FormData();
         values.bases.forEach((base) => {
             fd.append('tipo', base.tipo);
@@ -132,58 +206,8 @@ const NewBase: FC = () => {
             fd.append('header_linha_inicial', String(base.header_linha_inicial ?? 1));
             fd.append('header_coluna_inicial', String(letterToNumber(base.header_coluna_inicial_letter || 'A')));
         });
-
-        setSubmitting(true);
-        try {
-            const resp = await createBases(fd);
-            const createdList: Base[] = resp?.data?.data ?? resp?.data ?? [];
-            const total = Array.isArray(createdList) ? createdList.length : 1;
-            toast.success(MESSAGES.CREATE_SUCCESS(total));
-            if (mountedRef.current) navigate('/bases');
-        } catch (err: unknown) {
-            const e = err as { response?: { data?: { error?: string } }; message?: string };
-            console.error('create base failed', err);
-            toast.error(e?.response?.data?.error || e?.message || MESSAGES.CREATE_FAIL);
-        } finally {
-            if (mountedRef.current) setSubmitting(false);
-        }
-    }, [navigate, letterToNumber]);
-
-    // load all subtypes once on mount
-    useEffect(() => {
-        let mounted = true;
-        fetchBaseSubtypes().then(r => {
-            const items = r?.data?.data || [];
-            if (mounted) setSubtypesList(items);
-        }).catch(() => { });
-        return () => { mounted = false; };
-    }, []);
-
-    // helper: load reference bases for a given tipo+subtype pair and cache them
-    const loadReferenceBases = useCallback((tipo?: string, subtype?: string) => {
-        if (!tipo || !subtype) return;
-        const key = `${tipo}|||${subtype}`;
-        if (referenceBasesMap[key]) return; // already loaded
-        fetchBasesApi({ tipo, subtype, pageSize: 200 }).then(r => {
-            const items = r?.data?.data || [];
-            setReferenceBasesMap(prev => ({ ...prev, [key]: items }));
-        }).catch(() => { });
-    }, [referenceBasesMap]);
-
-    // load candidate reference bases for each row when both tipo and subtype are set
-    useEffect(() => {
-        (baseValues || []).forEach((b, index) => {
-            if (b?.tipo && b?.subtype) {
-                const key = `${b.tipo}|||${b.subtype}`;
-                if (!referenceBasesMap[key]) {
-                    fetchBasesApi({ tipo: b.tipo, subtype: b.subtype, pageSize: 200 }).then(r => {
-                        const items = r?.data?.data || [];
-                        setReferenceBasesMap(prev => ({ ...prev, [key]: items }));
-                    }).catch(() => { });
-                }
-            }
-        });
-    }, [baseValues, referenceBasesMap]);
+        createBasesMutate(fd);
+    }, [createBasesMutate, letterToNumber]);
 
     return (
         <div className="space-y-6">
@@ -224,13 +248,7 @@ const NewBase: FC = () => {
                                                 <FormControl>
                                                     <Select
                                                         value={field.value ?? ''}
-                                                        onValueChange={(v) => {
-                                                            const newTipo = v || undefined;
-                                                            field.onChange(newTipo);
-                                                            // try to load reference bases if subtype already selected
-                                                            const currentSubtype = baseValues?.[index]?.subtype;
-                                                            if (newTipo && currentSubtype) loadReferenceBases(newTipo, currentSubtype);
-                                                        }}
+                                                        onValueChange={(v) => field.onChange(v || undefined)}
                                                     >
                                                         <SelectTrigger>
                                                             <SelectValue placeholder="Selecione o tipo" />
@@ -274,25 +292,19 @@ const NewBase: FC = () => {
                                                 <FormControl>
                                                     <Select
                                                         value={field.value ?? ''}
-                                                        onValueChange={(v) => {
-                                                            const newSubtype = v || undefined;
-                                                            field.onChange(newSubtype);
-                                                            // try to load reference bases if tipo already selected
-                                                            const currentTipo = baseValues?.[index]?.tipo;
-                                                            if (currentTipo && newSubtype) loadReferenceBases(currentTipo, newSubtype);
-                                                        }}
+                                                        onValueChange={(v) => field.onChange(v || undefined)}
                                                     >
                                                         <SelectTrigger>
                                                             <SelectValue placeholder="Selecione um subtipo (opcional)" />
                                                         </SelectTrigger>
                                                         <SelectContent>
-                                                            {(subtypesList || []).map((s: any) => (
+                                                            {(subtypesList || []).map((s) => (
                                                                 <SelectItem key={s.id ?? s.name} value={s.name}>{s.name}</SelectItem>
                                                             ))}
                                                         </SelectContent>
                                                     </Select>
                                                 </FormControl>
-                                                <FormDescription>Escolha um subtipo pré-criado para este tipo</FormDescription>
+                                                <FormDescription>Escolha um subtipo pré-criado</FormDescription>
                                                 <FormMessage />
                                             </FormItem>
                                         )}
@@ -314,7 +326,7 @@ const NewBase: FC = () => {
                                                             if (id) {
                                                                 const key = `${baseValues?.[index]?.tipo}|||${baseValues?.[index]?.subtype}`;
                                                                 const candidates = referenceBasesMap[key] || [];
-                                                                const selected = candidates.find((b: any) => String(b.id) === String(id));
+                                                                const selected = candidates.find((b) => String(b.id) === String(id));
                                                                 if (selected) {
                                                                     if (selected.header_coluna_inicial) {
                                                                         setValue(`bases.${index}.header_coluna_inicial_letter`, numberToLetter(selected.header_coluna_inicial));
@@ -330,7 +342,7 @@ const NewBase: FC = () => {
                                                             <SelectValue placeholder="Selecione uma base de referência" />
                                                         </SelectTrigger>
                                                         <SelectContent>
-                                                            {(referenceBasesMap[`${baseValues?.[index]?.tipo}|||${baseValues?.[index]?.subtype}`] || []).map((bRef: any) => (
+                                                            {(referenceBasesMap[`${baseValues?.[index]?.tipo}|||${baseValues?.[index]?.subtype}`] || []).map((bRef) => (
                                                                 <SelectItem key={bRef.id} value={String(bRef.id)}>{bRef.nome}</SelectItem>
                                                             ))}
                                                         </SelectContent>
@@ -371,9 +383,14 @@ const NewBase: FC = () => {
                                                             e.preventDefault();
                                                             setDraggingIndex(null);
                                                             const f = e.dataTransfer?.files?.[0];
-                                                            if (f) {
-                                                                field.onChange(f);
+                                                            if (!f) return;
+                                                            const fileName = f.name.toLowerCase();
+                                                            const isAccepted = ACCEPTED_FORMATS.some((ext) => fileName.endsWith(ext));
+                                                            if (!isAccepted) {
+                                                                toast.error(`Formato de arquivo não suportado. Formatos aceitos: ${ACCEPTED_FORMATS.join(', ')}`);
+                                                                return;
                                                             }
+                                                            field.onChange(f);
                                                         }}
                                                     >
                                                         <input
@@ -436,16 +453,15 @@ const NewBase: FC = () => {
                                                                 type="text"
                                                                 value={field.value == null ? '' : String(field.value)}
                                                                 onFocus={(e) => {
-                                                                    (field.onChange as any)('');
                                                                     (e.target as HTMLInputElement).select();
                                                                 }}
                                                                 onChange={(e) => {
-                                                                    (field.onChange as any)(e.target.value);
+                                                                    (field.onChange as (value: unknown) => void)(e.target.value);
                                                                 }}
                                                                 onBlur={() => {
                                                                     const v = field.value as unknown;
                                                                     if (v == null || String(v).trim() === '') {
-                                                                        (field.onChange as any)('1');
+                                                                        (field.onChange as (value: unknown) => void)('1');
                                                                     }
                                                                 }}
                                                             />

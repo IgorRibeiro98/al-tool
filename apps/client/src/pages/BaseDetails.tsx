@@ -3,13 +3,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { ArrowLeft, Trash, Loader2 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FC } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import PageSkeletonWrapper from '@/components/PageSkeletonWrapper';
 import {
     getBase,
     fetchBasePreview,
-    getBaseColumns,
     deleteBase,
     createDerivedColumn,
     getDerivedColumnJobStatus,
@@ -18,9 +18,10 @@ import {
     updateBase,
     setBaseColumnMonetary,
 } from '@/services/baseService';
+import { useBaseColumnsQuery, basesQueryKey, baseColumnsQueryKey } from '@/hooks/useBases';
+import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog';
 import { toast } from 'sonner';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { StatusChip } from '@/components/StatusChip';
 import {
@@ -29,16 +30,6 @@ import {
     isConversionStatusActive,
     isIngestStatusActive,
 } from '@/lib/baseStatus';
-import {
-    AlertDialog,
-    AlertDialogContent,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogAction,
-    AlertDialogCancel,
-} from '@/components/ui/alert-dialog';
 
 const POLL_INTERVAL_MS = 5000;
 const PREVIEW_CONTAINER_MAX_HEIGHT = '48vh';
@@ -58,24 +49,20 @@ function formatDateOrDash(date?: string | null): string {
     }
 }
 
+type DerivedOp = 'ABS' | 'INVERTER';
+
 const BaseDetails: FC = () => {
     const navigate = useNavigate();
     const { id } = useParams();
-    const [base, setBase] = useState<any | null>(null);
-    const [preview, setPreview] = useState<any | null>(null);
-    const [baseColumns, setBaseColumns] = useState<any[] | null>(null);
+    const queryClient = useQueryClient();
+    const numId = Number(id);
+    const hasValidId = Number.isFinite(numId) && numId > 0;
+
     const [newColsSelection, setNewColsSelection] = useState<string[]>(['ABS']);
     const [absSourceColumn, setAbsSourceColumn] = useState<string | null>(null);
     const [inverterSourceColumn, setInverterSourceColumn] = useState<string | null>(null);
-    const [absTargetName, setAbsTargetName] = useState<string>('');
-    const [inverterTargetName, setInverterTargetName] = useState<string>('');
-    const [loading, setLoading] = useState(false);
-    const [previewLoading, setPreviewLoading] = useState(false);
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-    const [pendingDelete, setPendingDelete] = useState<number | null>(null);
-    const [referenceCandidates, setReferenceCandidates] = useState<any[]>([]);
     const [selectedReference, setSelectedReference] = useState<number | null>(null);
-    const [reuseLoading, setReuseLoading] = useState(false);
     // Track derived column jobs in progress with their status
     const [derivedColumnJobs, setDerivedColumnJobs] = useState<Record<string, {
         jobId: number;
@@ -87,184 +74,209 @@ const BaseDetails: FC = () => {
         totalRows: number;
         error?: string;
     }>>({});
-    const pollRef = useRef<number | null>(null);
-    const lastBaseRef = useRef<any | null>(null);
+    const lastBaseRef = useRef<Base | null>(null);
+    const referenceBaseIdRef = useRef<number | null>(null);
+    const isMountedRef = useRef(true);
+    const jobTimeoutIdsRef = useRef<Set<number>>(new Set());
 
-    const loadPreviewAndColumns = useCallback(async (baseId: number) => {
-        setPreviewLoading(true);
-        try {
-            const [previewRes, colsRes] = await Promise.all([fetchBasePreview(baseId), getBaseColumns(baseId)]);
-            setPreview(previewRes.data);
-            setBaseColumns(colsRes.data.data ?? []);
-        } catch (err) {
-            console.error('Failed to refresh base preview', err);
-            toast.error('Falha ao atualizar preview da base');
-        } finally {
-            setPreviewLoading(false);
-        }
+    useEffect(() => {
+        isMountedRef.current = true;
+        const timeouts = jobTimeoutIdsRef.current;
+        return () => {
+            isMountedRef.current = false;
+            timeouts.forEach((tid) => window.clearTimeout(tid));
+            timeouts.clear();
+        };
     }, []);
 
-    const loadReferenceCandidates = useCallback(async (b: any | null) => {
-        if (!b) return setReferenceCandidates([]);
-        try {
-            const params: any = { tipo: b.tipo };
-            if (b.subtype) params.subtype = b.subtype;
-            const resp = await fetchBases(params);
-            const candidates = (resp.data.data || []).filter((r: any) => r.id !== b.id && r.tabela_sqlite);
-            setReferenceCandidates(candidates);
-            setSelectedReference(b.reference_base_id ?? null);
-        } catch (e) {
-            console.error('Failed to load reference candidates', e);
-            setReferenceCandidates([]);
-        }
+    const scheduleJobTimeout = useCallback((fn: () => void, delay: number) => {
+        if (!isMountedRef.current) return;
+        const tid = window.setTimeout(() => {
+            jobTimeoutIdsRef.current.delete(tid);
+            if (!isMountedRef.current) return;
+            fn();
+        }, delay);
+        jobTimeoutIdsRef.current.add(tid);
     }, []);
 
-    const loadBaseData = useCallback(
-        async (options?: { includePreview?: boolean; silentError?: boolean }) => {
-            if (!id) return null;
-            const numId = Number(id);
-            const { includePreview = false, silentError = false } = options || {};
-            if (includePreview) setLoading(true);
-
-            try {
-                const baseRes = await getBase(numId);
-                const previous = lastBaseRef.current;
-                setBase(baseRes.data);
-                lastBaseRef.current = baseRes.data;
-
-                if (includePreview && baseRes.data.tabela_sqlite) {
-                    await loadPreviewAndColumns(numId);
-                } else if (includePreview) {
-                    setPreview(null);
-                    setBaseColumns([]);
-                }
-
-                if (!previous?.tabela_sqlite && baseRes.data.tabela_sqlite) {
-                    toast.success('Ingestão concluída. Atualizando preview...');
-                    await loadPreviewAndColumns(numId);
-                }
-
-                return baseRes.data;
-            } catch (err) {
-                console.error('Failed to load base details', err);
-                if (!silentError) toast.error('Falha ao carregar detalhes da base');
-                return null;
-            } finally {
-                if (includePreview) setLoading(false);
-            }
+    // Detalhe da base com polling condicional: só refaz a cada 5s enquanto conversão/ingestão estiver ativa.
+    const baseQuery = useQuery<Base>({
+        queryKey: ['bases', numId],
+        queryFn: async () => (await getBase(numId)).data as Base,
+        enabled: hasValidId,
+        refetchInterval: (query) => {
+            const current = query.state.data;
+            const active = !!current && (isConversionStatusActive(current.conversion_status) || isIngestStatusActive(current));
+            return active ? POLL_INTERVAL_MS : false;
         },
-        [id, loadPreviewAndColumns]
+    });
+    const baseData = baseQuery.data;
+    const base = baseData ?? null;
+    const loading = baseQuery.isLoading;
+
+    // Preview e colunas só existem após a ingestão criar a tabela.
+    const columnsQuery = useBaseColumnsQuery(base?.tabela_sqlite ? numId : null);
+    const baseColumns = useMemo(() => columnsQuery.data ?? [], [columnsQuery.data]);
+
+    const previewQuery = useQuery<BasePreview>({
+        queryKey: ['bases', numId, 'preview'],
+        queryFn: async () => (await fetchBasePreview(numId)).data as BasePreview,
+        enabled: hasValidId && !!base?.tabela_sqlite,
+    });
+    const preview = previewQuery.data ?? null;
+    const previewLoading = previewQuery.isLoading || columnsQuery.isLoading;
+
+    // Toast "Ingestão concluída" apenas na transição (sem tabela -> com tabela); a primeira carga só semeia o snapshot.
+    useEffect(() => {
+        if (!baseData) return;
+        const previous = lastBaseRef.current;
+        if (previous && previous.id === baseData.id && !previous.tabela_sqlite && baseData.tabela_sqlite) {
+            toast.success('Ingestão concluída. Atualizando preview...');
+        }
+        lastBaseRef.current = baseData;
+    }, [baseData]);
+
+    // Erro só na carga inicial: falhas de refetch em background (polling) mantêm os dados e ficam silenciosas.
+    useEffect(() => {
+        if (baseQuery.isError && baseData === undefined) {
+            toast.error('Falha ao carregar detalhes da base');
+        }
+    }, [baseQuery.isError, baseData]);
+
+    useEffect(() => {
+        if (previewQuery.isError || columnsQuery.isError) {
+            toast.error('Falha ao atualizar preview da base');
+        }
+    }, [previewQuery.isError, columnsQuery.isError]);
+
+    // A seleção de referência só é redefinida ao trocar de base (não em refetches do polling).
+    useEffect(() => {
+        if (!baseData) return;
+        if (referenceBaseIdRef.current !== baseData.id) {
+            referenceBaseIdRef.current = baseData.id;
+            setSelectedReference(baseData.reference_base_id ?? null);
+        }
+    }, [baseData]);
+
+    const baseTipo = base?.tipo;
+    const baseSubtype = base?.subtype ?? null;
+
+    // Candidatos a modelo de referência (mesmo tipo/subtipo).
+    const referenceCandidatesQuery = useQuery<Base[]>({
+        queryKey: ['bases', { tipo: baseTipo ?? null, subtype: baseSubtype }],
+        queryFn: async () => {
+            const params: Record<string, unknown> = { tipo: baseTipo };
+            if (baseSubtype) params.subtype = baseSubtype;
+            const resp = await fetchBases(params);
+            return (resp.data?.data ?? []) as Base[];
+        },
+        enabled: !!baseTipo,
+    });
+    const referenceCandidates = useMemo(
+        () => (referenceCandidatesQuery.data ?? []).filter((r) => r.id !== numId && !!r.tabela_sqlite),
+        [referenceCandidatesQuery.data, numId]
     );
 
-    useEffect(() => {
-        loadBaseData({ includePreview: true });
-    }, [loadBaseData]);
-
-    useEffect(() => {
-        loadReferenceCandidates(base);
-    }, [base, loadReferenceCandidates]);
-
-    const shouldPoll = !!base && (isConversionStatusActive(base?.conversion_status) || isIngestStatusActive(base));
-
-    useEffect(() => {
-        if (!id) return;
-        if (!shouldPoll) {
-            if (pollRef.current) {
-                clearInterval(pollRef.current);
-                pollRef.current = null;
-            }
-            return;
-        }
-
-        const interval = window.setInterval(() => {
-            loadBaseData({ silentError: true });
-        }, POLL_INTERVAL_MS);
-        pollRef.current = interval;
-
-        return () => {
-            clearInterval(interval);
-            pollRef.current = null;
-        };
-    }, [id, shouldPoll, loadBaseData]);
+    // Invalida detalhe, preview e colunas desta base (as três queries compartilham o prefixo ['bases', numId]).
+    const invalidateBaseDetail = useCallback(() => {
+        queryClient.invalidateQueries({ queryKey: ['bases', numId] });
+    }, [queryClient, numId]);
 
     const conversionMeta = getConversionStatusMeta(base?.conversion_status);
     const ingestMeta = getIngestStatusMeta(base ?? undefined);
     const conversionError = base?.conversion_status === 'FAILED' ? truncate(base?.conversion_error) : null;
     const ingestError = base?.ingest_status === 'FAILED' ? truncate(base?.ingest_job?.erro) : null;
 
-    const handleDelete = useCallback(async () => {
-        if (!pendingDelete) return;
-        try {
-            await deleteBase(pendingDelete);
+    const deleteMutation = useMutation({
+        mutationFn: (baseId: number) => deleteBase(baseId),
+        onSuccess: () => {
             toast.success('Base deletada');
             navigate('/bases');
-        } catch (e) {
+            queryClient.removeQueries({ queryKey: ['bases', numId] });
+            queryClient.invalidateQueries({ queryKey: basesQueryKey });
+        },
+        onError: (e) => {
             console.error('Delete base failed', e);
             toast.error('Falha ao deletar base');
-        } finally {
+        },
+        onSettled: () => {
             setDeleteDialogOpen(false);
-            setPendingDelete(null);
-        }
-    }, [pendingDelete, navigate]);
+        },
+    });
 
-    const handleSaveReference = async () => {
-        if (!id) return toast.error('Base inválida');
-        try {
-            setLoading(true);
-            await updateBase(Number(id), { reference_base_id: selectedReference });
+    const saveReferenceMutation = useMutation({
+        mutationFn: async (referenceId: number | null) => {
+            await updateBase(numId, { reference_base_id: referenceId });
             toast.success('Base atualizada');
-            if (selectedReference) {
+            if (referenceId) {
                 try {
-                    setReuseLoading(true);
-                    await reuseMonetaryFlags(selectedReference, { targetBaseIds: [Number(id)], matchBy: 'excel_name', override: true });
+                    await reuseMonetaryFlags(referenceId, { targetBaseIds: [numId], matchBy: 'excel_name', override: true });
                     toast.success('Flags do modelo aplicadas automaticamente');
-                } catch (rfErr: any) {
+                } catch (rfErr) {
                     console.error('Auto-apply reference flags failed', rfErr);
-                    const serverMsg = rfErr?.response?.data?.error || rfErr?.response?.data || rfErr?.message || 'Falha ao aplicar flags do modelo automaticamente';
+                    const axiosErr = rfErr as { response?: { data?: { error?: string } | string }; message?: string };
+                    const data = axiosErr?.response?.data;
+                    const serverMsg = (typeof data === 'object' && data?.error) || (typeof data === 'string' && data)
+                        || axiosErr?.message || 'Falha ao aplicar flags do modelo automaticamente';
                     toast.error(String(serverMsg));
-                } finally {
-                    setReuseLoading(false);
                 }
             }
-            await loadBaseData({ includePreview: true });
-        } catch (e) {
+        },
+        onSuccess: () => {
+            invalidateBaseDetail();
+        },
+        onError: (e) => {
             console.error('Failed to update base reference', e);
             toast.error('Falha ao atualizar referência');
-        } finally {
-            setLoading(false);
-        }
-    };
+        },
+    });
+    const savingReference = saveReferenceMutation.isPending;
 
-    const handleApplyReferenceFlags = async () => {
-        if (!selectedReference) return toast.error('Selecione uma base de referência');
-        if (!id) return toast.error('Base inválida');
-        try {
-            setReuseLoading(true);
-            await reuseMonetaryFlags(selectedReference, { targetBaseIds: [Number(id)], matchBy: 'excel_name', override: false });
-            toast.success('Flags aplicadas a partir do modelo');
-            await loadBaseData({ includePreview: true });
-        } catch (e) {
-            console.error('Failed to apply reference flags', e);
-            toast.error('Falha ao aplicar flags do modelo');
-        } finally {
-            setReuseLoading(false);
-        }
-    };
+    const monetaryMutation = useMutation({
+        mutationFn: async ({ columnId, checked }: { columnId: number; checked: boolean }) => {
+            const resp = await setBaseColumnMonetary(numId, columnId, checked ? 1 : 0);
+            return { columnId, patch: (resp.data?.data ?? {}) as Partial<BaseColumn> };
+        },
+        onSuccess: ({ columnId, patch }) => {
+            queryClient.setQueryData<BaseColumn[]>(baseColumnsQueryKey(numId), (prev) =>
+                (prev ?? []).map((p) => (p.id === columnId ? { ...p, ...patch } : p)));
+            toast.success('Atualizado');
+        },
+        onError: (err) => {
+            console.error('Failed to update column monetary flag', err);
+            toast.error('Falha ao atualizar coluna');
+        },
+    });
+    const savingMonetary = monetaryMutation.isPending;
 
-    const pollDerivedColumnJob = useCallback(async (baseId: number, jobId: number, op: string) => {
+    // Polling manual de job de coluna derivada: acompanha progresso de um job específico
+    // (não é fetching de lista), por isso permanece fora do react-query.
+    const pollDerivedColumnJob = useCallback((jobBaseId: number, jobId: number, op: string) => {
         const pollInterval = 2000;
-        const jobKey = `${baseId}-${op}`;
+        const maxConsecutiveErrors = 5;
+        const jobKey = `${jobBaseId}-${op}`;
+        let consecutiveErrors = 0;
+        const removeJobFromTracking = () => {
+            setDerivedColumnJobs(prev => {
+                const updated = { ...prev };
+                delete updated[jobKey];
+                return updated;
+            });
+        };
         const poll = async () => {
+            if (!isMountedRef.current) return;
             try {
-                const resp = await getDerivedColumnJobStatus(baseId, jobId);
+                const resp = await getDerivedColumnJobStatus(jobBaseId, jobId);
                 const job = resp.data.job;
+                consecutiveErrors = 0;
+                if (!isMountedRef.current) return;
 
                 // Update state with job progress
                 setDerivedColumnJobs(prev => ({
                     ...prev,
                     [jobKey]: {
                         jobId,
-                        baseId,
+                        baseId: jobBaseId,
                         op,
                         status: job.status,
                         progress: job.progress || 0,
@@ -277,45 +289,46 @@ const BaseDetails: FC = () => {
                 if (job.status === 'DONE') {
                     toast.success(`Coluna ${op} criada com sucesso (${job.processed_rows} linhas)`);
                     // Remove from tracking after a short delay
-                    setTimeout(() => {
-                        setDerivedColumnJobs(prev => {
-                            const updated = { ...prev };
-                            delete updated[jobKey];
-                            return updated;
-                        });
-                    }, 3000);
-                    await loadBaseData({ includePreview: true });
+                    scheduleJobTimeout(removeJobFromTracking, 3000);
+                    invalidateBaseDetail();
                     return;
                 }
                 if (job.status === 'FAILED') {
                     toast.error(`Falha ao criar coluna ${op}: ${job.error || 'Erro desconhecido'}`);
                     // Remove from tracking after a short delay
-                    setTimeout(() => {
-                        setDerivedColumnJobs(prev => {
-                            const updated = { ...prev };
-                            delete updated[jobKey];
-                            return updated;
-                        });
-                    }, 5000);
+                    scheduleJobTimeout(removeJobFromTracking, 5000);
                     return;
                 }
-                setTimeout(poll, pollInterval);
+                scheduleJobTimeout(poll, pollInterval);
             } catch (e) {
                 console.error('Error polling derived column job', e);
-                setTimeout(poll, pollInterval * 2);
+                consecutiveErrors += 1;
+                if (consecutiveErrors >= maxConsecutiveErrors) {
+                    if (isMountedRef.current) {
+                        toast.error(`Falha ao acompanhar o job da coluna ${op}. Recarregue a página para verificar o status.`);
+                        removeJobFromTracking();
+                    }
+                    return;
+                }
+                scheduleJobTimeout(poll, pollInterval * 2);
             }
         };
         poll();
-    }, [loadBaseData]);
+    }, [invalidateBaseDetail, scheduleJobTimeout]);
 
-    const handleCreateAbsColumn = useCallback(async () => {
-        if (!id) return toast.error('Base inválida');
-        if (!absSourceColumn) return toast.error('Selecione a coluna de origem para ABS');
-        const numId = Number(id);
-        const jobKey = `${numId}-ABS`;
+    const createColumnMutation = useMutation({
+        mutationFn: ({ sourceColumn, op }: { sourceColumn: string; op: DerivedOp }) =>
+            createDerivedColumn(numId, sourceColumn, op),
+    });
+    const savingColumn = createColumnMutation.isPending;
+    const { mutateAsync: createColumnAsync } = createColumnMutation;
+
+    const handleCreateDerivedColumn = useCallback(async (op: DerivedOp, sourceColumn: string | null) => {
+        if (!hasValidId) return toast.error('Base inválida');
+        if (!sourceColumn) return toast.error(`Selecione a coluna de origem para ${op}`);
+        const jobKey = `${numId}-${op}`;
         try {
-            setLoading(true);
-            const resp = await createDerivedColumn(numId, absSourceColumn as string, 'ABS');
+            const resp = await createColumnAsync({ sourceColumn, op });
             if (resp.data.background) {
                 // Track job in state for visual feedback
                 setDerivedColumnJobs(prev => ({
@@ -323,7 +336,7 @@ const BaseDetails: FC = () => {
                     [jobKey]: {
                         jobId: resp.data.jobId,
                         baseId: numId,
-                        op: 'ABS',
+                        op,
                         status: 'RUNNING',
                         progress: 0,
                         processedRows: 0,
@@ -331,54 +344,16 @@ const BaseDetails: FC = () => {
                     }
                 }));
                 toast.info(resp.data.message || 'Processamento iniciado em background');
-                pollDerivedColumnJob(numId, resp.data.jobId, 'ABS');
+                pollDerivedColumnJob(numId, resp.data.jobId, op);
             } else {
                 toast.success(`Coluna ${resp.data.column} criada (${resp.data.rowsUpdated} linhas atualizadas)`);
-                await loadBaseData({ includePreview: true });
+                invalidateBaseDetail();
             }
-        } catch (e: any) {
-            console.error('create ABS failed', e);
-            toast.error(e?.message || 'Falha ao criar coluna ABS');
-        } finally {
-            setLoading(false);
+        } catch (e) {
+            console.error(`create ${op} failed`, e);
+            toast.error(e instanceof Error && e.message ? e.message : `Falha ao criar coluna ${op}`);
         }
-    }, [id, absSourceColumn, loadBaseData, pollDerivedColumnJob]);
-
-    const handleCreateInverterColumn = useCallback(async () => {
-        if (!id) return toast.error('Base inválida');
-        if (!inverterSourceColumn) return toast.error('Selecione a coluna de origem para INVERTER');
-        const numId = Number(id);
-        const jobKey = `${numId}-INVERTER`;
-        try {
-            setLoading(true);
-            const resp = await createDerivedColumn(numId, inverterSourceColumn as string, 'INVERTER');
-            if (resp.data.background) {
-                // Track job in state for visual feedback
-                setDerivedColumnJobs(prev => ({
-                    ...prev,
-                    [jobKey]: {
-                        jobId: resp.data.jobId,
-                        baseId: numId,
-                        op: 'INVERTER',
-                        status: 'RUNNING',
-                        progress: 0,
-                        processedRows: 0,
-                        totalRows: resp.data.rowCount || 0
-                    }
-                }));
-                toast.info(resp.data.message || 'Processamento iniciado em background');
-                pollDerivedColumnJob(numId, resp.data.jobId, 'INVERTER');
-            } else {
-                toast.success(`Coluna ${resp.data.column} criada (${resp.data.rowsUpdated} linhas atualizadas)`);
-                await loadBaseData({ includePreview: true });
-            }
-        } catch (e: any) {
-            console.error('create INVERTER failed', e);
-            toast.error(e?.message || 'Falha ao criar coluna INVERTER');
-        } finally {
-            setLoading(false);
-        }
-    }, [id, inverterSourceColumn, loadBaseData, pollDerivedColumnJob]);
+    }, [hasValidId, numId, createColumnAsync, pollDerivedColumnJob, invalidateBaseDetail]);
 
     return (
         <PageSkeletonWrapper loading={loading}>
@@ -389,7 +364,7 @@ const BaseDetails: FC = () => {
                             <CardTitle>Informações da Base</CardTitle>
                             <div className="flex items-center gap-2">
                                 <Button variant="ghost" size="sm" onClick={() => navigate('/bases')}><ArrowLeft size={16} /> Voltar</Button>
-                                <Button variant="destructive" size="sm" onClick={() => { setPendingDelete(Number(id)); setDeleteDialogOpen(true); }}><Trash size={16} /></Button>
+                                <Button variant="destructive" size="sm" onClick={() => setDeleteDialogOpen(true)}><Trash size={16} /></Button>
                             </div>
                         </div>
                     </CardHeader>
@@ -432,12 +407,10 @@ const BaseDetails: FC = () => {
                             </div>
 
                             <div className="w-full md:w-2/4 rounded-lg border p-4 bg-muted/20">
-                                {/* <p className="text-sm text-muted-foreground mb-2">Ações</p> */}
                                 <p className="text-sm text-muted-foreground mb-2">Modelo de referência (mesmo subtipo)</p>
                                 {base?.tabela_sqlite ? (
                                     <div className="flex items-start md:items-center gap-3">
                                         <div className="flex-1 min-w-0">
-                                            {/* <p className="text-xs text-muted-foreground">Modelo de referência (mesmo subtype)</p> */}
                                             <div className=" w-full">
                                                 <Select value={selectedReference ? String(selectedReference) : '__none'} onValueChange={(v) => setSelectedReference(v && v !== '__none' ? Number(v) : null)}>
                                                     <SelectTrigger>
@@ -454,7 +427,7 @@ const BaseDetails: FC = () => {
                                         </div>
 
                                         <div className="flex-shrink-0">
-                                            <Button size="sm" onClick={handleSaveReference} disabled={loading || reuseLoading}>{loading ? 'Salvando...' : 'Salvar'}</Button>
+                                            <Button size="sm" onClick={() => saveReferenceMutation.mutate(selectedReference)} disabled={savingReference}>{savingReference ? 'Salvando...' : 'Salvar'}</Button>
                                         </div>
                                     </div>
                                 ) : (
@@ -476,121 +449,113 @@ const BaseDetails: FC = () => {
                             <p className="text-sm text-muted-foreground">Selecione as colunas derivadas que deseja adicionar</p>
                             {/* Checkboxes moved inline with each derived-column row for better alignment */}
 
-                            {true && (
-                                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-                                    <div className="col-span-12 md:col-span-1 flex items-center">
-                                        <label className="flex items-center gap-2">
-                                            <Checkbox checked={newColsSelection.includes('ABS')} onCheckedChange={(v) => {
-                                                const checked = v === true;
-                                                setNewColsSelection((prev) => {
-                                                    if (checked) return Array.from(new Set([...prev, 'ABS']));
-                                                    return prev.filter(p => p !== 'ABS');
-                                                });
-                                            }} />
-                                            <span className="text-sm">ABS</span>
-                                        </label>
-                                    </div>
-
-                                    <div className="col-span-12 md:col-span-6">
-                                        {Array.isArray(baseColumns) && baseColumns.length > 0 ? (
-                                            <Select value={absSourceColumn ?? undefined} onValueChange={(v) => setAbsSourceColumn(!v || v === '__none' ? null : v)}>
-                                                <SelectTrigger>
-                                                    <SelectValue placeholder="Coluna origem (ABS)" />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {baseColumns.map((c) => (
-                                                        <SelectItem key={c.sqlite_name} value={c.sqlite_name}>{c.excel_name || c.sqlite_name}</SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                        ) : (
-                                            <div className="text-xs text-muted-foreground">Carregue o preview para listar colunas</div>
-                                        )}
-                                    </div>
-
-
-
-                                    <div className="col-span-12 md:col-span-3 flex items-center gap-2 justify-start">
-                                        <Button
-                                            onClick={handleCreateAbsColumn}
-                                            disabled={
-                                                !newColsSelection.includes('ABS') ||
-                                                !absSourceColumn ||
-                                                loading ||
-                                                (id != null && derivedColumnJobs[`${id}-ABS`]?.status === 'RUNNING')
-                                            }
-                                        >
-                                            {id != null && derivedColumnJobs[`${id}-ABS`]?.status === 'RUNNING' ? (
-                                                <>
-                                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                                    Processando...
-                                                </>
-                                            ) : (
-                                                'Criar coluna'
-                                            )}
-                                        </Button>
-                                        <Button variant="outline" onClick={() => { setNewColsSelection((prev) => prev.filter(p => p !== 'ABS')); setAbsSourceColumn(null); setAbsTargetName(''); }}>Limpar</Button>
-                                    </div>
+                            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+                                <div className="col-span-12 md:col-span-1 flex items-center">
+                                    <label className="flex items-center gap-2">
+                                        <Checkbox checked={newColsSelection.includes('ABS')} onCheckedChange={(v) => {
+                                            const checked = v === true;
+                                            setNewColsSelection((prev) => {
+                                                if (checked) return Array.from(new Set([...prev, 'ABS']));
+                                                return prev.filter(p => p !== 'ABS');
+                                            });
+                                        }} />
+                                        <span className="text-sm">ABS</span>
+                                    </label>
                                 </div>
-                            )}
 
-                            {true && (
-                                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center pt-4">
-                                    <div className="col-span-12 md:col-span-1 flex items-center">
-                                        <label className="flex items-center gap-2">
-                                            <Checkbox checked={newColsSelection.includes('INVERTER')} onCheckedChange={(v) => {
-                                                const checked = v === true;
-                                                setNewColsSelection((prev) => {
-                                                    if (checked) return Array.from(new Set([...prev, 'INVERTER']));
-                                                    return prev.filter(p => p !== 'INVERTER');
-                                                });
-                                            }} />
-                                            <span className="text-sm">INVERTER</span>
-                                        </label>
-                                    </div>
-
-                                    <div className="col-span-12 md:col-span-6">
-                                        {Array.isArray(baseColumns) && baseColumns.length > 0 ? (
-                                            <Select value={inverterSourceColumn ?? undefined} onValueChange={(v) => setInverterSourceColumn(!v || v === '__none' ? null : v)}>
-                                                <SelectTrigger>
-                                                    <SelectValue placeholder="Coluna origem (INVERTER)" />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {baseColumns.map((c) => (
-                                                        <SelectItem key={c.sqlite_name} value={c.sqlite_name}>{c.excel_name || c.sqlite_name}</SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                        ) : (
-                                            <div className="text-xs text-muted-foreground">Carregue o preview para listar colunas</div>
-                                        )}
-                                    </div>
-
-
-
-                                    <div className="col-span-12 md:col-span-3 flex items-center gap-2 justify-start">
-                                        <Button
-                                            onClick={handleCreateInverterColumn}
-                                            disabled={
-                                                !newColsSelection.includes('INVERTER') ||
-                                                !inverterSourceColumn ||
-                                                loading ||
-                                                (id != null && derivedColumnJobs[`${id}-INVERTER`]?.status === 'RUNNING')
-                                            }
-                                        >
-                                            {id != null && derivedColumnJobs[`${id}-INVERTER`]?.status === 'RUNNING' ? (
-                                                <>
-                                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                                    Processando...
-                                                </>
-                                            ) : (
-                                                'Criar coluna'
-                                            )}
-                                        </Button>
-                                        <Button variant="outline" onClick={() => { setNewColsSelection((prev) => prev.filter(p => p !== 'INVERTER')); setInverterSourceColumn(null); setInverterTargetName(''); }}>Limpar</Button>
-                                    </div>
+                                <div className="col-span-12 md:col-span-6">
+                                    {Array.isArray(baseColumns) && baseColumns.length > 0 ? (
+                                        <Select value={absSourceColumn ?? undefined} onValueChange={(v) => setAbsSourceColumn(!v || v === '__none' ? null : v)}>
+                                            <SelectTrigger>
+                                                <SelectValue placeholder="Coluna origem (ABS)" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {baseColumns.map((c) => (
+                                                    <SelectItem key={c.sqlite_name} value={c.sqlite_name}>{c.excel_name || c.sqlite_name}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    ) : (
+                                        <div className="text-xs text-muted-foreground">Carregue o preview para listar colunas</div>
+                                    )}
                                 </div>
-                            )}
+
+                                <div className="col-span-12 md:col-span-3 flex items-center gap-2 justify-start">
+                                    <Button
+                                        onClick={() => handleCreateDerivedColumn('ABS', absSourceColumn)}
+                                        disabled={
+                                            !newColsSelection.includes('ABS') ||
+                                            !absSourceColumn ||
+                                            savingColumn ||
+                                            (id != null && derivedColumnJobs[`${id}-ABS`]?.status === 'RUNNING')
+                                        }
+                                    >
+                                        {id != null && derivedColumnJobs[`${id}-ABS`]?.status === 'RUNNING' ? (
+                                            <>
+                                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                                Processando...
+                                            </>
+                                        ) : (
+                                            'Criar coluna'
+                                        )}
+                                    </Button>
+                                    <Button variant="outline" onClick={() => { setNewColsSelection((prev) => prev.filter(p => p !== 'ABS')); setAbsSourceColumn(null); }}>Limpar</Button>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center pt-4">
+                                <div className="col-span-12 md:col-span-1 flex items-center">
+                                    <label className="flex items-center gap-2">
+                                        <Checkbox checked={newColsSelection.includes('INVERTER')} onCheckedChange={(v) => {
+                                            const checked = v === true;
+                                            setNewColsSelection((prev) => {
+                                                if (checked) return Array.from(new Set([...prev, 'INVERTER']));
+                                                return prev.filter(p => p !== 'INVERTER');
+                                            });
+                                        }} />
+                                        <span className="text-sm">INVERTER</span>
+                                    </label>
+                                </div>
+
+                                <div className="col-span-12 md:col-span-6">
+                                    {Array.isArray(baseColumns) && baseColumns.length > 0 ? (
+                                        <Select value={inverterSourceColumn ?? undefined} onValueChange={(v) => setInverterSourceColumn(!v || v === '__none' ? null : v)}>
+                                            <SelectTrigger>
+                                                <SelectValue placeholder="Coluna origem (INVERTER)" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {baseColumns.map((c) => (
+                                                    <SelectItem key={c.sqlite_name} value={c.sqlite_name}>{c.excel_name || c.sqlite_name}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    ) : (
+                                        <div className="text-xs text-muted-foreground">Carregue o preview para listar colunas</div>
+                                    )}
+                                </div>
+
+                                <div className="col-span-12 md:col-span-3 flex items-center gap-2 justify-start">
+                                    <Button
+                                        onClick={() => handleCreateDerivedColumn('INVERTER', inverterSourceColumn)}
+                                        disabled={
+                                            !newColsSelection.includes('INVERTER') ||
+                                            !inverterSourceColumn ||
+                                            savingColumn ||
+                                            (id != null && derivedColumnJobs[`${id}-INVERTER`]?.status === 'RUNNING')
+                                        }
+                                    >
+                                        {id != null && derivedColumnJobs[`${id}-INVERTER`]?.status === 'RUNNING' ? (
+                                            <>
+                                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                                Processando...
+                                            </>
+                                        ) : (
+                                            'Criar coluna'
+                                        )}
+                                    </Button>
+                                    <Button variant="outline" onClick={() => { setNewColsSelection((prev) => prev.filter(p => p !== 'INVERTER')); setInverterSourceColumn(null); }}>Limpar</Button>
+                                </div>
+                            </div>
 
                             {/* Progress indicators for running derived column jobs */}
                             {id && Object.entries(derivedColumnJobs).filter(([key]) => key.startsWith(`${id}-`)).length > 0 && (
@@ -636,18 +601,15 @@ const BaseDetails: FC = () => {
                     </CardContent>
                 </Card>
 
-                <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-                    <AlertDialogContent>
-                        <AlertDialogHeader>
-                            <AlertDialogTitle>Confirmação de Exclusão</AlertDialogTitle>
-                            <AlertDialogDescription>Deseja realmente deletar esta base? Esta ação removerá tabela e arquivos e não pode ser desfeita.</AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                            <AlertDialogCancel onClick={() => { setDeleteDialogOpen(false); setPendingDelete(null); }}>Cancelar</AlertDialogCancel>
-                            <AlertDialogAction onClick={handleDelete}>Excluir</AlertDialogAction>
-                        </AlertDialogFooter>
-                    </AlertDialogContent>
-                </AlertDialog>
+                <ConfirmDeleteDialog
+                    open={deleteDialogOpen}
+                    onOpenChange={setDeleteDialogOpen}
+                    deleting={deleteMutation.isPending}
+                    description="Deseja realmente deletar esta base? Esta ação removerá tabela e arquivos e não pode ser desfeita."
+                    onConfirm={() => {
+                        if (hasValidId) deleteMutation.mutate(numId);
+                    }}
+                />
 
                 <Card>
                     <CardHeader>
@@ -662,7 +624,7 @@ const BaseDetails: FC = () => {
                                     <thead className="border-b bg-muted/50">
                                         <tr>
                                             {preview.columns.map((col: string) => {
-                                                const found = baseColumns?.find(bc => bc.sqlite_name === col);
+                                                const found = baseColumns.find(bc => bc.sqlite_name === col);
                                                 const label = found ? (found.excel_name || col) : col;
                                                 return (<th key={col} className="px-4 py-3 text-left font-medium">{label}</th>);
                                             })}
@@ -672,11 +634,11 @@ const BaseDetails: FC = () => {
                                         {Array.isArray(preview.rows) && preview.rows.length === 0 && (
                                             <tr><td className="p-4">Nenhuma linha</td></tr>
                                         )}
-                                        {preview.rows.map((row: any, idx: number) => {
+                                        {(Array.isArray(preview.rows) ? preview.rows : []).map((row: Record<string, unknown> | unknown[], idx: number) => {
                                             return (
                                                 <tr key={idx} className="border-b hover:bg-muted/50 transition-colors">
                                                     {Array.isArray(row) ? (
-                                                        row.map((cell: any, i: number) => (
+                                                        row.map((cell, i: number) => (
                                                             <td key={i} className="px-4 py-3">{String(cell ?? '')}</td>
                                                         ))
                                                     ) : (
@@ -713,19 +675,9 @@ const BaseDetails: FC = () => {
                                         </div>
                                         <div className="flex items-center gap-3">
                                             <label className="flex items-center gap-2 text-sm">
-                                                <Checkbox checked={Number((c as any).is_monetary) === 1} onCheckedChange={async (v) => {
-                                                    if (!id) return;
-                                                    const bid = Number(id);
-                                                    const checked = v === true;
-                                                    try {
-                                                        setLoading(true);
-                                                        const resp = await setBaseColumnMonetary(bid, c.id, checked ? 1 : 0);
-                                                        setBaseColumns((prev) => (prev || []).map(p => p.id === c.id ? { ...p, ...(resp.data.data || {}) } : p));
-                                                        toast.success('Atualizado');
-                                                    } catch (err) {
-                                                        console.error('Failed to update column monetary flag', err);
-                                                        toast.error('Falha ao atualizar coluna');
-                                                    } finally { setLoading(false); }
+                                                <Checkbox checked={Number(c.is_monetary) === 1} disabled={savingMonetary} onCheckedChange={(v) => {
+                                                    if (!hasValidId || c.id == null) return;
+                                                    monetaryMutation.mutate({ columnId: c.id, checked: v === true });
                                                 }} />
                                                 <span>Monetário</span>
                                             </label>

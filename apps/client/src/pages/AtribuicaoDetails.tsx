@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import type { FC } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { ArrowLeft, ArrowRightLeft, Play, Download, RefreshCw, Search, Loader2 } from 'lucide-react';
+import { ArrowLeft, ArrowRightLeft, Play, Download, RefreshCw, Search } from 'lucide-react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import PageSkeletonWrapper from '@/components/PageSkeletonWrapper';
 import { StatusChip } from '@/components/StatusChip';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -42,25 +43,25 @@ const getStatusChip = (status?: string): 'pending' | 'running' | 'done' | 'faile
     return 'pending';
 };
 
+type AtribuicaoResultRow = { id?: number | string } & Record<string, unknown>;
+
+type AtribuicaoResults = {
+    data?: AtribuicaoResultRow[];
+    columns?: string[];
+    totalPages?: number;
+    total?: number;
+};
+
 const AtribuicaoDetails: FC = () => {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
+    const queryClient = useQueryClient();
 
-    const [run, setRun] = useState<AtribuicaoRun | null>(null);
-    const [loading, setLoading] = useState(true);
-    const [starting, setStarting] = useState(false);
-    const [exporting, setExporting] = useState(false);
     const [exportStatus, setExportStatus] = useState<'idle' | 'processing' | 'ready'>('idle');
-    const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
-
-    // Results state
-    const [results, setResults] = useState<any[]>([]);
-    const [columns, setColumns] = useState<string[]>([]);
     const [page, setPage] = useState(1);
-    const [totalPages, setTotalPages] = useState(0);
-    const [total, setTotal] = useState(0);
     const [search, setSearch] = useState('');
-    const [loadingResults, setLoadingResults] = useState(false);
+    // A busca só dispara no submit do formulário.
+    const [submittedSearch, setSubmittedSearch] = useState('');
 
     const runId = id ? Number(id) : 0;
 
@@ -70,147 +71,110 @@ const AtribuicaoDetails: FC = () => {
         if (!normalized) return '';
         if (normalized === 'queued') return 'Pronto para iniciar';
         if (normalized === 'starting') return 'Iniciando';
-        if (normalized === 'finalizing') return 'Finalizado';
+        if (normalized === 'finalizing') return 'Finalizando';
         return normalized;
     };
 
-    const loadRun = useCallback(async () => {
-        if (!runId) return;
-        try {
-            const res = await atribuicaoService.getRun(runId);
-            setRun(res.data);
-        } catch (err) {
-            console.error('Failed to load run', err);
+    const runQuery = useQuery<AtribuicaoRun>({
+        queryKey: ['atribuicoes', runId],
+        queryFn: async () => (await atribuicaoService.getRun(runId)).data,
+        enabled: runId > 0,
+        // Auto-refresh enquanto a execução está em andamento.
+        refetchInterval: (query) => (query.state.data?.status === 'RUNNING' ? POLL_INTERVAL_MS : false),
+    });
+    const run = runQuery.data ?? null;
+    const loading = runQuery.isLoading;
+
+    useEffect(() => {
+        if (runQuery.isError) {
+            console.error('Failed to load run', runQuery.error);
             toast.error(MESSAGES.LOAD_FAIL);
-        } finally {
-            setLoading(false);
         }
-    }, [runId]);
+    }, [runQuery.isError, runQuery.error]);
 
-    const loadResults = useCallback(async () => {
-        if (!runId || !run || run.status !== 'DONE') return;
-        setLoadingResults(true);
-        try {
-            const res = await atribuicaoService.getResults(runId, page, 50, search || undefined);
-            setResults(res.data?.data || []);
-            setColumns(res.data?.columns || []);
-            setTotalPages(res.data?.totalPages || 0);
-            setTotal(res.data?.total || 0);
-        } catch (err) {
-            console.error('Failed to load results', err);
-        } finally {
-            setLoadingResults(false);
-        }
-    }, [runId, run, page, search]);
-
-
-    // Carrega run e status de exportação
+    // Reseta status de exportação quando o run deixa de estar concluído
     useEffect(() => {
-        loadRun();
-    }, [loadRun]);
-
-    // Checa status de exportação quando run está DONE
-    useEffect(() => {
-        if (!runId || !run || run.status !== 'DONE') {
+        if (!run || run.status !== 'DONE') {
             setExportStatus('idle');
-            setDownloadUrl(null);
-            return;
         }
+    }, [run]);
 
-        let cancelled = false;
-        let interval: ReturnType<typeof setInterval> | null = null;
-
-        const handleStatus = (status: string) => {
-            if (status === 'ready') {
-                setExportStatus('ready');
-                setDownloadUrl(atribuicaoService.getDownloadUrl(runId));
-            } else {
-                setExportStatus('processing');
-                setDownloadUrl(null);
-            }
-        };
-
-        const checkExport = async () => {
-            try {
-                const res = await atribuicaoService.getExportStatus(runId);
-                if (cancelled) return;
-                handleStatus(res.data.status);
-                if (res.data.status === 'ready' && interval) {
-                    clearInterval(interval);
-                    interval = null;
-                }
-            } catch {
-                if (cancelled) return;
-                setExportStatus('idle');
-                setDownloadUrl(null);
-            }
-        };
-
-        // Initial check
-        checkExport();
-
-        // Poll only while export is not ready; interval will be cleared when status becomes 'ready'
-        interval = setInterval(() => {
-            checkExport();
-        }, 2000);
-
-        return () => {
-            cancelled = true;
-            if (interval) clearInterval(interval);
-        };
-    }, [runId, run]);
+    // Faz polling do export apenas enquanto está processando
+    const exportStatusQuery = useQuery<{ status?: string }>({
+        queryKey: ['atribuicoes', runId, 'export'],
+        queryFn: async () => (await atribuicaoService.getExportStatus(runId)).data,
+        enabled: runId > 0 && exportStatus === 'processing',
+        refetchInterval: exportStatus === 'processing' ? POLL_INTERVAL_MS : false,
+    });
 
     useEffect(() => {
-        loadResults();
-    }, [loadResults]);
+        if (exportStatus !== 'processing') return;
+        if (exportStatusQuery.data?.status === 'ready') setExportStatus('ready');
+        else if (exportStatusQuery.isError) setExportStatus('idle');
+    }, [exportStatus, exportStatusQuery.data, exportStatusQuery.isError]);
 
-    // Auto-refresh when running
+    const resultsQuery = useQuery<AtribuicaoResults>({
+        queryKey: ['atribuicoes', runId, 'results', { page, search: submittedSearch }],
+        queryFn: async () => (await atribuicaoService.getResults(runId, page, 50, submittedSearch || undefined)).data,
+        enabled: runId > 0 && run?.status === 'DONE',
+        placeholderData: keepPreviousData,
+    });
+    const results = resultsQuery.data?.data ?? [];
+    const columns = resultsQuery.data?.columns ?? [];
+    const totalPages = resultsQuery.data?.totalPages ?? 0;
+    const total = resultsQuery.data?.total ?? 0;
+    const loadingResults = resultsQuery.isLoading;
+
     useEffect(() => {
-        if (!run || run.status !== 'RUNNING') return;
-        const interval = setInterval(loadRun, POLL_INTERVAL_MS);
-        return () => clearInterval(interval);
-    }, [run, loadRun]);
+        if (resultsQuery.isError) console.error('Failed to load results', resultsQuery.error);
+    }, [resultsQuery.isError, resultsQuery.error]);
 
-    const handleStart = useCallback(async () => {
-        if (!runId) return;
-        setStarting(true);
-        try {
-            await atribuicaoService.startRun(runId);
+    const startMutation = useMutation({
+        mutationFn: () => atribuicaoService.startRun(runId),
+        onSuccess: async () => {
             toast.success(MESSAGES.START_SUCCESS);
-            loadRun();
-        } catch (err: unknown) {
+            await queryClient.invalidateQueries({ queryKey: ['atribuicoes'] });
+        },
+        onError: (err: unknown) => {
             const e = err as { response?: { data?: { error?: string } } };
             toast.error(e?.response?.data?.error || MESSAGES.START_FAIL);
-        } finally {
-            setStarting(false);
-        }
-    }, [runId, loadRun]);
+        },
+    });
+    const starting = startMutation.isPending;
 
-    const handleExport = useCallback(async () => {
-        if (!runId) return;
-        setExporting(true);
-        try {
+    // O GET de export também inicia a geração do arquivo quando ainda não existe
+    const exportMutation = useMutation({
+        mutationFn: async () => {
             const res = await atribuicaoService.getExportStatus(runId);
             if (res.data.status === 'ready') {
                 const fileRes = await atribuicaoService.downloadExportFile(runId);
-                downloadFromResponse(fileRes, run?.nome || undefined);
+                return { status: 'ready' as const, fileRes };
+            }
+            return { status: 'processing' as const, data: res.data };
+        },
+        onSuccess: (result) => {
+            if (result.status === 'ready') {
+                setExportStatus('ready');
+                downloadFromResponse(result.fileRes, run?.nome || undefined);
                 toast.success(MESSAGES.EXPORT_SUCCESS);
             } else {
-                await atribuicaoService.getExportStatus(runId);
+                // Evita reaproveitar um "ready" antigo em cache ao reiniciar o polling.
+                queryClient.setQueryData(['atribuicoes', runId, 'export'], result.data);
+                setExportStatus('processing');
                 toast.info('Exportação iniciada', { description: MESSAGES.EXPORT_PROCESSING });
             }
-        } catch (err: unknown) {
+        },
+        onError: (err: unknown) => {
             const e = err as { response?: { data?: { error?: string } } };
             toast.error(e?.response?.data?.error || MESSAGES.EXPORT_FAIL);
-        } finally {
-            setExporting(false);
-        }
-    }, [runId, run]);
+        },
+    });
+    const exporting = exportMutation.isPending;
 
     const handleSearch = (e: React.FormEvent) => {
         e.preventDefault();
         setPage(1);
-        loadResults();
+        setSubmittedSearch(search);
     };
 
     if (loading) {
@@ -221,7 +185,7 @@ const AtribuicaoDetails: FC = () => {
         return (
             <div className="space-y-6">
                 <div className="flex items-center gap-4">
-                    <Button variant="ghost" size="icon" onClick={() => navigate('/atribuicoes')}>
+                    <Button variant="ghost" size="icon" onClick={() => navigate('/atribuicoes')} aria-label="Voltar">
                         <ArrowLeft className="h-4 w-4" />
                     </Button>
                     <p className="text-muted-foreground">Atribuição não encontrada</p>
@@ -244,7 +208,7 @@ const AtribuicaoDetails: FC = () => {
             {/* Header */}
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-4">
-                    <Button variant="ghost" size="icon" onClick={() => navigate('/atribuicoes')}>
+                    <Button variant="ghost" size="icon" onClick={() => navigate('/atribuicoes')} aria-label="Voltar">
                         <ArrowLeft className="h-4 w-4" />
                     </Button>
                     <div className="flex items-center gap-3">
@@ -263,7 +227,7 @@ const AtribuicaoDetails: FC = () => {
                         label={STATUS_LABELS[run.status] || run.status}
                     />
                     {canStart && (
-                        <Button onClick={handleStart} disabled={starting}>
+                        <Button onClick={() => startMutation.mutate()} disabled={starting}>
                             <Play className="h-4 w-4 mr-2" />
                             {starting ? 'Iniciando...' : 'Iniciar Execução'}
                         </Button>
@@ -271,7 +235,7 @@ const AtribuicaoDetails: FC = () => {
                     {canExport && (
                         <Button
                             variant="outline"
-                            onClick={handleExport}
+                            onClick={() => exportMutation.mutate()}
                             disabled={exporting || exportStatus === 'processing'}
                         >
                             <Download className="h-4 w-4 mr-2" />
@@ -382,7 +346,7 @@ const AtribuicaoDetails: FC = () => {
                                     onChange={(e) => setSearch(e.target.value)}
                                     className="w-48"
                                 />
-                                <Button type="submit" variant="outline" size="icon">
+                                <Button type="submit" variant="outline" size="icon" aria-label="Buscar">
                                     <Search className="h-4 w-4" />
                                 </Button>
                             </form>

@@ -6,10 +6,12 @@ import { Plus, Upload, Eye, Trash, X, Loader2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FC } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import PageSkeletonWrapper from '@/components/PageSkeletonWrapper';
-import { fetchBases, ingestBase, deleteBase, getBaseColumns, createDerivedColumn, getDerivedColumnJobStatus } from '@/services/baseService';
+import { ingestBase, deleteBase, createDerivedColumn, getDerivedColumnJobStatus } from '@/services/baseService';
+import { useBasesQuery, useBaseColumnsQuery, basesQueryKey } from '@/hooks/useBases';
+import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { toast } from 'sonner';
 import { StatusChip } from '@/components/StatusChip';
@@ -21,8 +23,6 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
     AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogAction,
     AlertDialogCancel,
 } from '@/components/ui/alert-dialog';
 
@@ -43,21 +43,79 @@ function formatDate(date?: string | null): string {
     }
 }
 
+type BaseRowProps = {
+    base: Base;
+    ingestHandler: (id: number, options?: { auto?: boolean }) => void;
+    ingestState?: boolean;
+    onDeleteConfirm: (id: number) => void;
+    onAddColumns: (id: number) => void;
+    navigate: (to: string) => void;
+};
+
+const BaseRow: FC<BaseRowProps> = ({ base, ingestHandler, ingestState, onDeleteConfirm, onAddColumns, navigate }) => {
+    const conversionMeta = getConversionStatusMeta(base.conversion_status);
+    const ingestMeta = getIngestStatusMeta(base);
+    const conversionError = base.conversion_status === 'FAILED' ? truncate(base.conversion_error) : null;
+    const ingestError = base.ingest_status === 'FAILED' ? truncate(base.ingest_job?.erro) : null;
+    const canIngest = !base.tabela_sqlite && base.conversion_status === 'READY' && !isIngestStatusActive(base);
+    const disableActions = isConversionStatusActive(base.conversion_status) || isIngestStatusActive(base);
+
+    return (
+        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between p-4 rounded-lg border hover:bg-muted/50 transition-colors">
+            <div className="flex items-center gap-4 flex-1">
+                <Badge variant={base.tipo === 'CONTABIL' ? 'default' : 'secondary'}>{base.tipo}</Badge>
+                <div>
+                    <p className="font-medium">{base.nome || `Base ${base.id}`}</p>
+                    <p className="text-sm text-muted-foreground">Período: {base.periodo || '-'}</p>
+                </div>
+            </div>
+            <div className="flex flex-wrap items-start gap-6">
+                <div className="min-w-[180px] space-y-1">
+                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Conversão</p>
+                    <StatusChip status={conversionMeta.chip} label={conversionMeta.label} />
+                    {conversionError && <p className="text-xs text-destructive break-words">{conversionError}</p>}
+                </div>
+                <div className="min-w-[180px] space-y-1">
+                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Ingestão</p>
+                    <StatusChip status={ingestMeta.chip} label={ingestMeta.label} />
+                    {ingestError && <p className="text-xs text-destructive break-words">{ingestError}</p>}
+                </div>
+                <div className="flex flex-col gap-3 min-w-[200px]">
+                    <span className="text-sm text-muted-foreground">Criada em {formatDate(base.created_at)}</span>
+                    <div className="flex flex-wrap gap-2">
+                        {canIngest && (
+                            <Button variant="outline" size="sm" onClick={() => ingestHandler(base.id)} disabled={!!ingestState}>
+                                <Upload className="mr-2 h-4 w-4" />
+                                {ingestState ? 'Ingerindo...' : 'Ingerir'}
+                            </Button>
+                        )}
+                        <Button variant="ghost" size="icon" onClick={() => navigate(`/bases/${base.id}`)} aria-label="Ver base" disabled={disableActions}>
+                            <Eye className="h-4 w-4" />
+                        </Button>
+                        <Button variant="ghost" size="icon" onClick={() => onAddColumns(base.id)} aria-label="Adicionar colunas" disabled={disableActions}>
+                            <Plus className="h-4 w-4" />
+                        </Button>
+                        <Button variant="destructive" size="icon" onClick={() => onDeleteConfirm(base.id)} aria-label="Deletar base" disabled={disableActions}>
+                            <Trash className="h-4 w-4" />
+                        </Button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+};
+
 const Bases = () => {
     const navigate = useNavigate();
-    const [bases, setBases] = useState<Base[]>([]);
-    const [loading, setLoading] = useState<boolean>(true);
+    const queryClient = useQueryClient();
     const [ingesting, setIngesting] = useState<Record<number, boolean>>({});
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
     const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
     const [addColsDialogOpen, setAddColsDialogOpen] = useState(false);
     const [dialogBaseId, setDialogBaseId] = useState<number | null>(null);
-    const [dialogBaseColumns, setDialogBaseColumns] = useState<any[]>([]);
     const [dialogNewColsSelection, setDialogNewColsSelection] = useState<string[]>(['ABS']);
     const [dialogAbsSourceColumn, setDialogAbsSourceColumn] = useState<string | null>(null);
     const [dialogInverterSourceColumn, setDialogInverterSourceColumn] = useState<string | null>(null);
-    const [dialogAbsTargetName, setDialogAbsTargetName] = useState<string>('');
-    const [dialogInverterTargetName, setDialogInverterTargetName] = useState<string>('');
     const [dialogLoading, setDialogLoading] = useState(false);
     // Track derived column jobs in progress with their status
     const [derivedColumnJobs, setDerivedColumnJobs] = useState<Record<string, {
@@ -80,11 +138,44 @@ const Bases = () => {
     const snapshotBootstrappedRef = useRef(false);
     const autoIngestTriggeredRef = useRef<Record<number, boolean>>({});
     const autoIngestDisabledByErrorRef = useRef(false);
+    const pollTimeoutsRef = useRef<Set<number>>(new Set());
+    const isMountedRef = useRef(true);
+
+    useEffect(() => {
+        isMountedRef.current = true;
+        const timeouts = pollTimeoutsRef.current;
+        return () => {
+            isMountedRef.current = false;
+            timeouts.forEach((t) => window.clearTimeout(t));
+            timeouts.clear();
+        };
+    }, []);
+
+    const schedulePoll = useCallback((fn: () => void, delay: number) => {
+        if (!isMountedRef.current) return;
+        const t = window.setTimeout(() => {
+            pollTimeoutsRef.current.delete(t);
+            fn();
+        }, delay);
+        pollTimeoutsRef.current.add(t);
+    }, []);
 
     useEffect(() => {
         if (typeof window === 'undefined') return;
         window.localStorage.setItem('autoIngestEnabled', String(autoIngestEnabled));
     }, [autoIngestEnabled]);
+
+    // Lista de bases com polling condicional: só refaz a cada 5s enquanto houver conversão/ingestão ativa.
+    const basesQuery = useBasesQuery({
+        refetchInterval: (query) => {
+            const list = query.state.data ?? [];
+            const hasActive = list.some((base) => isConversionStatusActive(base.conversion_status) || isIngestStatusActive(base));
+            return hasActive ? POLL_INTERVAL_MS : false;
+        },
+    });
+    const basesData = basesQuery.data;
+    const bases = useMemo(() => basesData ?? [], [basesData]);
+    const loading = basesQuery.isLoading;
 
     const applyStatusFeedback = useCallback((list: Base[], notify: boolean) => {
         const snapshot = statusSnapshotRef.current;
@@ -121,70 +212,62 @@ const Bases = () => {
         statusSnapshotRef.current = snapshot;
     }, []);
 
-    const loadBases = useCallback(async (options?: { silent?: boolean; notify?: boolean }) => {
-        const { silent = false, notify } = options || {};
-        if (!silent) setLoading(true);
-        try {
-            const res = await fetchBases();
-            const list = res.data?.data || res.data || [];
-            setBases(list);
-            const shouldNotify = notify ?? snapshotBootstrappedRef.current;
-            applyStatusFeedback(list, shouldNotify);
-            if (!snapshotBootstrappedRef.current) snapshotBootstrappedRef.current = true;
-        } catch (err) {
-            console.error('Failed to fetch bases', err);
+    // Reage aos dados da query (não busca nada): compara com o snapshot anterior para emitir toasts
+    // de transição de status. A primeira carga só semeia o snapshot, sem notificar.
+    useEffect(() => {
+        if (!basesData) return;
+        applyStatusFeedback(basesData, snapshotBootstrappedRef.current);
+        if (!snapshotBootstrappedRef.current) snapshotBootstrappedRef.current = true;
+    }, [basesData, applyStatusFeedback]);
+
+    // Erro só na carga inicial: falhas de refetch em background (polling) mantêm os dados e ficam silenciosas.
+    useEffect(() => {
+        if (basesQuery.isError && basesData === undefined) {
             toast.error('Falha ao carregar bases');
-        } finally {
-            if (!silent) setLoading(false);
         }
-    }, [applyStatusFeedback]);
+    }, [basesQuery.isError, basesData]);
 
-    useEffect(() => {
-        loadBases({ notify: false });
-    }, [loadBases]);
+    const invalidateBases = useCallback(() => {
+        queryClient.invalidateQueries({ queryKey: basesQueryKey });
+    }, [queryClient]);
 
-    const hasActiveProcesses = useMemo(() => (
-        bases.some((base) => isConversionStatusActive(base.conversion_status) || isIngestStatusActive(base))
-    ), [bases]);
-
-    useEffect(() => {
-        if (!hasActiveProcesses) return;
-        const interval = window.setInterval(() => {
-            loadBases({ silent: true, notify: true });
-        }, POLL_INTERVAL_MS);
-        return () => window.clearInterval(interval);
-    }, [hasActiveProcesses, loadBases]);
-
-    const handleIngest = useCallback(
-        async (id: number, options?: { auto?: boolean }) => {
+    const ingestMutation = useMutation({
+        mutationFn: ({ id }: { id: number; auto?: boolean }) => ingestBase(id),
+        onMutate: ({ id }) => {
             setIngesting((prev) => ({ ...prev, [id]: true }));
-            try {
-                await ingestBase(id);
-                toast.info(
-                    options?.auto
-                        ? 'Ingestão automática iniciada. Status atualizado automaticamente.'
-                        : 'Ingestão enviada para processamento. Status atualizado automaticamente.'
-                );
-                await loadBases({ silent: true, notify: true });
-            } catch (e) {
-                console.error('Ingest failed', e);
-                toast.error('Falha ao iniciar ingestão');
-                if (options?.auto && !autoIngestDisabledByErrorRef.current) {
-                    autoIngestDisabledByErrorRef.current = true;
-                    setAutoIngestEnabled(false);
-                    toast.error('Ingestão automática desativada após falha. Habilite novamente se desejar continuar.');
-                }
-            } finally {
-                setIngesting((prev) => ({ ...prev, [id]: false }));
+        },
+        onSuccess: (_data, { auto }) => {
+            toast.info(
+                auto
+                    ? 'Ingestão automática iniciada. Status atualizado automaticamente.'
+                    : 'Ingestão enviada para processamento. Status atualizado automaticamente.'
+            );
+            invalidateBases();
+        },
+        onError: (e, { auto }) => {
+            console.error('Ingest failed', e);
+            toast.error('Falha ao iniciar ingestão');
+            if (auto && !autoIngestDisabledByErrorRef.current) {
+                autoIngestDisabledByErrorRef.current = true;
+                setAutoIngestEnabled(false);
+                toast.error('Ingestão automática desativada após falha. Habilite novamente se desejar continuar.');
             }
         },
-        [loadBases]
-    );
+        onSettled: (_data, _error, { id }) => {
+            setIngesting((prev) => ({ ...prev, [id]: false }));
+        },
+    });
+    const { mutate: ingestMutate } = ingestMutation;
+
+    const handleIngest = useCallback((id: number, options?: { auto?: boolean }) => {
+        ingestMutate({ id, auto: options?.auto });
+    }, [ingestMutate]);
 
     useEffect(() => {
         if (!autoIngestEnabled) return;
         bases.forEach((base) => {
-            const readyForIngest = base.conversion_status === 'READY' && !base.tabela_sqlite && !isIngestStatusActive(base);
+            const readyForIngest = base.conversion_status === 'READY' && !base.tabela_sqlite
+                && !isIngestStatusActive(base) && base.ingest_status !== 'FAILED';
             if (readyForIngest && !autoIngestTriggeredRef.current[base.id]) {
                 autoIngestTriggeredRef.current[base.id] = true;
                 handleIngest(base.id, { auto: true });
@@ -199,113 +282,120 @@ const Bases = () => {
         setDeleteDialogOpen(true);
     }, []);
 
-    const handleDelete = useCallback(async (id: number | null) => {
-        if (id === null) return;
-        try {
-            await deleteBase(id);
+    const deleteMutation = useMutation({
+        mutationFn: (id: number) => deleteBase(id),
+        onSuccess: () => {
             toast.success('Base removida');
-            await loadBases({ silent: true });
-        } catch (e: any) {
+            invalidateBases();
+        },
+        onError: (e) => {
             console.error('Delete failed', e);
             toast.error('Falha ao deletar base');
-        } finally {
+        },
+        onSettled: () => {
             setDeleteDialogOpen(false);
             setPendingDeleteId(null);
+        },
+    });
+
+    // Colunas da base selecionada no dialog (cacheadas por base via query compartilhada).
+    const dialogColumnsQuery = useBaseColumnsQuery(addColsDialogOpen ? dialogBaseId : null);
+    const dialogBaseColumns = dialogColumnsQuery.data ?? [];
+
+    useEffect(() => {
+        if (dialogColumnsQuery.isError) {
+            toast.error('Falha ao carregar colunas da base');
         }
-    }, [loadBases]);
+    }, [dialogColumnsQuery.isError]);
 
-    type BaseRowProps = {
-        base: Base;
-        ingestHandler: (id: number, options?: { auto?: boolean }) => Promise<void>;
-        ingestState?: boolean;
-        onDeleteConfirm: (id: number) => void;
-        navigate: (to: string) => void;
-    };
-
-    const BaseRow: FC<BaseRowProps> = ({ base, ingestHandler, ingestState, onDeleteConfirm, navigate }) => {
-        const conversionMeta = getConversionStatusMeta(base.conversion_status);
-        const ingestMeta = getIngestStatusMeta(base);
-        const conversionError = base.conversion_status === 'FAILED' ? truncate(base.conversion_error) : null;
-        const ingestError = base.ingest_status === 'FAILED' ? truncate(base.ingest_job?.erro) : null;
-        const canIngest = !base.tabela_sqlite && base.conversion_status === 'READY' && !isIngestStatusActive(base);
-        const disableActions = isConversionStatusActive(base.conversion_status) || isIngestStatusActive(base);
-
-        return (
-            <div
-                key={base.id}
-                className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between p-4 rounded-lg border hover:bg-muted/50 transition-colors"
-            >
-                <div className="flex items-center gap-4 flex-1">
-                    <Badge variant={base.tipo === 'CONTABIL' ? 'default' : 'secondary'}>{base.tipo}</Badge>
-                    <div>
-                        <p className="font-medium">{base.nome || `Base ${base.id}`}</p>
-                        <p className="text-sm text-muted-foreground">Período: {base.periodo || '-'}</p>
-                    </div>
-                </div>
-                <div className="flex flex-wrap items-start gap-6">
-                    <div className="min-w-[180px] space-y-1">
-                        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Conversão</p>
-                        <StatusChip status={conversionMeta.chip} label={conversionMeta.label} />
-                        {conversionError && <p className="text-xs text-destructive break-words">{conversionError}</p>}
-                    </div>
-                    <div className="min-w-[180px] space-y-1">
-                        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Ingestão</p>
-                        <StatusChip status={ingestMeta.chip} label={ingestMeta.label} />
-                        {ingestError && <p className="text-xs text-destructive break-words">{ingestError}</p>}
-                    </div>
-                    <div className="flex flex-col gap-3 min-w-[200px]">
-                        <span className="text-sm text-muted-foreground">Criada em {formatDate(base.created_at)}</span>
-                        <div className="flex flex-wrap gap-2">
-                            {canIngest && (
-                                <Button variant="outline" size="sm" onClick={() => ingestHandler(base.id)} disabled={!!ingestState}>
-                                    <Upload className="mr-2 h-4 w-4" />
-                                    {ingestState ? 'Ingerindo...' : 'Ingerir'}
-                                </Button>
-                            )}
-                            <Button variant="ghost" size="icon" onClick={() => navigate(`/bases/${base.id}`)} aria-label="Ver base" disabled={disableActions}>
-                                <Eye className="h-4 w-4" />
-                            </Button>
-                            <Button variant="ghost" size="icon" onClick={async () => {
-                                // open add-columns dialog for this base
-                                setDialogBaseId(base.id);
-                                setAddColsDialogOpen(true);
-                                setDialogNewColsSelection(['ABS']);
-                                setDialogAbsSourceColumn(null);
-                                setDialogInverterSourceColumn(null);
-                                setDialogAbsTargetName('');
-                                setDialogInverterTargetName('');
-                                try {
-                                    const resp = await getBaseColumns(base.id);
-                                    setDialogBaseColumns(resp.data.data || []);
-                                } catch (err) {
-                                    console.error('Failed to load base columns for dialog', err);
-                                    setDialogBaseColumns([]);
-                                    toast.error('Falha ao carregar colunas da base');
-                                }
-                            }} aria-label="Adicionar colunas" disabled={disableActions}>
-                                <Plus className="h-4 w-4" />
-                            </Button>
-                            <Button variant="destructive" size="icon" onClick={() => onDeleteConfirm(base.id)} aria-label="Deletar base" disabled={disableActions}>
-                                <Trash className="h-4 w-4" />
-                            </Button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        );
-    };
+    const openAddColsDialog = useCallback((baseId: number) => {
+        setDialogBaseId(baseId);
+        setAddColsDialogOpen(true);
+        setDialogNewColsSelection(['ABS']);
+        setDialogAbsSourceColumn(null);
+        setDialogInverterSourceColumn(null);
+    }, []);
 
     const closeAddColsDialog = () => {
         setAddColsDialogOpen(false);
         setDialogBaseId(null);
-        setDialogBaseColumns([]);
         setDialogNewColsSelection(['ABS']);
         setDialogAbsSourceColumn(null);
         setDialogInverterSourceColumn(null);
-        setDialogAbsTargetName('');
-        setDialogInverterTargetName('');
         setDialogLoading(false);
     };
+
+    // Polling manual de job de coluna derivada: acompanha progresso de um job específico
+    // (não é fetching de lista), por isso permanece fora do react-query.
+    const pollDerivedColumnJob = useCallback((baseId: number, jobId: number, op: string) => {
+        const pollInterval = 2000;
+        const maxConsecutiveErrors = 5;
+        const jobKey = `${baseId}-${op}`;
+        let consecutiveErrors = 0;
+        const poll = async () => {
+            try {
+                const resp = await getDerivedColumnJobStatus(baseId, jobId);
+                if (!isMountedRef.current) return;
+                consecutiveErrors = 0;
+                const job = resp.data.job;
+
+                setDerivedColumnJobs(prev => ({
+                    ...prev,
+                    [jobKey]: {
+                        jobId,
+                        baseId,
+                        op,
+                        status: job.status,
+                        progress: job.progress || 0,
+                        processedRows: job.processed_rows || 0,
+                        totalRows: job.total_rows || 0,
+                        error: job.error
+                    }
+                }));
+
+                if (job.status === 'DONE') {
+                    toast.success(`Coluna ${op} criada com sucesso (${job.processed_rows} linhas)`);
+                    schedulePoll(() => {
+                        setDerivedColumnJobs(prev => {
+                            const updated = { ...prev };
+                            delete updated[jobKey];
+                            return updated;
+                        });
+                    }, 3000);
+                    invalidateBases();
+                    return;
+                }
+                if (job.status === 'FAILED') {
+                    toast.error(`Falha ao criar coluna ${op}: ${job.error || 'Erro desconhecido'}`);
+                    schedulePoll(() => {
+                        setDerivedColumnJobs(prev => {
+                            const updated = { ...prev };
+                            delete updated[jobKey];
+                            return updated;
+                        });
+                    }, 5000);
+                    return;
+                }
+                schedulePoll(poll, pollInterval);
+            } catch (e) {
+                console.error('Error polling derived column job', e);
+                consecutiveErrors += 1;
+                if (consecutiveErrors >= maxConsecutiveErrors) {
+                    if (isMountedRef.current) {
+                        toast.error(`Não foi possível acompanhar o job da coluna ${op}. Atualize a página para verificar o status.`);
+                        setDerivedColumnJobs(prev => {
+                            const updated = { ...prev };
+                            delete updated[jobKey];
+                            return updated;
+                        });
+                    }
+                    return;
+                }
+                schedulePoll(poll, pollInterval * 2);
+            }
+        };
+        poll();
+    }, [invalidateBases, schedulePoll]);
 
     const handleCreateAbsColumnDialog = async () => {
         if (!dialogBaseId) return toast.error('Base inválida');
@@ -332,11 +422,11 @@ const Bases = () => {
                 pollDerivedColumnJob(dialogBaseId, resp.data.jobId, 'ABS');
             } else {
                 toast.success(`Coluna ${resp.data.column} criada (${resp.data.rowsUpdated} linhas atualizadas)`);
-                await loadBases({ silent: true });
+                invalidateBases();
             }
-        } catch (e: any) {
+        } catch (e) {
             console.error('create ABS failed (dialog)', e);
-            toast.error(e?.message || 'Falha ao criar coluna ABS');
+            toast.error(e instanceof Error && e.message ? e.message : 'Falha ao criar coluna ABS');
         } finally {
             setDialogLoading(false);
         }
@@ -367,71 +457,14 @@ const Bases = () => {
                 pollDerivedColumnJob(dialogBaseId, resp.data.jobId, 'INVERTER');
             } else {
                 toast.success(`Coluna ${resp.data.column} criada (${resp.data.rowsUpdated} linhas atualizadas)`);
-                await loadBases({ silent: true });
+                invalidateBases();
             }
-        } catch (e: any) {
+        } catch (e) {
             console.error('create INVERTER failed (dialog)', e);
-            toast.error(e?.message || 'Falha ao criar coluna INVERTER');
+            toast.error(e instanceof Error && e.message ? e.message : 'Falha ao criar coluna INVERTER');
         } finally {
             setDialogLoading(false);
         }
-    };
-
-    const pollDerivedColumnJob = async (baseId: number, jobId: number, op: string) => {
-        const pollInterval = 2000;
-        const jobKey = `${baseId}-${op}`;
-        const poll = async () => {
-            try {
-                const resp = await getDerivedColumnJobStatus(baseId, jobId);
-                const job = resp.data.job;
-
-                // Update state with job progress
-                setDerivedColumnJobs(prev => ({
-                    ...prev,
-                    [jobKey]: {
-                        jobId,
-                        baseId,
-                        op,
-                        status: job.status,
-                        progress: job.progress || 0,
-                        processedRows: job.processed_rows || 0,
-                        totalRows: job.total_rows || 0,
-                        error: job.error
-                    }
-                }));
-
-                if (job.status === 'DONE') {
-                    toast.success(`Coluna ${op} criada com sucesso (${job.processed_rows} linhas)`);
-                    // Remove from tracking after a short delay
-                    setTimeout(() => {
-                        setDerivedColumnJobs(prev => {
-                            const updated = { ...prev };
-                            delete updated[jobKey];
-                            return updated;
-                        });
-                    }, 3000);
-                    await loadBases({ silent: true });
-                    return;
-                }
-                if (job.status === 'FAILED') {
-                    toast.error(`Falha ao criar coluna ${op}: ${job.error || 'Erro desconhecido'}`);
-                    // Remove from tracking after a short delay
-                    setTimeout(() => {
-                        setDerivedColumnJobs(prev => {
-                            const updated = { ...prev };
-                            delete updated[jobKey];
-                            return updated;
-                        });
-                    }, 5000);
-                    return;
-                }
-                setTimeout(poll, pollInterval);
-            } catch (e) {
-                console.error('Error polling derived column job', e);
-                setTimeout(poll, pollInterval * 2);
-            }
-        };
-        poll();
     };
 
     return (
@@ -462,35 +495,35 @@ const Bases = () => {
                         <div className="space-y-2">
                             {loading ? (
                                 <div>Carregando...</div>
+                            ) : bases.length === 0 ? (
+                                <p className="text-sm text-muted-foreground py-8 text-center">
+                                    Nenhuma base cadastrada. Clique em "Nova Base" para começar.
+                                </p>
                             ) : (
-                                bases.map((base) => {
-                                    return (
-                                        <BaseRow
-                                            key={base.id}
-                                            base={base}
-                                            ingestHandler={handleIngest}
-                                            ingestState={ingesting[base.id]}
-                                            onDeleteConfirm={confirmDelete}
-                                            navigate={navigate}
-                                        />
-                                    );
-                                })
+                                bases.map((base) => (
+                                    <BaseRow
+                                        key={base.id}
+                                        base={base}
+                                        ingestHandler={handleIngest}
+                                        ingestState={ingesting[base.id]}
+                                        onDeleteConfirm={confirmDelete}
+                                        onAddColumns={openAddColsDialog}
+                                        navigate={navigate}
+                                    />
+                                ))
                             )}
                         </div>
                     </CardContent>
                 </Card>
-                <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-                    <AlertDialogContent>
-                        <AlertDialogHeader>
-                            <AlertDialogTitle>Confirmação de Exclusão</AlertDialogTitle>
-                            <AlertDialogDescription>Deseja realmente deletar esta base? Esta ação removerá tabela e arquivos e não pode ser desfeita.</AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                            <AlertDialogCancel onClick={() => { setDeleteDialogOpen(false); setPendingDeleteId(null); }}>Cancelar</AlertDialogCancel>
-                            <AlertDialogAction onClick={() => handleDelete(pendingDeleteId)}>Excluir</AlertDialogAction>
-                        </AlertDialogFooter>
-                    </AlertDialogContent>
-                </AlertDialog>
+                <ConfirmDeleteDialog
+                    open={deleteDialogOpen}
+                    onOpenChange={setDeleteDialogOpen}
+                    deleting={deleteMutation.isPending}
+                    description="Deseja realmente deletar esta base? Esta ação removerá tabela e arquivos e não pode ser desfeita."
+                    onConfirm={() => {
+                        if (pendingDeleteId !== null) deleteMutation.mutate(pendingDeleteId);
+                    }}
+                />
                 <AlertDialog open={addColsDialogOpen} onOpenChange={setAddColsDialogOpen}>
                     <AlertDialogContent className="min-w-[50%]">
                         <AlertDialogHeader>
@@ -556,7 +589,7 @@ const Bases = () => {
                                                 'Criar coluna'
                                             )}
                                         </Button>
-                                        <Button variant="outline" onClick={() => { setDialogNewColsSelection((prev) => prev.filter(p => p !== 'ABS')); setDialogAbsSourceColumn(null); setDialogAbsTargetName(''); }}>Limpar</Button>
+                                        <Button variant="outline" onClick={() => { setDialogNewColsSelection((prev) => prev.filter(p => p !== 'ABS')); setDialogAbsSourceColumn(null); }}>Limpar</Button>
                                     </div>
                                 </div>
 
@@ -611,7 +644,7 @@ const Bases = () => {
                                                 'Criar coluna'
                                             )}
                                         </Button>
-                                        <Button variant="outline" onClick={() => { setDialogNewColsSelection((prev) => prev.filter(p => p !== 'INVERTER')); setDialogInverterSourceColumn(null); setDialogInverterTargetName(''); }}>Limpar</Button>
+                                        <Button variant="outline" onClick={() => { setDialogNewColsSelection((prev) => prev.filter(p => p !== 'INVERTER')); setDialogInverterSourceColumn(null); }}>Limpar</Button>
                                     </div>
                                 </div>
 
