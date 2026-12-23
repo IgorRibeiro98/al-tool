@@ -128,7 +128,7 @@ const ConfigSubtypes: FC = () => {
                         <Button onClick={openCreateDialog}>
                             <Plus className="mr-2 h-4 w-4" /> Novo Subtipo
                         </Button>
-                        <Button variant="outline" onClick={() => navigate('/configs')}>Voltar</Button>
+                        <Button variant="outline" onClick={() => navigate(-1)}>Voltar</Button>
                     </div>
                 </div>
 

@@ -118,7 +118,7 @@ const Dashboard: FC = () => {
         onSuccess: (res) => {
             const payload = res.data || {};
             toast.success(MESSAGES.CLEANUP_DONE, {
-                description: `Uploads: ${payload.deletedUploads ?? 0}, Ingests: ${payload.deletedIngests ?? 0}, Exports: ${payload.deletedExports ?? 0}, Bases removidas: ${payload.deletedBases ?? 0}, Conciliações removidas: ${payload.deletedJobs ?? 0}, Tabelas base dropadas: ${(payload.droppedTables || []).length}, Resultados dropados: ${(payload.droppedResultTables || []).length}`,
+                description: `Uploads: ${payload.deletedUploads ?? 0}, Ingests: ${payload.deletedIngests ?? 0}, Exports: ${payload.deletedExports ?? 0}, Bases removidas: ${payload.deletedBases ?? 0}, Conciliações removidas: ${payload.deletedJobs ?? 0}, Atribuições removidas: ${payload.deletedRuns ?? 0}, Tabelas base dropadas: ${(payload.droppedTables || []).length}, Resultados dropados: ${(payload.droppedResultTables || []).length}`,
             });
             queryClient.invalidateQueries({ queryKey: basesQueryKey });
             queryClient.invalidateQueries({ queryKey: conciliacoesQueryKey });
@@ -269,7 +269,7 @@ const Dashboard: FC = () => {
                     <AlertDialogHeader>
                         <AlertDialogTitle>Confirmar limpeza completa</AlertDialogTitle>
                         <AlertDialogDescription>
-                            Essa ação remove uploads, ingests, exports, conciliações e todos os registros de bases. Deseja continuar?
+                            Essa ação remove uploads, ingests, exports, conciliações, atribuições e todos os registros de bases. Configurações, chaves e subtipos são mantidos. Deseja continuar?
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

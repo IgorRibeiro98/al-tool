@@ -79,11 +79,13 @@ const NewBase: FC = () => {
     const { fields, append, remove } = useFieldArray({ name: 'bases', control });
     const baseValues = watch('bases');
 
-    const selectedFiles = useMemo(() => baseValues?.map((base) => base?.arquivo) ?? [], [baseValues]);
+    // Sem useMemo sobre `baseValues`: o watch() devolve sempre o mesmo array, alterado por dentro,
+    // então o memo nunca recalcularia (o nome do arquivo e as bases de referência não apareciam).
+    const selectedFiles = baseValues?.map((base) => base?.arquivo) ?? [];
 
     const acceptMime = useMemo(() => ACCEPTED_FORMATS, []);
 
-    const renderFileInfo = useCallback((index: number) => {
+    const renderFileInfo = (index: number) => {
         const currentFile = selectedFiles[index] as File | undefined;
         if (currentFile) {
             return <p className="text-sm font-medium">{currentFile.name}</p>;
@@ -94,7 +96,7 @@ const NewBase: FC = () => {
                 <p className="text-xs text-muted-foreground mt-1">Formatos aceitos: .xlsx, .xls, .csv, .xlsb</p>
             </>
         );
-    }, [selectedFiles]);
+    };
 
     const addBaseRow = useCallback(() => {
         append({
@@ -137,20 +139,17 @@ const NewBase: FC = () => {
     }, [subtypesQuery.isError]);
 
     // Pares únicos tipo+subtipo preenchidos nas linhas do formulário.
-    const referencePairs = useMemo(() => {
-        const seen = new Set<string>();
-        const pairs: Array<{ tipo: string; subtype: string }> = [];
-        (baseValues ?? []).forEach((b) => {
-            if (b?.tipo && b?.subtype) {
-                const key = referencePairKey(b.tipo, b.subtype);
-                if (!seen.has(key)) {
-                    seen.add(key);
-                    pairs.push({ tipo: b.tipo, subtype: b.subtype });
-                }
+    const referencePairs: Array<{ tipo: string; subtype: string }> = [];
+    const seenPairs = new Set<string>();
+    (baseValues ?? []).forEach((b) => {
+        if (b?.tipo && b?.subtype) {
+            const key = referencePairKey(b.tipo, b.subtype);
+            if (!seenPairs.has(key)) {
+                seenPairs.add(key);
+                referencePairs.push({ tipo: b.tipo, subtype: b.subtype });
             }
-        });
-        return pairs;
-    }, [baseValues]);
+        }
+    });
 
     // Bases de referência por par tipo+subtipo: uma query por par, disparada automaticamente
     // quando ambos os campos estão preenchidos (substitui o fetch manual com cache local).

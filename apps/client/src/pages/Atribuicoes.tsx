@@ -22,7 +22,8 @@ const MESSAGES = {
 } as const;
 
 const STATUS_LABELS: Record<string, string> = {
-    PENDING: 'Pendente',
+    CREATED: 'Pendente',
+    PENDING: 'Na fila',
     RUNNING: 'Executando',
     DONE: 'Concluído',
     FAILED: 'Falhou',
@@ -53,7 +54,7 @@ const Atribuicoes: FC = () => {
         },
         placeholderData: keepPreviousData,
         // Auto-refresh enquanto houver run em execução.
-        refetchInterval: (query) => ((query.state.data ?? []).some((r) => r.status === 'RUNNING') ? POLL_INTERVAL_MS : false),
+        refetchInterval: (query) => ((query.state.data ?? []).some((r) => atribuicaoService.isRunActive(r.status)) ? POLL_INTERVAL_MS : false),
     });
     const runs = runsQuery.data ?? [];
     const loading = runsQuery.isLoading;
@@ -119,7 +120,8 @@ const Atribuicoes: FC = () => {
                             </SelectTrigger>
                             <SelectContent>
                                 <SelectItem value="all">Todos</SelectItem>
-                                <SelectItem value="PENDING">Pendente</SelectItem>
+                                <SelectItem value="CREATED">Pendente</SelectItem>
+                                <SelectItem value="PENDING">Na fila</SelectItem>
                                 <SelectItem value="RUNNING">Executando</SelectItem>
                                 <SelectItem value="DONE">Concluído</SelectItem>
                                 <SelectItem value="FAILED">Falhou</SelectItem>

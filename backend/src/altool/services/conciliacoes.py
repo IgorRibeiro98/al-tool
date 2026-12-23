@@ -162,7 +162,8 @@ class ConciliacaoService:
                 f'SELECT * FROM "{table}"{where} ORDER BY row_id LIMIT ? OFFSET ?',
                 params + [page_size, offset],
             ).fetchall()
-            data = [dict(zip(cols, r)) for r in recs]
+            # `chave`: identificador da chave que casou a linha (nome do contrato da v1 e do ZIP).
+            data = [{**(row := dict(zip(cols, r))), "chave": row["key_id"]} for r in recs]
             import re
             keys = [c for c in cols if re.fullmatch(r"CHAVE_\d+", c)]
         return {

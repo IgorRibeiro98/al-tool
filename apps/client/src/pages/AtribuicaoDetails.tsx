@@ -28,7 +28,8 @@ const MESSAGES = {
 } as const;
 
 const STATUS_LABELS: Record<string, string> = {
-    PENDING: 'Pendente',
+    CREATED: 'Pendente',
+    PENDING: 'Na fila',
     RUNNING: 'Executando',
     DONE: 'Concluído',
     FAILED: 'Falhou',
@@ -69,7 +70,8 @@ const AtribuicaoDetails: FC = () => {
         // Map known internal stage labels to Portuguese translations
         const normalized = (label || stage || '') as string;
         if (!normalized) return '';
-        if (normalized === 'queued') return 'Pronto para iniciar';
+        if (normalized === 'created' || normalized === 'queued') return 'Pronto para iniciar';
+        if (normalized === 'done') return 'Atribuição concluída';
         if (normalized === 'starting') return 'Iniciando';
         if (normalized === 'finalizing') return 'Finalizando';
         return normalized;
@@ -80,7 +82,7 @@ const AtribuicaoDetails: FC = () => {
         queryFn: async () => (await atribuicaoService.getRun(runId)).data,
         enabled: runId > 0,
         // Auto-refresh enquanto a execução está em andamento.
-        refetchInterval: (query) => (query.state.data?.status === 'RUNNING' ? POLL_INTERVAL_MS : false),
+        refetchInterval: (query) => (atribuicaoService.isRunActive(query.state.data?.status) ? POLL_INTERVAL_MS : false),
     });
     const run = runQuery.data ?? null;
     const loading = runQuery.isLoading;
@@ -195,7 +197,7 @@ const AtribuicaoDetails: FC = () => {
     }
 
     const progress = run.pipeline_progress ?? 0;
-    const canStart = run.status === 'PENDING' || run.status === 'FAILED';
+    const canStart = run.status === 'CREATED' || run.status === 'FAILED';
     const canExport = run.status === 'DONE';
 
     // Display columns (prioritize important ones)

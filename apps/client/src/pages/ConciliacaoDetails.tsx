@@ -424,10 +424,10 @@ const ConciliacaoDetails: FC = () => {
 
                 <Card>
                     <CardHeader>
-                        <div className="flex items-center justify-between w-full">
+                        <div className="flex flex-wrap items-center justify-between gap-4 w-full">
                             <CardTitle>Resultados da Conciliação</CardTitle>
                             <div>
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                     <Select
                                         onValueChange={(v) => {
                                             if (v === '__ALL__') setStatusFilter(undefined);
@@ -437,7 +437,7 @@ const ConciliacaoDetails: FC = () => {
                                         }}
                                         value={statusFilter === undefined ? '__ALL__' : (statusFilter === null ? '__NULL__' : statusFilter)}
                                     >
-                                        <SelectTrigger className="w-56">
+                                        <SelectTrigger className="w-52">
                                             <SelectValue placeholder="Todos" />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -453,7 +453,7 @@ const ConciliacaoDetails: FC = () => {
                                         onValueChange={(v) => setSelectedSearchColumn(v)}
                                         value={selectedSearchColumn}
                                     >
-                                        <SelectTrigger className="w-48">
+                                        <SelectTrigger className="w-36">
                                             <SelectValue placeholder="Escolha por qual chave quer buscar" />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -467,7 +467,7 @@ const ConciliacaoDetails: FC = () => {
                                         value={searchTerm}
                                         onChange={(e) => setSearchTerm(e.target.value)}
                                         placeholder="Buscar por texto..."
-                                        className="w-64"
+                                        className="w-48"
                                         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleSearch(); } }}
                                     />
                                     <Button size="sm" onClick={() => handleSearch()}>Buscar</Button>

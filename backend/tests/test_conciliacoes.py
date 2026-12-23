@@ -235,3 +235,51 @@ def test_http(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     assert client.get("/api/conciliacoes").json()["total"] == 1
     assert client.get("/api/conciliacoes/99999").status_code == 404
     assert client.delete(f"/api/conciliacoes/{jid}").json() == {"success": True}
+
+
+def test_resultado_informa_a_chave_que_casou(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    store, _data, _bases, _configs, concil, config = _setup(tmp_path)
+    job = concil.create_job({"configConciliacaoId": config["id"]})
+    process_pending_once(store, "jobs_conciliacao", concil.process)
+    linhas = concil.resultado(job["id"])["data"]
+    # K1 casou pela CHAVE_1; K2 e K3 não casaram (mesma regra da coluna `chave` do ZIP).
+    assert {(r["CHAVE_1"], r["chave"]) for r in linhas} == {
+        ("K1", "CHAVE_1"), ("K2", None), ("K3", None),
+    }
+
+
+def test_limpeza_completa_remove_bases_conciliacoes_e_atribuicoes(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from altool.services.atribuicoes import AtribuicaoService
+    from altool.services.keys import KeysService
+    from altool.services.maintenance import MaintenanceService
+
+    for var in ("UPLOAD_DIR", "EXPORT_DIR", "INGESTS_DIR"):
+        monkeypatch.setenv(var, str(tmp_path / var))
+    store, data, bases, configs, concil, config = _setup(tmp_path)
+    job = concil.create_job({"configConciliacaoId": config["id"]})
+    process_pending_once(store, "jobs_conciliacao", concil.process)
+    concil.exportar(job["id"])
+    keys = KeysService(store)
+    ck = keys.create_key(nome="c", base_tipo="CONTABIL", base_subtipo=None, columns=["nota"])
+    fk = keys.create_key(nome="f", base_tipo="FISCAL", base_subtipo=None, columns=["nota"])
+    pair = keys.create_pair(nome="p", contabil_key_id=ck["id"], fiscal_key_id=fk["id"])
+    atrib = AtribuicaoService(store, data, keys)
+    atrib.create_run({"baseOrigemId": config["base_contabil_id"],
+                      "baseDestinoId": config["base_fiscal_id"], "selectedColumns": ["valor"],
+                      "keysPairs": [{"keysPairId": pair["id"]}]})
+
+    r = MaintenanceService(store, data).cleanup()
+
+    assert (r["deletedBases"], r["deletedJobs"], r["deletedRuns"]) == (2, 1, 1)
+    assert bases.list_bases()["total"] == 0
+    assert concil.list_jobs()["total"] == 0
+    assert atrib.list_runs()["total"] == 0
+    # Nada fica apontando para o que sumiu, nem na fila nem no DuckDB.
+    for tabela in ("base_columns", "ingest_jobs", "export_jobs", "atribuicao_run_keys"):
+        assert store.query_one(f"SELECT count(*) c FROM {tabela}")["c"] == 0, tabela
+    with data.use() as con:
+        assert con.execute("SELECT count(*) FROM information_schema.tables "
+                           "WHERE table_name SIMILAR TO '(base|conciliacao_result)_.*'").fetchone()[0] == 0
+    # Configurações e chaves são preservadas, como na v1.
+    assert configs.get_conciliacao(config["id"]) is not None
+    assert keys.get_key(ck["id"]) is not None

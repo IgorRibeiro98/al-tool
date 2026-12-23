@@ -8,7 +8,8 @@ export type AtribuicaoRun = {
     mode_write: 'OVERWRITE' | 'ONLY_EMPTY';
     selected_columns: string[];
     update_original_base?: boolean;  // default true
-    status: 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED';
+    // CREATED: criada, aguardando o usuário iniciar; PENDING: na fila de execução.
+    status: 'CREATED' | 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED';
     pipeline_stage?: string | null;
     pipeline_progress?: number | null;
     pipeline_stage_label?: string | null;
@@ -26,6 +27,9 @@ export type AtribuicaoRun = {
         keys_pair?: { nome?: string | null } | null;
     }>;
 };
+
+/** Já iniciada e ainda não terminou (na fila ou executando). */
+export const isRunActive = (status?: string) => status === 'PENDING' || status === 'RUNNING';
 
 export function listRuns(page = 1, pageSize = 20, status?: string) {
     const params: { page: number; pageSize: number; status?: string } = { page, pageSize };

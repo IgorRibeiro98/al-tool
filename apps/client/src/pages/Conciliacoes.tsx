@@ -64,7 +64,7 @@ const JobRow: FC<JobRowProps> = ({ job, onExport, onDownload, onView, onRequestD
     return (
         <div
             key={job.id}
-            className="flex flex-col gap-4 rounded-lg border p-4 transition-colors hover:bg-muted/50 md:flex-row md:items-center md:justify-between"
+            className="flex flex-col gap-4 rounded-lg border p-4 transition-colors hover:bg-muted/50 xl:flex-row xl:items-center xl:justify-between"
         >
             <div className="flex-1 space-y-1">
                 <p className="font-medium">{job.nome ?? `Job ${job.id}`}</p>
@@ -78,8 +78,8 @@ const JobRow: FC<JobRowProps> = ({ job, onExport, onDownload, onView, onRequestD
                     <span>Mapeamento: {job.config_mapeamento_nome ?? (job.config_mapeamento_id ? `#${job.config_mapeamento_id}` : 'Nenhum')}</span>
                 </div>
             </div>
-            <div className="flex flex-col gap-4 md:flex-row md:items-center md:gap-6">
-                <div className="text-right space-y-2 min-w-[140px]">
+            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between xl:gap-6">
+                <div className="space-y-2 min-w-[140px] xl:text-right">
                     <div>
                         <p className="text-xs text-muted-foreground">Criado</p>
                         <p className="text-sm font-mono">{formatDateOrDash(job.created_at)}</p>

@@ -450,7 +450,7 @@ const BaseDetails: FC = () => {
                             {/* Checkboxes moved inline with each derived-column row for better alignment */}
 
                             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-                                <div className="col-span-12 md:col-span-1 flex items-center">
+                                <div className="col-span-12 md:col-span-2 flex items-center">
                                     <label className="flex items-center gap-2">
                                         <Checkbox checked={newColsSelection.includes('ABS')} onCheckedChange={(v) => {
                                             const checked = v === true;
@@ -463,7 +463,7 @@ const BaseDetails: FC = () => {
                                     </label>
                                 </div>
 
-                                <div className="col-span-12 md:col-span-6">
+                                <div className="col-span-12 md:col-span-5">
                                     {Array.isArray(baseColumns) && baseColumns.length > 0 ? (
                                         <Select value={absSourceColumn ?? undefined} onValueChange={(v) => setAbsSourceColumn(!v || v === '__none' ? null : v)}>
                                             <SelectTrigger>
@@ -480,7 +480,7 @@ const BaseDetails: FC = () => {
                                     )}
                                 </div>
 
-                                <div className="col-span-12 md:col-span-3 flex items-center gap-2 justify-start">
+                                <div className="col-span-12 md:col-span-5 flex items-center gap-2 justify-start">
                                     <Button
                                         onClick={() => handleCreateDerivedColumn('ABS', absSourceColumn)}
                                         disabled={
@@ -504,7 +504,7 @@ const BaseDetails: FC = () => {
                             </div>
 
                             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center pt-4">
-                                <div className="col-span-12 md:col-span-1 flex items-center">
+                                <div className="col-span-12 md:col-span-2 flex items-center">
                                     <label className="flex items-center gap-2">
                                         <Checkbox checked={newColsSelection.includes('INVERTER')} onCheckedChange={(v) => {
                                             const checked = v === true;
@@ -517,7 +517,7 @@ const BaseDetails: FC = () => {
                                     </label>
                                 </div>
 
-                                <div className="col-span-12 md:col-span-6">
+                                <div className="col-span-12 md:col-span-5">
                                     {Array.isArray(baseColumns) && baseColumns.length > 0 ? (
                                         <Select value={inverterSourceColumn ?? undefined} onValueChange={(v) => setInverterSourceColumn(!v || v === '__none' ? null : v)}>
                                             <SelectTrigger>
@@ -534,7 +534,7 @@ const BaseDetails: FC = () => {
                                     )}
                                 </div>
 
-                                <div className="col-span-12 md:col-span-3 flex items-center gap-2 justify-start">
+                                <div className="col-span-12 md:col-span-5 flex items-center gap-2 justify-start">
                                     <Button
                                         onClick={() => handleCreateDerivedColumn('INVERTER', inverterSourceColumn)}
                                         disabled={

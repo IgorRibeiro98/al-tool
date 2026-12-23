@@ -147,3 +147,66 @@ def test_http_completo(tmp_path, monkeypatch) -> None:  # type: ignore[no-untype
     assert dl.status_code == 200 and "spreadsheetml.sheet" in dl.headers["content-type"]
 
     assert client.delete(f"/api/atribuicoes/runs/{rid}").json() == {"success": True}
+
+
+# ------------------------------------------------------------------ alterar base de destino
+def _setup_destino(tmp_path, destino_csv: str):  # type: ignore[no-untyped-def]
+    """Origem com `conta` e `filial`; destino com o CSV informado. Chave: nota."""
+    store = MetadataStore(":memory:")
+    store.bootstrap()
+    data = DuckDBStore(None)
+    bases, keys = BasesService(store, data), KeysService(store)
+    atrib = AtribuicaoService(store, data, keys)
+    (tmp_path / "o.csv").write_text("nota,conta,filial\nK1,111,SP\nK2,222,RJ\n", encoding="utf-8")
+    (tmp_path / "d.csv").write_text(destino_csv, encoding="utf-8")
+    ids = []
+    for tipo, arq in (("CONTABIL", "o.csv"), ("FISCAL", "d.csv")):
+        [b] = bases.create_bases([{"tipo": tipo, "arquivo_caminho": str(tmp_path / arq)}])
+        bases.enqueue_ingest(b["id"])
+        _drain(store, bases)
+        ids.append(b["id"])
+    ck = keys.create_key(nome="ck", base_tipo="CONTABIL", base_subtipo=None, columns=["nota"])
+    fk = keys.create_key(nome="fk", base_tipo="FISCAL", base_subtipo=None, columns=["nota"])
+    pair = keys.create_pair(nome="p", contabil_key_id=ck["id"], fiscal_key_id=fk["id"])
+
+    def rodar(**extra):  # type: ignore[no-untyped-def]
+        run = atrib.create_run({
+            "baseOrigemId": ids[0], "baseDestinoId": ids[1],
+            "selectedColumns": ["conta", "filial"],
+            "keysPairs": [{"keysPairId": pair["id"]}], **extra,
+        })
+        atrib.start_run(run["id"])
+        process_pending_once(store, "atribuicao_runs", atrib.process)
+        assert atrib.get_run(run["id"])["status"] == "DONE"
+
+    return bases, ids[1], rodar
+
+
+def test_altera_a_base_de_destino_quando_a_opcao_esta_ligada(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    bases, destino, rodar = _setup_destino(tmp_path, "nota,conta\nK1,999\nK3,333\n")
+    rodar(updateOriginalBase=True)
+    # `conta` é sobrescrita e `filial` é criada; linha sem correspondência fica intacta.
+    assert bases.preview(destino)["rows"] == [
+        {"nota": "K1", "conta": "111", "filial": "SP"},
+        {"nota": "K3", "conta": "333", "filial": None},
+    ]
+    assert [c["sqlite_name"] for c in bases.get_columns(destino)] == ["nota", "conta", "filial"]
+
+
+def test_rodar_duas_vezes_nao_duplica_a_coluna_na_base(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    bases, destino, rodar = _setup_destino(tmp_path, "nota,conta\nK1,999\n")
+    rodar(updateOriginalBase=True)
+    rodar(updateOriginalBase=True)
+    assert [c["sqlite_name"] for c in bases.get_columns(destino)] == ["nota", "conta", "filial"]
+
+
+def test_somente_se_vazio_preserva_o_valor_da_base_de_destino(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    bases, destino, rodar = _setup_destino(tmp_path, "nota,conta\nK1,999\nK2,\n")
+    rodar(updateOriginalBase=True, modeWrite="ONLY_EMPTY")
+    assert [r["conta"] for r in bases.preview(destino)["rows"]] == ["999", "222"]
+
+
+def test_nao_altera_a_base_de_destino_quando_a_opcao_esta_desligada(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    bases, destino, rodar = _setup_destino(tmp_path, "nota,conta\nK1,999\n")
+    rodar(updateOriginalBase=False)
+    assert bases.preview(destino)["rows"] == [{"nota": "K1", "conta": "999"}]

@@ -7,8 +7,10 @@ processador chamado pelo JobWorker: ingere o arquivo no DuckDB (base_{id}) e pop
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from math import ceil
+from pathlib import Path
 from typing import Any
 
 from ..engine.data_store import DuckDBStore
@@ -19,6 +21,23 @@ from .jobs import enqueue_ingest, latest_ingest_job_for_base
 _ACTIVE = ("PENDING", "RUNNING")
 _DERIVED_SYNC_MAX = 10_000  # acima disso, derivação vira job assíncrono (igual à v1)
 _DERIVED_OPS = {"ABS": "abs", "INVERTER": "-1 *"}
+
+
+def upload_dir() -> Path:
+    """Pasta onde o app guarda as planilhas enviadas."""
+    return Path(os.environ.get("UPLOAD_DIR") or (Path(os.environ.get("DATA_DIR", ".")) / "uploads"))
+
+
+def _delete_upload(path: str | None) -> None:
+    """Apaga a planilha enviada. Nunca toca em arquivo fora da pasta de uploads."""
+    if not path:
+        return
+    f = Path(path).resolve()
+    if f.is_relative_to(upload_dir().resolve()):
+        try:
+            f.unlink(missing_ok=True)
+        except OSError:
+            pass  # arquivo em uso (Windows): a base sai mesmo assim, como na v1
 
 
 class BasesService:
@@ -288,7 +307,9 @@ class BasesService:
 
     # ------------------------------------------------------------------ delete
     def delete_base(self, base_id: int) -> dict[str, Any]:
-        row = self._store.query_one("SELECT tabela_sqlite FROM bases WHERE id = ?", (base_id,))
+        row = self._store.query_one(
+            "SELECT tabela_sqlite, arquivo_caminho FROM bases WHERE id = ?", (base_id,)
+        )
         table = row["tabela_sqlite"] if row else None
         if table:
             with self._data.use() as con:
@@ -297,6 +318,8 @@ class BasesService:
             con.execute("DELETE FROM base_columns WHERE base_id = ?", (base_id,))
             con.execute("DELETE FROM ingest_jobs WHERE base_id = ?", (base_id,))
             con.execute("DELETE FROM bases WHERE id = ?", (base_id,))
+        if row:
+            _delete_upload(row["arquivo_caminho"])
         return {"success": True}
 
     # ------------------------------------------------------------------ helpers

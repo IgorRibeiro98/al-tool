@@ -13,7 +13,7 @@ from math import ceil
 from pathlib import Path
 from typing import Any
 
-from ..engine.atribuicao import AtribKey, AtribuicaoConfig, atribuir
+from ..engine.atribuicao import AtribKey, AtribuicaoConfig, aplicar_no_destino, atribuir
 from ..engine.data_store import DuckDBStore
 from ..engine.export import export_resultado_xlsx
 from ..metadata.store import MetadataStore
@@ -119,6 +119,10 @@ class AtribuicaoService:
         with self._data.use() as con:
             atribuir(con, config, table_origem=origem_table, table_destino=destino_table,
                      result=result_table)
+            if run["update_original_base"]:
+                aplicar_no_destino(con, selected, table_destino=destino_table, result=result_table)
+        if run["update_original_base"]:
+            self._register_columns(int(destino_id), selected)
         with self._store.tx() as con:
             con.execute(
                 f"UPDATE {RUNS} SET pipeline_stage='done', pipeline_progress=100, "
@@ -249,6 +253,18 @@ class AtribuicaoService:
         return 200, {"success": True}
 
     # ------------------------------------------------------------------ helpers
+    def _register_columns(self, base_id: int, columns: list[str]) -> None:
+        """Lista em base_columns as colunas que a atribuição criou na base (fiel à v1)."""
+        with self._store.tx() as con:
+            for col in columns:
+                con.execute(
+                    "INSERT INTO base_columns (base_id, col_index, excel_name, sqlite_name, "
+                    "is_monetary) SELECT ?, (SELECT coalesce(max(col_index), -1) + 1 FROM "
+                    "base_columns WHERE base_id = ?), ?, ?, 0 WHERE NOT EXISTS "
+                    "(SELECT 1 FROM base_columns WHERE base_id = ? AND sqlite_name = ?)",
+                    (base_id, base_id, col, col, base_id, col),
+                )
+
     def _run(self, run_id: int) -> dict[str, Any] | None:
         row = self._store.query_one(f"SELECT * FROM {RUNS} WHERE id = ?", (run_id,))
         return dict(row) if row else None
