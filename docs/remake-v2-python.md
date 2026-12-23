@@ -12,7 +12,7 @@
 > - **Fase 0** — domain puro portado e testado, fingerprint validado contra golden do Node, sidecar FastAPI no ar, **spike de packaging desmentido no Linux** (sidecar self-contained + `.xlsx` offline + spawn — [`packaging/`](../packaging/README.md)). Pendente: build por-SO (CI), extração do OpenAPI da v1.
 > - **Fase 1** — **ingestão validada nos dados reais** (429k linhas / 148MB em ~12s a ~508MB) + **cobertura de formatos** (xlsx/xlsb/csv/txt). Pendente: camada de API/metadados (CRUD, preview) e oráculo.
 > - **Fase 2** — **lógica de conciliação central completa**: conciliação A×B, pipeline encadeado (estorno → cancelamento → conciliação), **multi-chave priorizada** e **resultado nível-linha**. 468k linhas em ~6s; classificação SQL == Python em todos os grupos reais (0 divergências); carry-forward e cancelamentos reais comprovados. Pendente: keys/keysPairs + oráculo.
-> - **Fase 3** — **atribuição + export XLSX** validados: atribuição (chaves priorizadas, OVERWRITE/ONLY_EMPTY) 42,7k linhas em ~0,1s; export 468k linhas → 15,8 MB em ~15s a ~327MB. Pendente: ZIP Base_A/B/Comparativo, oráculo.
+> - **Fase 3** — **atribuição + export XLSX/ZIP** validados: atribuição (chaves priorizadas, OVERWRITE/ONLY_EMPTY) 42,7k linhas em ~0,1s; export 468k linhas → 15,8 MB em ~15s a ~327MB. **ZIP Base_A/B/Comparativo recuperado** (principal entrega da v1 — Comparativo empilha A sobre B com o esquema de colunas de A, estilizado). Pendente: oráculo.
 > - **Fase 6 (API)** — FastAPI + storage híbrido (SQLite+DuckDB); **licença**, **bases**, **conciliações**, **atribuições** completas + **CRUD de configs/keys/keys-pairs**, espelhando o contrato v1. Todo o loop (subir → configurar → conciliar/atribuir → resultado → baixar) por HTTP. Pendente: maintenance/debug, subtypes/derived de bases, fidelidade fina de shapes.
 > - **Oráculo ✅ VERDE em todos os cenários** — v1 (código real, headless) vs v2: conciliação (4644 chaves, 0 divergências), multi-chave, cancelamento, estorno e atribuição todos **idênticos** ([`oracle/`](../oracle/README.md)). Reescrita comprovadamente fiel.
 > - **Integração Electron ✅** — `main.ts` faz `spawn()` do sidecar Python (serve SPA+API); validado com **Electron real (xvfb)**: boot → spawn → `/health` OK.
@@ -294,10 +294,16 @@ Manter uma tabela `regras-de-negocio.md §X → test_*` para verificar **mecanic
 - Regras puras portadas fiéis (`is_empty_value` incl. `0`/`0.00`/`null`, `normalize_import_value`, `normalize_key_value`) e traduzidas para SQL.
 - **Escala real**: Razão→Livro por nota_fiscal, **42.718 linhas atribuídas em ~0,1s**.
 
+**✅ ZIP Base_A/B/Comparativo** (`backend/engine/export_combined.py`, `tests/test_export_combined.py`) — **recupera a principal entrega da v1** (`ConciliacaoExportService.ts`), que o dump cru da Fase 3 havia perdido e que o **frontend congelado já espera** (códigos `EXPORT_BUILDING_A/B/COMBINED/ZIPPED`):
+- **Base_A.xlsx** / **Base_B.xlsx**: todas as linhas da base nas **colunas/ordem/cabeçalhos originais** (via `base_columns`) + `CHAVE_n` + `status`/`chave`/`grupo`, juntando o resultado nível-linha por `rowid`.
+- **Base_Comparativo.xlsx**: linhas de A **empilhadas sobre** as de B usando o **esquema de colunas da Base A** (B mapeada coluna-a-coluna via mesmo nome + config de mapeamento). Header estilizado, zebra por base, monetário BR `#,##0.00`, datas ISO/BR → `dd/mm/aaaa`, vazios → `NULL`. Streaming (`xlsxwriter constant_memory` + `use_zip64` — obrigatório: bases fiscais grandes estouram o zip padrão do `.xlsx`).
+- `ConciliacaoService.process_export` monta os metadados das bases, resolve o mapeamento e emite os códigos de progresso que o frontend renderiza.
+
+**✅ Performance + seleção de planilhas** (`export_jobs.sheets`, `ConciliacaoDetails.tsx`): o export é dominado pela escrita do xlsxwriter (~200k células/s; ~51M células numa fiscal de 429k×73). Coerção NULL/data empurrada para SQL vetorizado e cor de fundo via `set_row` (formato por linha). A alavanca real é o **volume**: o **usuário escolhe quais planilhas** exportar (`POST /conciliacoes/{id}/exportar` body `{sheets}`; UI de checkboxes). Só o Comparativo (a entrega principal) roda em **~88s vs ~330s** das 3 planilhas em dados reais (~3,8x).
+
 **⬜ Pendente na Fase 3:**
-- **ZIP** com `Base_A.xlsx` / `Base_B.xlsx` / `Base_Comparativo.xlsx` reconstruindo a **ordem original das colunas** (depende dos metadados de base — camada de metadados).
 - Colunas `CHAVE_n` de exibição no resultado da atribuição.
-- **Validar** resultados/arquivos contra a v1 — **oráculo**.
+- **Validar** resultados/arquivos contra a v1 **byte-a-byte** — **oráculo** (o ZIP reproduz a *lógica* da v1; a fidelidade fina de coerção de tipo por-coluna — v1 tinha tipos SQLite, v2 é all-varchar + flag `is_monetary` — é questão de oráculo).
 
 ### Fase 4 — Periféricos — 🟢
 - ✅ **Maintenance** (`/api/maintenance/cleanup*`) e **Debug** (`/api/debug/*`) portados.
@@ -331,7 +337,7 @@ bater exatamente com o que o React consome (é o oráculo de contrato). Storage 
 - **Fidelidade de shape**: `conciliacao_result` agora com colunas `CHAVE_n` + `a_values`/`b_values` (JSON da linha); atribuição com `CHAVE_n`.
 - **Maintenance** e **Debug** routers.
 
-**⬜ Pendente (fino):** validações de contrato de borda (ex.: unicidade de nome de key, compat. de subtipo no par); ZIP `Base_A/B/Comparativo` (dispensado por ora).
+**⬜ Pendente (fino):** validações de contrato de borda (ex.: unicidade de nome de key, compat. de subtipo no par). (ZIP `Base_A/B/Comparativo` **recuperado** — ver Fase 3.)
 - **Atribuições** (`/api/atribuicoes/runs`): `POST` (201), `/:id/start`, `/:id/results`, `/:id/export`, `/:id/download-xlsx` (stream).
 - **Configs** cancelamento/estorno/conciliação/mapeamento: **array puro** (sem envelope); create 201, delete **204 vazio**.
 - **Keys** e **KeysPairs**: envelope `{data, meta:{total,page,pageSize}}`; delete 204. (Resolve as `KeyDef`/`AtribKey` da Fase 2/3 — fecha o keys/keysPairs.)

@@ -193,6 +193,7 @@ _SCHEMA: tuple[str, ...] = (
         conciliacao_id INTEGER NOT NULL,
         status TEXT NOT NULL DEFAULT 'PENDING',
         erro TEXT,
+        sheets TEXT,
         created_at TEXT DEFAULT (datetime('now')),
         updated_at TEXT DEFAULT (datetime('now'))
     )
@@ -265,6 +266,13 @@ _SCHEMA: tuple[str, ...] = (
 )
 
 
+# Migrações aditivas idempotentes (ALTER) para DBs já criados — CREATE IF NOT EXISTS não
+# altera tabela existente. Cada uma roda em try/except (ignora "duplicate column").
+_MIGRATIONS: tuple[str, ...] = (
+    "ALTER TABLE export_jobs ADD COLUMN sheets TEXT",
+)
+
+
 class MetadataStore:
     """Acesso ao SQLite de metadados. Uma conexão persistente por instância."""
 
@@ -287,6 +295,11 @@ class MetadataStore:
             self._con.execute("PRAGMA foreign_keys=ON")
             for ddl in _SCHEMA:
                 self._con.execute(ddl)
+            for alter in _MIGRATIONS:
+                try:
+                    self._con.execute(alter)
+                except sqlite3.OperationalError:
+                    pass  # coluna já existe (DB atual) — migração idempotente
             self._con.commit()
 
     @contextmanager

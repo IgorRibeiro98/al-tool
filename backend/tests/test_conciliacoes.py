@@ -112,13 +112,36 @@ def test_export_e_download_service(tmp_path, monkeypatch) -> None:  # type: igno
     assert st["export_status"] == "READY"
     assert Path(st["arquivo_exportado"]).exists()
 
+    # Export robusto da v1: ZIP com Base_A/Base_B/Base_Comparativo.
     info = concil.download_info(job["id"])
-    assert info["media_type"].endswith("spreadsheetml.sheet")
-    assert info["filename"] == f"conciliacao_{job['id']}.xlsx"
+    assert info["media_type"] == "application/zip"
+    assert info["filename"] == f"conciliacao_{job['id']}.zip"
+    import zipfile
+    with zipfile.ZipFile(info["path"]) as zf:
+        assert set(zf.namelist()) == {"Base_A.xlsx", "Base_B.xlsx", "Base_Comparativo.xlsx"}
 
     # já existe → 200 { path, filename }
     code, payload = concil.exportar(job["id"])
-    assert code == 200 and payload["filename"].endswith(".xlsx")
+    assert code == 200 and payload["filename"].endswith(".zip")
+
+
+def test_export_selecao_de_planilhas(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Usuário escolhe quais planilhas exportar; a seleção é persistida e honrada."""
+    import zipfile
+
+    monkeypatch.setenv("EXPORT_DIR", str(tmp_path / "exports"))
+    store, _data, _bases, _configs, concil, config = _setup(tmp_path)
+    job = concil.create_job({"configConciliacaoId": config["id"]})
+    process_pending_once(store, "jobs_conciliacao", concil.process)
+
+    # seleção explícita → 202 (regenera mesmo que já exista) + eco da seleção normalizada
+    code, payload = concil.exportar(job["id"], ["comparativo"])
+    assert code == 202 and payload["sheets"] == ["comparativo"]
+
+    assert process_pending_once(store, "export_jobs", concil.process_export) is True
+    info = concil.download_info(job["id"])
+    with zipfile.ZipFile(info["path"]) as zf:
+        assert zf.namelist() == ["Base_Comparativo.xlsx"]
 
 
 def test_export_download_http(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -156,10 +179,10 @@ def test_export_download_http(tmp_path, monkeypatch) -> None:  # type: ignore[no
     st = client.get(f"/api/conciliacoes/{jid}/export-status").json()
     assert st["export_status"] == "READY"
 
-    # download → stream xlsx
+    # download → stream do ZIP (Base_A/Base_B/Base_Comparativo)
     dl = client.get(f"/api/conciliacoes/{jid}/download")
     assert dl.status_code == 200
-    assert "spreadsheetml.sheet" in dl.headers["content-type"]
+    assert dl.headers["content-type"] == "application/zip"
     assert len(dl.content) > 0  # bytes do arquivo
 
 
