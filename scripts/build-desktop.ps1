@@ -88,7 +88,7 @@ if (-not $SkipSidecar) {
     if (-not $SkipDeps) {
         Step "Instalando backend + PyInstaller na venv"
         Invoke-Native $VenvPy @('-m', 'pip', 'install', '--upgrade', 'pip')
-        Invoke-Native $VenvPy @('-m', 'pip', 'install', '-e', "$Root\backend[dev]", 'pyinstaller')
+        Invoke-Native $VenvPy @('-m', 'pip', 'install', '-e', "$Root\backend[dev]", 'pyinstaller', '-c', "$Root\backend\constraints.txt")
     } else {
         Info "-SkipDeps: pulando pip install"
     }

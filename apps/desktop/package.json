@@ -27,8 +27,7 @@
         "appId": "com.altool.desktop",
         "productName": "AL-Tool",
         "files": [
-            "dist/**",
-            "src/**"
+            "dist/*.js"
         ],
         "extraResources": [
             {
@@ -58,7 +57,8 @@
             "icon": "../client/public/favicon.ico",
             "target": [
                 "nsis"
-            ]
+            ],
+            "artifactName": "AL-Tool-Setup-${version}.${ext}"
         },
         "mac": {
             "target": [

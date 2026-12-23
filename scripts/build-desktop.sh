@@ -93,7 +93,7 @@ if [ "$SKIP_SIDECAR" -eq 0 ]; then
     if [ "$SKIP_DEPS" -eq 0 ]; then
         step "Instalando backend + PyInstaller na venv"
         "$VENV_PY" -m pip install --upgrade pip >/dev/null
-        "$VENV_PY" -m pip install -e "$ROOT/backend[dev]" pyinstaller
+        "$VENV_PY" -m pip install -e "$ROOT/backend[dev]" pyinstaller -c "$ROOT/backend/constraints.txt"
     else
         info "--skip-deps: pulando pip install"
     fi
