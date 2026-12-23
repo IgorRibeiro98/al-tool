@@ -5,7 +5,7 @@
 **Escopo:** Módulo API (`apps/api`)
 
 > **Atenção.** O documento nasceu do código da v1 (Node). A referência hoje é a **conciliação
-> feita pelo contador**; onde ela diverge da v1, vale o que está aqui. As seções 1.5, 1.6, 1.6.1, 2.4 a
+> feita pelo contador**; onde ela diverge da v1, vale o que está aqui. As seções 1.1, 1.5, 1.6, 1.6.1, 2.4 a
 > 2.8.1, 2.11 a 2.13, 3.4, 3.5, 3.10, 4, 5 e 7 descrevem o app atual (Python). As demais ainda descrevem a v1.
 
 Este documento consolida todas as regras de negócio extraídas do código-fonte da API do AL-Tool, organizadas por domínio funcional.
@@ -31,15 +31,24 @@ Este documento consolida todas as regras de negócio extraídas do código-fonte
 
 ### 1.1 Formatos de Arquivo Suportados
 
-| Formato | Extensão | Observação |
-|---------|----------|------------|
-| Excel | `.xlsx` | Usa ExcelJS streaming |
-| Apache Arrow IPC | `.arrow` | 10-100x mais rápido que JSONL |
-| Excel Binário | `.xlsb` | Python (pyxlsb) |
+| Formato | Extensão | Leitura |
+|---------|----------|---------|
+| Excel | `.xlsx` | DuckDB (`engine/ingest.py`) |
+| Excel binário e antigo | `.xlsb`, `.xls` | `python_calamine` |
+| Texto | `.txt`, `.csv` | DuckDB, depois de convertido para UTF-8 (`engine/texto.py`) |
 
-> **IDEIA 1 Implementada:** Formato binário colunar Apache Arrow substitui JSONL para performance 10-100x melhor.
+**Texto:**
 
-**Regra:** Arquivos Arrow IPC são **priorizados** quando disponíveis (`arquivo_arrow_path` tem precedência sobre `arquivo_caminho`).
+- **Codificação:** pela marca no início do arquivo (UTF-8 ou UTF-16); sem marca, UTF-8 se o arquivo
+  inteiro for válido; senão, cp1252, o padrão do Windows.
+- **Separador:** `;`, tabulação, `|` ou `,`, o que mais aparece na linha do cabeçalho, fora de aspas.
+- Nenhum tipo é adivinhado: zeros à esquerda ficam.
+- Aspas soltas (`"ABC" LTDA`) fazem parte do texto.
+- **Falha em vez de importar errado:** cabeçalho com uma coluna só, linha com mais colunas do que o
+  cabeçalho (a mensagem diz o número da linha) e arquivo SPED, que não é uma tabela.
+
+**PDF não é aceito.** Ele guarda texto posicionado, e não uma tabela: uma coluna deslocada trocaria
+valores sem erro aparente.
 
 ### 1.2 Configuração de Header
 
@@ -871,11 +880,7 @@ const EXCLUDE_COLS = ['dest_row_id', 'orig_row_id', 'created_at', 'updated_at'];
 
 ## Formatos de Arquivo Suportados
 
-| Extensão | MIME Type | Processador |
-|----------|-----------|-------------|
-| `.xlsx` | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` | ExcelJS |
-| `.xlsb` | `application/vnd.ms-excel.sheet.binary.macroEnabled.12` | Python (pyxlsb) |
-| `.arrow` | `application/vnd.apache.arrow.file` | Apache Arrow |
+Ver a seção 1.1.
 
 ---
 

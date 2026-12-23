@@ -23,6 +23,7 @@ from typing import Callable
 import duckdb
 
 from ..domain.columns import sanitize_column_name
+from .texto import ler_texto
 from .xlsx_xml import AbaXlsx
 
 # Linha máxima do formato xlsx (limite do Excel).
@@ -31,6 +32,10 @@ _XLSX_MAX_ROW = 1_048_576
 _EXCEL_MAX_DATE = 2_958_465
 # Linhas lidas além da última declarada, para desconfiar da declaração.
 _FOLGA = 100
+
+
+# Um PDF não guarda tabela, só texto posicionado: uma coluna deslocada trocaria valores sem erro.
+PDF_RECUSADO = "PDF não é aceito. Exporte o relatório em Excel ou TXT."
 
 
 def col_letter(n: int) -> str:
@@ -67,6 +72,8 @@ def ingest(
 ) -> ResultadoIngestao:
     """Lê o arquivo em `table`, pela extensão. Falhar no meio não deixa a tabela pela metade."""
     ext = Path(path).suffix.lower()
+    if ext == ".pdf":
+        raise ValueError(PDF_RECUSADO)
     leitor = {".xlsx": _ler_xlsx, ".xlsb": _ler_calamine, ".xls": _ler_calamine,
               ".csv": _ler_csv, ".txt": _ler_csv}.get(ext)
     if leitor is None:
@@ -215,16 +222,7 @@ def _eh_data_pelo_duckdb(
 
 # ----------------------------------------------------------------- .csv / .txt
 def _ler_csv(con: duckdb.DuckDBPyConnection, path: str, spec: IngestSpec) -> None:
-    """`header_row` vira `skip` (linhas antes do cabeçalho); `start_col` recorta colunas."""
-    reader = (
-        f"read_csv('{_esc(path)}', header=false, all_varchar=true, skip={spec.header_row - 1}, "
-        f"auto_detect=true, null_padding=true, ignore_errors=false)"
-    )
-    cols = [d[0] for d in con.execute(f"SELECT * FROM {reader} LIMIT 0").description]
-    sel = ", ".join(f'"{c}"' for c in cols[spec.start_col - 1 :])
-    if not sel:
-        raise ValueError(f"nenhuma coluna a partir da coluna {spec.start_col} em {path}")
-    con.execute(f"CREATE OR REPLACE TEMP TABLE _lidas AS SELECT {sel} FROM {reader}")
+    ler_texto(con, path, "_lidas", header_row=spec.header_row, start_col=spec.start_col)
 
 
 # --------------------------------------------------------------- .xlsb / .xls

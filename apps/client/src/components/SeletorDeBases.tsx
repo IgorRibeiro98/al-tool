@@ -7,12 +7,16 @@ type Props = {
     onChange: (ids: number[]) => void;
 };
 
+// "01/2025" → "2025-01", para dezembro vir antes do janeiro seguinte.
+const ordemDoPeriodo = (periodo?: string | null) =>
+    (periodo ?? '').trim().replace(/^(\d{1,2})[/-](\d{4})$/, (_, mes: string, ano: string) => `${ano}-${mes.padStart(2, '0')}`);
+
 const nomeDaBase = (b: Base) => b.nome?.trim() || `Base ${b.id}`;
 
 /** Uma ou mais bases do mesmo lado, em ordem de período. */
 const SeletorDeBases: FC<Props> = ({ bases, value, onChange }) => {
     const ordenadas = [...bases].sort((a, b) =>
-        (a.periodo ?? '').localeCompare(b.periodo ?? '') || nomeDaBase(a).localeCompare(nomeDaBase(b)));
+        ordemDoPeriodo(a.periodo).localeCompare(ordemDoPeriodo(b.periodo)) || nomeDaBase(a).localeCompare(nomeDaBase(b)));
 
     if (ordenadas.length === 0) {
         return <p className="rounded-md border p-3 text-sm text-muted-foreground">Nenhuma base importada deste tipo.</p>;
