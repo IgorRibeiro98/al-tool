@@ -20,6 +20,7 @@ import {
 } from '@/services/baseService';
 import { useBaseColumnsQuery, basesQueryKey, baseColumnsQueryKey } from '@/hooks/useBases';
 import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog';
+import AvisosCard from '@/components/AvisosCard';
 import { toast } from 'sonner';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -439,6 +440,8 @@ const BaseDetails: FC = () => {
 
                     </CardContent>
                 </Card>
+
+                {base?.tabela_sqlite && !isIngestStatusActive(base) && <AvisosCard escopo="base" id={numId} />}
 
                 <Card>
                     <CardHeader>

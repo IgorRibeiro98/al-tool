@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Input } from '@/components/ui/input';
+import AvisosCard from '@/components/AvisosCard';
 import * as atribuicaoService from '@/services/atribuicaoService';
 import { downloadFromResponse } from '@/lib/download';
 import type { AtribuicaoRun } from '@/services/atribuicaoService';
@@ -276,6 +277,8 @@ const AtribuicaoDetails: FC = () => {
                     </CardContent>
                 </Card>
             )}
+
+            {run.status === 'DONE' && <AvisosCard escopo="atribuicao" id={run.id} />}
 
             {/* Summary */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

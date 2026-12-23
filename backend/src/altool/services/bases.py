@@ -16,6 +16,7 @@ from typing import Any
 from ..engine.data_store import DuckDBStore
 from ..engine.ingest import IngestSpec, column_mapping, ingest, numeric_sql
 from ..metadata.store import MetadataStore
+from .avisos import AvisosService
 from .jobs import enqueue_ingest, latest_ingest_job_for_base
 
 _ACTIVE = ("PENDING", "RUNNING")
@@ -44,6 +45,7 @@ class BasesService:
     def __init__(self, store: MetadataStore, data: DuckDBStore) -> None:
         self._store = store
         self._data = data
+        self._avisos = AvisosService(store)
 
     # ------------------------------------------------------------------ create
     def create_bases(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -319,6 +321,7 @@ class BasesService:
             con.execute("DELETE FROM bases WHERE id = ?", (base_id,))
         if row:
             _delete_upload(row["arquivo_caminho"])
+        self._avisos.apagar("base", base_id)
         return {"success": True}
 
     # ------------------------------------------------------------------ helpers

@@ -17,6 +17,7 @@ import type { ExportSheet } from '@/services/conciliacaoService';
 import { downloadFromResponse } from '@/lib/download';
 import { getExportStatusLabel, isExportStatusActive, isExportStatusDone, isExportStatusFailed, shouldPollJob } from '@/lib/conciliacaoStatus';
 import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog';
+import AvisosCard from '@/components/AvisosCard';
 
 const POLL_INTERVAL_MS = 5000;
 
@@ -421,6 +422,8 @@ const ConciliacaoDetails: FC = () => {
                         </CardContent>
                     </Card>
                 </div>
+
+                {job?.status === 'DONE' && <AvisosCard escopo="conciliacao" id={jobId} />}
 
                 <Card>
                     <CardHeader>

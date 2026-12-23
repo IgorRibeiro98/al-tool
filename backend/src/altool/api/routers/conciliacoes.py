@@ -41,6 +41,13 @@ def get_job(job_id: int, request: Request):  # type: ignore[no-untyped-def]
     return res
 
 
+@router.get("/{job_id:int}/avisos")
+def avisos(job_id: int, request: Request):  # type: ignore[no-untyped-def]
+    if _svc(request).get_with_metrics(job_id) is None:
+        return JSONResponse(status_code=404, content={"error": "job not found"})
+    return {"data": request.app.state.avisos.listar("conciliacao", job_id)}
+
+
 @router.get("/{job_id:int}/resultado")
 def resultado(
     job_id: int, request: Request, page: int = 1, pageSize: int = 50,

@@ -19,6 +19,7 @@ from ..engine.data_store import DuckDBStore, default_data_store
 from ..engine.db import duckdb_version
 from ..metadata.store import MetadataStore, default_store
 from ..services.atribuicoes import AtribuicaoService
+from ..services.avisos import AvisosService
 from ..services.bases import BasesService
 from ..services.conciliacoes import ConciliacaoService
 from ..services.configs import ConfigsService
@@ -69,6 +70,7 @@ def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = No
     app.state.store = store
     app.state.data = data
     app.state.licensing = LicensingService(store)
+    app.state.avisos = AvisosService(store)
     app.state.bases = bases
     app.state.configs = configs
     app.state.keys = keys

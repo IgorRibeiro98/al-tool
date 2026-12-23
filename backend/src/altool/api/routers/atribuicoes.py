@@ -47,6 +47,13 @@ def start_run(run_id: int, request: Request):  # type: ignore[no-untyped-def]
     return JSONResponse(status_code=code, content=payload)
 
 
+@router.get("/runs/{run_id:int}/avisos")
+def avisos(run_id: int, request: Request):  # type: ignore[no-untyped-def]
+    if _svc(request).get_run(run_id) is None:
+        return JSONResponse(status_code=404, content={"error": "run not found"})
+    return {"data": request.app.state.avisos.listar("atribuicao", run_id)}
+
+
 @router.get("/runs/{run_id:int}/results")
 def results(
     run_id: int, request: Request, page: int = 1, pageSize: int = 50, search: str | None = None

@@ -26,6 +26,7 @@ from ..engine.export_combined import (
 )
 from ..engine.pipeline import CancelamentoConfig, EstornoConfig, run_conciliacao
 from ..metadata.store import MetadataStore
+from .avisos import AvisosService
 from .configs import ConfigsService
 
 TABLE = "jobs_conciliacao"
@@ -47,6 +48,7 @@ class ConciliacaoService:
         self._store = store
         self._data = data
         self._configs = configs
+        self._avisos = AvisosService(store)
 
     # ------------------------------------------------------------------ create
     def create_job(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -278,6 +280,7 @@ class ConciliacaoService:
             con.execute(f'DROP TABLE IF EXISTS "{table}"')
         with self._store.tx() as con:
             con.execute(f"DELETE FROM {TABLE} WHERE id = ?", (job_id,))
+        self._avisos.apagar("conciliacao", job_id)
         return {"success": True}
 
     # ------------------------------------------------------------------ helpers

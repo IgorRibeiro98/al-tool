@@ -17,6 +17,7 @@ from ..engine.atribuicao import AtribKey, AtribuicaoConfig, aplicar_no_destino, 
 from ..engine.data_store import DuckDBStore
 from ..engine.export import export_resultado_xlsx
 from ..metadata.store import MetadataStore
+from .avisos import AvisosService
 from .keys import KeysService
 
 RUNS = "atribuicao_runs"
@@ -35,6 +36,7 @@ class AtribuicaoService:
         self._store = store
         self._data = data
         self._keys = keys
+        self._avisos = AvisosService(store)
 
     # ------------------------------------------------------------------ create
     def create_run(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -250,6 +252,7 @@ class AtribuicaoService:
         with self._store.tx() as con:
             con.execute("DELETE FROM atribuicao_run_keys WHERE atribuicao_run_id = ?", (run_id,))
             con.execute(f"DELETE FROM {RUNS} WHERE id = ?", (run_id,))
+        self._avisos.apagar("atribuicao", run_id)
         return 200, {"success": True}
 
     # ------------------------------------------------------------------ helpers

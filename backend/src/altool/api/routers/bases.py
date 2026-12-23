@@ -76,6 +76,13 @@ def get_columns(base_id: int, request: Request) -> dict:
     return {"data": _svc(request).get_columns(base_id)}
 
 
+@router.get("/{base_id:int}/avisos")
+def avisos(base_id: int, request: Request):  # type: ignore[no-untyped-def]
+    if _svc(request).get_base(base_id) is None:
+        return JSONResponse(status_code=404, content={"error": "Base not found"})
+    return {"data": request.app.state.avisos.listar("base", base_id)}
+
+
 @router.get("/{base_id:int}/preview")
 def preview(base_id: int, request: Request):  # type: ignore[no-untyped-def]
     try:

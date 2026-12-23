@@ -263,6 +263,21 @@ _SCHEMA: tuple[str, ...] = (
         updated_at TEXT DEFAULT (datetime('now'))
     )
     """,
+    # Avisos de qualidade: tudo que o app descartou, zerou ou não entendeu.
+    """
+    CREATE TABLE IF NOT EXISTS avisos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        escopo TEXT NOT NULL,
+        escopo_id INTEGER NOT NULL,
+        codigo TEXT NOT NULL,
+        severidade TEXT NOT NULL,
+        mensagem TEXT NOT NULL,
+        quantidade INTEGER NOT NULL DEFAULT 0,
+        exemplos TEXT,
+        created_at TEXT DEFAULT (datetime('now'))
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_avisos_escopo ON avisos (escopo, escopo_id)",
 )
 
 

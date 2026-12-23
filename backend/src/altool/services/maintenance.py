@@ -18,7 +18,7 @@ _RESULT_PREFIXES = ("conciliacao_result_", "atribuicao_result_")
 # Tabelas de metadados com dados do usuário e suas filas (tudo que a limpeza completa zera).
 _DATA_TABLES = (
     "base_columns", "ingest_jobs", "derived_column_jobs", "export_jobs", "jobs_conciliacao",
-    "atribuicao_run_keys", "atribuicao_export_jobs", "atribuicao_runs", "bases",
+    "atribuicao_run_keys", "atribuicao_export_jobs", "atribuicao_runs", "bases", "avisos",
 )
 
 
