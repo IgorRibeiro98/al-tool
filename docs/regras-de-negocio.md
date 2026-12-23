@@ -5,7 +5,7 @@
 **Escopo:** Módulo API (`apps/api`)
 
 > **Atenção.** O documento nasceu do código da v1 (Node). A referência hoje é a **conciliação
-> feita pelo contador**; onde ela diverge da v1, vale o que está aqui. As seções 1.5, 1.6, 2.4 a
+> feita pelo contador**; onde ela diverge da v1, vale o que está aqui. As seções 1.5, 1.6, 1.6.1, 2.4 a
 > 2.8, 3.4, 3.5, 3.10, 4 e 5 descrevem o app atual (Python). As demais ainda descrevem a v1.
 
 Este documento consolida todas as regras de negócio extraídas do código-fonte da API do AL-Tool, organizadas por domínio funcional.
@@ -90,6 +90,27 @@ Tudo é importado como texto; o valor é lido pelo conteúdo na hora de concilia
   conciliação é preservada; sem uso, é apagada.
 - A leitura vai até a última linha do arquivo, mesmo com linhas em branco no meio ou com a
   planilha declarando menos linhas. A tela mostra quantas entraram e quais em branco ficaram fora.
+
+### 1.6.1 Coluna de valor, `ABS` e `Inverter`
+
+Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/colunas_valor.py`):
+
+| Coluna | Base A (contábil) | Base B (fiscal) |
+|--------|-------------------|-----------------|
+| `ABS` | valor sem sinal | valor sem sinal |
+| `Inverter` | valor original | valor × −1 |
+
+- **Quem define:** a base de referência na importação, a tela da base, ou a primeira conciliação
+  que usar a base. Vale o que vier primeiro, e a tela pode trocar depois.
+- As três colunas ficam monetárias.
+- Se a planilha já tem uma coluna com esse nome, a do app se chama `ABS (AL-Tool)`; a original não
+  muda.
+- Um valor ilegível é copiado como está. Vazio contaria como zero ao conciliar pela `ABS`.
+- Trocar a coluna de valor tira as anteriores da lista, mas não da tabela: uma chave ou uma
+  conciliação antiga pode usá-las.
+- Uma atribuição que altera a coluna de valor recalcula as duas.
+- Os botões "Adicionar novas colunas" criam `abs_x` e `inverter_x` para outras colunas. Ali, o
+  `INVERTER` troca o sinal nos dois tipos de base.
 
 ### 1.7 Limpeza Pós-Ingestão
 

@@ -27,7 +27,7 @@ from ..engine.export_combined import (
 )
 from ..engine.pipeline import CancelamentoConfig, EstornoConfig, run_conciliacao
 from ..metadata.store import MetadataStore
-from . import versoes
+from . import colunas_valor, versoes
 from .avisos import AvisosService
 from .configs import ConfigsService
 
@@ -76,6 +76,11 @@ class ConciliacaoService:
     # ------------------------------------------------------------------ process
     def process(self, job: Any) -> None:
         job_id = int(job["id"])
+        # Antes da fotografia, para que ABS e Inverter façam parte dela.
+        config, base_a_id, base_b_id = self._config_e_bases(job)
+        for base_id, coluna in ((base_a_id, config["coluna_conciliacao_contabil"]),
+                                (base_b_id, config["coluna_conciliacao_fiscal"])):
+            colunas_valor.garantir(self._store, self._data, base_id, coluna)
         foto = self._fotografar(job)
         with self._store.tx() as con:
             con.execute(f"UPDATE {TABLE} SET fotografia=? WHERE id=?",
@@ -102,14 +107,17 @@ class ConciliacaoService:
                 (result_table, job_id),
             )
 
-    def _fotografar(self, job: Any) -> dict[str, Any]:
-        """Tudo o que a conciliação usa. O export lê daqui: mudar a base ou a configuração
-        depois não altera um job já feito."""
+    def _config_e_bases(self, job: Any) -> tuple[dict[str, Any], int, int]:
         config = self._configs.get_conciliacao(int(job["config_conciliacao_id"]))
         if config is None:
             raise ValueError("config de conciliação não encontrada")
-        base_a_id = job["base_contabil_id_override"] or config["base_contabil_id"]
-        base_b_id = job["base_fiscal_id_override"] or config["base_fiscal_id"]
+        return (config, int(job["base_contabil_id_override"] or config["base_contabil_id"]),
+                int(job["base_fiscal_id_override"] or config["base_fiscal_id"]))
+
+    def _fotografar(self, job: Any) -> dict[str, Any]:
+        """Tudo o que a conciliação usa. O export lê daqui: mudar a base ou a configuração
+        depois não altera um job já feito."""
+        config, base_a_id, base_b_id = self._config_e_bases(job)
         base_a, base_b = self._foto_base(base_a_id), self._foto_base(base_b_id)
 
         chaves = _chaves(config["chaves_contabil"], config["chaves_fiscal"], base_a, base_b)

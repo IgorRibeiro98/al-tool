@@ -16,9 +16,8 @@ from typing import Any
 from ..engine.data_store import DuckDBStore
 from ..domain.avisos import ALERTA, INFO, Aviso, numero
 from ..engine.ingest import IngestSpec, ResultadoIngestao, ingest
-from ..engine.sql_valores import usa_ponto_milhar, valor_sql
 from ..metadata.store import MetadataStore
-from . import versoes
+from . import colunas_valor, versoes
 from .avisos import AvisosService
 from .jobs import enqueue_ingest, latest_ingest_job_for_base
 
@@ -174,12 +173,17 @@ class BasesService:
                     (base_id, idx, excel, sqlite_name),
                 )
             con.execute(
-                "UPDATE bases SET tabela_sqlite=?, conversion_status='READY', "
+                "UPDATE bases SET tabela_sqlite=?, coluna_valor=NULL, conversion_status='READY', "
                 "updated_at=datetime('now') WHERE id=?",
                 (table, base_id),
             )
         versoes.limpar(self._store, self._data, base_id)
-        self._avisos.registrar("base", base_id, _avisos_da_leitura(lido))
+        avisos = _avisos_da_leitura(lido)
+        # Reimportação mantém a escolha; base nova herda a do modelo de referência.
+        avisos += self._herdar_coluna_valor(base_id, base["coluna_valor"] or (
+            colunas_valor.atual(self._store, int(base["reference_base_id"]))
+            if base["reference_base_id"] else None))
+        self._avisos.registrar("base", base_id, avisos)
 
     # ------------------------------------------------------------------ patch
     def patch_base(self, base_id: int, body: dict[str, Any]) -> dict[str, Any] | None:
@@ -260,36 +264,43 @@ class BasesService:
                 job_id = int(cur.lastrowid or 0)
             return {"success": True, "background": True, "jobId": job_id, "rowCount": rows,
                     "message": "Derivação enfileirada"}
-        target = self._apply_derived(base_id, base["tabela_sqlite"], source_column, op)
+        target = colunas_valor.criar_manual(self._store, self._data, base_id, source_column, op)
         return {"success": True, "background": False, "column": target, "rowsUpdated": rows}
 
     def process_derived(self, base_id: int, source_column: str, op: str) -> None:
         base = self._store.query_one("SELECT tabela_sqlite FROM bases WHERE id=?", (base_id,))
         if base and base["tabela_sqlite"]:
-            self._apply_derived(base_id, base["tabela_sqlite"], source_column, op)
+            colunas_valor.criar_manual(self._store, self._data, base_id, source_column, op)
 
-    def _apply_derived(self, base_id: int, table: str, source: str, op: str) -> str:
-        target = f"{op.lower()}_{source}"
-        with self._data.use() as con:
-            num = valor_sql(f'"{source}"', ponto_milhar=usa_ponto_milhar(con, table, source))
-            val = f"abs({num})" if op == "ABS" else f"-1 * {num}"
-            cols = [d[0] for d in con.execute(f'SELECT * FROM "{table}" LIMIT 0').description]
-            if target not in cols:
-                con.execute(f'ALTER TABLE "{table}" ADD COLUMN "{target}" VARCHAR')
-            con.execute(f'UPDATE "{table}" SET "{target}" = CAST({val} AS VARCHAR)')
-        with self._store.tx() as con:
-            exists = con.execute(
-                "SELECT 1 FROM base_columns WHERE base_id=? AND sqlite_name=?", (base_id, target)
-            ).fetchone()
-            if not exists:
-                idx = con.execute(
-                    "SELECT coalesce(max(col_index),0)+1 FROM base_columns WHERE base_id=?", (base_id,)
-                ).fetchone()[0]
-                con.execute(
-                    "INSERT INTO base_columns (base_id, col_index, excel_name, sqlite_name, "
-                    "is_monetary) VALUES (?,?,?,?,1)", (base_id, idx, target, target),
-                )
-        return target
+    # ------------------------------------------------------------------ coluna de valor
+    def definir_coluna_valor(self, base_id: int, coluna: str) -> dict[str, Any] | None:
+        """Define a coluna de valor e cria `ABS` e `Inverter`. None se a base não existe."""
+        if self._store.query_one("SELECT 1 FROM bases WHERE id=?", (base_id,)) is None:
+            return None
+        colunas_valor.definir(self._store, self._data, base_id, coluna)
+        return self.get_base(base_id)
+
+    def sugerir_colunas_valor(self, base_id: int) -> list[str]:
+        return colunas_valor.sugerir(self._store, self._data, base_id)
+
+    def coluna_valor(self, base_id: int) -> dict[str, Any] | None:
+        row = self._store.query_one(
+            "SELECT coluna_valor, tabela_sqlite FROM bases WHERE id=?", (base_id,))
+        if row is None:
+            return None
+        return {"coluna": row["coluna_valor"],
+                "sugestoes": self.sugerir_colunas_valor(base_id) if row["tabela_sqlite"] else []}
+
+    def _herdar_coluna_valor(self, base_id: int, coluna: str | None) -> list[Aviso]:
+        if not coluna:
+            return []
+        if all(c["sqlite_name"] != coluna for c in self.get_columns(base_id)):
+            return [Aviso(
+                "COLUNA_VALOR_AUSENTE", ALERTA,
+                f"A coluna de valor esperada ({coluna}) não existe nesta planilha. Escolha a "
+                "coluna de valor para criar ABS e Inverter.", 1)]
+        colunas_valor.definir(self._store, self._data, base_id, coluna)
+        return []
 
     def list_derived_jobs(self, base_id: int) -> list[dict[str, Any]]:
         return [dict(r) for r in self._store.query_all(

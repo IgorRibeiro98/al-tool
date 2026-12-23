@@ -18,6 +18,7 @@ declare global {
         conversion_error?: string | null;
         subtype?: string | null;
         reference_base_id?: number | null;
+        coluna_valor?: string | null;
         // ingest job info (added to support background ingestion status)
         ingest_in_progress?: boolean;
         ingest_status?: JobStatus | null;
@@ -38,6 +39,7 @@ declare global {
         excel_name?: string | null;
         sqlite_name: string;
         is_monetary?: number | boolean | null;
+        derivada?: 'ABS' | 'INVERTER' | null; // criada pelo app a partir da coluna de valor
         created_at?: string | null;
     }
 

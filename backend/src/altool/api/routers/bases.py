@@ -128,6 +128,24 @@ def create_derived(base_id: int, request: Request, body: dict[str, Any] = Body(d
     return JSONResponse(status_code=202 if result.get("background") else 201, content=result)
 
 
+@router.get("/{base_id:int}/coluna-valor")
+def get_coluna_valor(base_id: int, request: Request):  # type: ignore[no-untyped-def]
+    r = _svc(request).coluna_valor(base_id)
+    return r if r else JSONResponse(status_code=404, content={"error": "Base not found"})
+
+
+@router.put("/{base_id:int}/coluna-valor")
+def put_coluna_valor(base_id: int, request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
+    coluna = body.get("coluna")
+    if not isinstance(coluna, str) or not coluna:
+        return JSONResponse(status_code=400, content={"error": "coluna é obrigatória"})
+    try:
+        b = _svc(request).definir_coluna_valor(base_id, coluna)
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
+    return {"data": b} if b else JSONResponse(status_code=404, content={"error": "Base not found"})
+
+
 @router.get("/{base_id:int}/columns/derived/jobs")
 def list_derived_jobs(base_id: int, request: Request) -> dict:
     return {"jobs": _svc(request).list_derived_jobs(base_id)}

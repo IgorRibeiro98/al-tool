@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
 
 import pytest
 
 from altool.engine.conciliacao import KeyDef
 from altool.engine.pipeline import CancelamentoConfig, EstornoConfig, run_conciliacao
 from altool.engine.sql_chaves import chave_sql
+from altool.engine.sql_valores import valor_sql
+from altool.metadata.store import MetadataStore
+from altool.services import colunas_valor
 
 pytestmark = pytest.mark.integration
 
@@ -74,3 +78,35 @@ def test_chave_calculada_igual_a_da_planilha(real_con) -> None:  # type: ignore[
         f"SELECT count(*) FILTER (({chave}) IS NOT NULL AND ({chave}) <> chave), "
         f"count(*) FILTER (({chave}) IS NULL AND trim(nota_fiscal_aa) <> '') FROM base_b"
     ).fetchone() == (0, 0)
+
+
+class _Data:
+    """O bastante do DuckDBStore para usar a conexão da sessão."""
+
+    def __init__(self, con) -> None:  # type: ignore[no-untyped-def]
+        self._con = con
+
+    @contextmanager
+    def use(self):  # type: ignore[no-untyped-def]
+        yield self._con
+
+
+def test_abs_e_inverter_em_escala(real_con) -> None:  # type: ignore[no-untyped-def]
+    store, data = MetadataStore(":memory:"), _Data(real_con)
+    store.bootstrap()
+    real_con.execute("CREATE OR REPLACE TABLE base_1_v1 AS SELECT * FROM base_b ORDER BY rowid")
+    with store.tx() as tx:
+        tx.execute("INSERT INTO bases (id, tipo, tabela_sqlite) VALUES (1, 'FISCAL', 'base_1_v1')")
+        for i, nome in enumerate(_colunas(real_con, "base_b")):
+            tx.execute("INSERT INTO base_columns (base_id, col_index, excel_name, sqlite_name) "
+                       "VALUES (1, ?, ?, ?)", (i, nome.upper(), nome))
+    t = time.time()
+    assert "valor_do_icms" in colunas_valor.sugerir(store, data, 1)  # type: ignore[arg-type]
+    colunas_valor.definir(store, data, 1, "valor_do_icms")  # type: ignore[arg-type]
+    assert time.time() - t < 15
+    v = valor_sql('"valor_do_icms"')
+    assert real_con.execute(
+        f"SELECT count(*) FILTER (abs({v}) IS DISTINCT FROM CAST(abs_valor_do_icms AS DOUBLE)), "
+        f"count(*) FILTER (-{v} IS DISTINCT FROM CAST(inverter_valor_do_icms AS DOUBLE)) "
+        "FROM base_1_v1").fetchone() == (0, 0)
+    real_con.execute("DROP TABLE base_1_v1")

@@ -28,6 +28,16 @@ export function createDerivedColumn(id: number, sourceColumn: string, op: string
     return api.post(`/bases/${id}/columns/derived`, { sourceColumn, op });
 }
 
+/** Coluna de valor da base e as que o app sugere (sqlite_name), as mais prováveis primeiro. */
+export function getColunaValor(baseId: number) {
+    return api.get<{ coluna: string | null; sugestoes: string[] }>(`/bases/${baseId}/coluna-valor`);
+}
+
+/** Define a coluna de valor; o backend cria ABS e Inverter a partir dela. */
+export function setColunaValor(baseId: number, coluna: string) {
+    return api.put(`/bases/${baseId}/coluna-valor`, { coluna });
+}
+
 export function getDerivedColumnJobs(baseId: number) {
     return api.get(`/bases/${baseId}/columns/derived/jobs`);
 }
@@ -79,6 +89,8 @@ export default {
     getBase,
     getBaseColumns,
     createDerivedColumn,
+    getColunaValor,
+    setColunaValor,
     getDerivedColumnJobs,
     getDerivedColumnJobStatus,
     setBaseColumnMonetary,

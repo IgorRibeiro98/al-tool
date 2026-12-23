@@ -21,6 +21,7 @@ import {
 import { useBaseColumnsQuery, basesQueryKey, baseColumnsQueryKey } from '@/hooks/useBases';
 import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog';
 import AvisosCard from '@/components/AvisosCard';
+import ColunaValorCard from '@/components/ColunaValorCard';
 import { toast } from 'sonner';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -443,13 +444,17 @@ const BaseDetails: FC = () => {
 
                 {base?.tabela_sqlite && !isIngestStatusActive(base) && <AvisosCard escopo="base" id={numId} />}
 
+                {base?.tabela_sqlite && !isIngestStatusActive(base) && (
+                    <ColunaValorCard baseId={numId} tipo={base.tipo} colunas={baseColumns} />
+                )}
+
                 <Card>
                     <CardHeader>
                         <CardTitle>Adicionar novas colunas</CardTitle>
                     </CardHeader>
                     <CardContent>
                         <div className="space-y-3">
-                            <p className="text-sm text-muted-foreground">Selecione as colunas derivadas que deseja adicionar</p>
+                            <p className="text-sm text-muted-foreground">Para outras colunas além da coluna de valor. Aqui, INVERTER troca o sinal nos dois tipos de base.</p>
                             {/* Checkboxes moved inline with each derived-column row for better alignment */}
 
                             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">

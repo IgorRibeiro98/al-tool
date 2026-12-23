@@ -286,6 +286,8 @@ _SCHEMA: tuple[str, ...] = (
 _MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE export_jobs ADD COLUMN sheets TEXT",
     "ALTER TABLE jobs_conciliacao ADD COLUMN fotografia TEXT",
+    "ALTER TABLE bases ADD COLUMN coluna_valor TEXT",
+    "ALTER TABLE base_columns ADD COLUMN derivada TEXT",  # "ABS"/"INVERTER" criadas pelo app
 )
 
 
