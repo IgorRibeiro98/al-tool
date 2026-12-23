@@ -74,7 +74,7 @@ function deriveStageMessage(job?: JobConciliacao | null): string {
 function extractPipelineProgress(job?: JobConciliacao | null): number | null {
     if (!job) return null;
     // pipeline_progress may be number|string|null — normalize safely
-    return clampProgress((job as any).pipeline_progress);
+    return clampProgress(job.pipeline_progress);
 }
 
 export function getPipelineStageInfo(job?: JobConciliacao | null): { message: string; progress: number | null } {
@@ -85,4 +85,45 @@ export function getPipelineStageInfo(job?: JobConciliacao | null): { message: st
 export function shouldPollJob(job?: JobConciliacao | null): boolean {
     if (!job) return false;
     return POLL_STATUSES.has(job.status);
+}
+
+const EXPORT_STATUS_MESSAGES: Readonly<Record<string, string>> = {
+    PENDING: 'Exportação na fila',
+    IN_PROGRESS: 'Exportação em andamento',
+    STARTING: 'Preparando exportação',
+    EXPORT_BUILDING_A: 'Exportando resultados da Base A',
+    EXPORT_BUILT_A: 'Base A concluída',
+    EXPORT_BUILDING_B: 'Exportando resultados da Base B',
+    EXPORT_BUILT_B: 'Base B concluída',
+    EXPORT_BUILDING_COMBINED: 'Gerando planilha comparativa',
+    EXPORT_BUILT_COMBINED: 'Comparativo concluído',
+    EXPORT_ZIPPED: 'Compactando arquivos',
+    EXPORT_DONE: 'Exportação finalizada',
+    READY: 'Exportação finalizada',
+    FAILED: 'Exportação falhou',
+};
+
+const EXPORT_DONE_STATUSES = new Set(['READY', 'DONE', 'EXPORT_DONE']);
+
+function normalizeExportStatus(code?: string | null): string {
+    return String(code ?? '').trim().toUpperCase();
+}
+
+export function getExportStatusLabel(code?: string | null): string {
+    const normalized = normalizeExportStatus(code);
+    if (!normalized) return 'Exportação em preparação';
+    return EXPORT_STATUS_MESSAGES[normalized] ?? code ?? '';
+}
+
+export function isExportStatusDone(code?: string | null): boolean {
+    return EXPORT_DONE_STATUSES.has(normalizeExportStatus(code));
+}
+
+export function isExportStatusFailed(code?: string | null): boolean {
+    return normalizeExportStatus(code) === 'FAILED';
+}
+
+export function isExportStatusActive(code?: string | null): boolean {
+    const normalized = normalizeExportStatus(code);
+    return normalized !== '' && !EXPORT_DONE_STATUSES.has(normalized) && normalized !== 'FAILED';
 }
