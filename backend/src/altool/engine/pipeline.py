@@ -28,13 +28,8 @@ from ..domain.constants import (
     STATUS_NAO_AVALIADO,
 )
 from ..domain.estorno import soma_to_key
-from .conciliacao import (
-    ConciliacaoConfig,
-    KeyDef,
-    conciliar_grupos,
-    conciliar_multichave,
-    distribuicao_status,
-)
+from ..domain.valores import ler_valor
+from .conciliacao import KeyDef, conciliar_multichave, distribuicao_status
 
 GROUP_DOC_ESTORNADOS = "Documentos estornados"
 GROUP_NF_CANCELADA = "NF Cancelada"
@@ -54,13 +49,6 @@ class CancelamentoConfig:
     valor_cancelado: str = "S"
 
 
-@dataclass(frozen=True)
-class PipelineConfig:
-    conciliacao: ConciliacaoConfig
-    estorno: EstornoConfig | None = None
-    cancelamento: CancelamentoConfig | None = None
-
-
 # ------------------------------------------------------------------ estorno
 
 class _Entry:
@@ -70,17 +58,6 @@ class _Entry:
         self.id = id_
         self.soma = soma
         self.paired = False
-
-
-def _to_number(value: object) -> float:
-    """Number(x) || 0 (igual à v1)."""
-    if value is None or value == "":
-        return 0.0
-    try:
-        n = float(str(value).replace(",", "."))
-    except ValueError:
-        return 0.0
-    return 0.0 if n != n else n
 
 
 def _match_pairs(
@@ -126,7 +103,7 @@ def estorno_marks(
     for row_id, va, vb, vs in rows:
         key_a = "" if va is None else str(va)
         key_b = "" if vb is None else str(vb)
-        soma = _to_number(vs)
+        soma = ler_valor(vs) or 0.0
         if key_a:  # v1: `if (keyA)` — string vazia é falsy → pulada
             map_a.setdefault(key_a, []).append(_Entry(row_id, soma))
         if key_b:
@@ -156,34 +133,7 @@ def estorno_marks(
     return marks
 
 
-def _write_marks(
-    con: duckdb.DuckDBPyConnection, table: str, marks: dict[int, tuple[str, str]]
-) -> None:
-    con.execute(f'DROP TABLE IF EXISTS "{table}"')
-    con.execute(f'CREATE TABLE "{table}"(rid BIGINT, status VARCHAR, grupo VARCHAR)')
-    if marks:
-        con.executemany(
-            f'INSERT INTO "{table}" VALUES (?,?,?)',
-            [(rid, s, g) for rid, (s, g) in marks.items()],
-        )
-
-
 # -------------------------------------------------------------- cancelamento
-
-def cancelamento_marks(
-    con: duckdb.DuckDBPyConnection, cfg: CancelamentoConfig, *, table_b: str, out: str
-) -> int:
-    """Marca (em `out`) as linhas canceladas da Base B. Retorna a quantidade."""
-    con.execute(f'DROP TABLE IF EXISTS "{out}"')
-    con.execute(
-        f'CREATE TABLE "{out}" AS '
-        f"SELECT rowid AS rid, '{STATUS_NAO_AVALIADO}' AS status, "
-        f"'{GROUP_NF_CANCELADA}' AS grupo "
-        f'FROM "{table_b}" WHERE "{cfg.coluna}" = ?',
-        [cfg.valor_cancelado],
-    )
-    return con.execute(f'SELECT count(*) FROM "{out}"').fetchone()[0]  # type: ignore[index]
-
 
 def cancelamento_marks_dict(
     con: duckdb.DuckDBPyConnection, cfg: CancelamentoConfig, *, table_b: str
@@ -196,65 +146,6 @@ def cancelamento_marks_dict(
 
 
 # ---------------------------------------------------------------- orquestração
-
-@dataclass(frozen=True)
-class PipelineResult:
-    estorno_pares: int
-    estorno_docs: int
-    canceladas: int
-    grupos_conciliacao: int
-    distribuicao: dict[str, int]
-
-
-def run_pipeline(
-    con: duckdb.DuckDBPyConnection,
-    config: PipelineConfig,
-    *,
-    table_a: str = "base_a",
-    table_b: str = "base_b",
-    result: str = "conc_grupos",
-) -> PipelineResult:
-    """Executa Estorno(A) → Cancelamento(B) → Conciliação(A×B) sobre o que sobrou."""
-    estorno_pares = estorno_docs = 0
-    a_source = table_a
-    if config.estorno is not None:
-        e = config.estorno
-        rows = con.execute(
-            f'SELECT rowid, "{e.col_a}", "{e.col_b}", "{e.col_soma}" FROM "{table_a}"'
-        ).fetchall()
-        marks = estorno_marks(rows, e)
-        estorno_pares = sum(1 for v in marks.values() if v[1] == GROUP_ESTORNO)
-        estorno_docs = sum(1 for v in marks.values() if v[1] == GROUP_DOC_ESTORNADOS)
-        _write_marks(con, "pl_estorno", marks)
-        con.execute(
-            f'CREATE OR REPLACE VIEW base_a_f AS SELECT * FROM "{table_a}" '
-            f"WHERE rowid NOT IN (SELECT rid FROM pl_estorno)"
-        )
-        a_source = "base_a_f"
-
-    canceladas = 0
-    b_source = table_b
-    if config.cancelamento is not None:
-        canceladas = cancelamento_marks(con, config.cancelamento, table_b=table_b, out="pl_cancel")
-        con.execute(
-            f'CREATE OR REPLACE VIEW base_b_f AS SELECT * FROM "{table_b}" '
-            f"WHERE rowid NOT IN (SELECT rid FROM pl_cancel)"
-        )
-        b_source = "base_b_f"
-
-    grupos = conciliar_grupos(
-        con, config.conciliacao, table_a=a_source, table_b=b_source, result=result
-    )
-    return PipelineResult(
-        estorno_pares=estorno_pares,
-        estorno_docs=estorno_docs,
-        canceladas=canceladas,
-        grupos_conciliacao=grupos,
-        distribuicao=distribuicao_status(con, result),
-    )
-
-
-# ------------------------------------------------ orquestração completa (multi-chave, nível-linha)
 
 @dataclass(frozen=True)
 class ConciliacaoResult:

@@ -12,6 +12,7 @@ import openpyxl
 
 from altool.engine.data_store import DuckDBStore
 from altool.metadata.store import MetadataStore
+from altool.services.avisos import AvisosService
 from altool.services.bases import BasesService
 from altool.services.conciliacoes import ConciliacaoService
 from altool.services.configs import ConfigsService
@@ -112,6 +113,14 @@ class Cenario:
         for linha in self.linhas(job_id):
             out[linha["origem"]].append((linha["status"], linha["grupo"]))
         return out
+
+    def avisos(self, dono: int, escopo: str = "conciliacao") -> list[dict[str, Any]]:
+        return AvisosService(self.store).listar(escopo, dono)
+
+    def marcar_monetaria(self, base_id: int, *colunas: str) -> None:
+        for col in self.bases.get_columns(base_id):
+            if col["sqlite_name"] in colunas:
+                self.bases.patch_column(base_id, col["id"], True)
 
     def exportar(self, job_id: int, sheets: list[str] | None = None) -> dict[str, list[list]]:
         """Gera o ZIP e devolve {arquivo: linhas}, somando as abas de cada planilha."""

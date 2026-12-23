@@ -14,14 +14,15 @@ from pathlib import Path
 from typing import Any
 
 from ..engine.data_store import DuckDBStore
-from ..engine.ingest import IngestSpec, column_mapping, ingest, numeric_sql
+from ..engine.ingest import IngestSpec, column_mapping, ingest
+from ..engine.sql_valores import usa_ponto_milhar, valor_sql
 from ..metadata.store import MetadataStore
 from .avisos import AvisosService
 from .jobs import enqueue_ingest, latest_ingest_job_for_base
 
 _ACTIVE = ("PENDING", "RUNNING")
 _DERIVED_SYNC_MAX = 10_000  # acima disso, derivação vira job assíncrono (igual à v1)
-_DERIVED_OPS = {"ABS": "abs", "INVERTER": "-1 *"}
+_DERIVED_OPS = ("ABS", "INVERTER")
 
 
 def upload_dir() -> Path:
@@ -247,8 +248,9 @@ class BasesService:
 
     def _apply_derived(self, base_id: int, table: str, source: str, op: str) -> str:
         target = f"{op.lower()}_{source}"
-        val = f"abs({numeric_sql(source)})" if op == "ABS" else f"-1 * {numeric_sql(source)}"
         with self._data.use() as con:
+            num = valor_sql(f'"{source}"', ponto_milhar=usa_ponto_milhar(con, table, source))
+            val = f"abs({num})" if op == "ABS" else f"-1 * {num}"
             cols = [d[0] for d in con.execute(f'SELECT * FROM "{table}" LIMIT 0').description]
             if target not in cols:
                 con.execute(f'ALTER TABLE "{table}" ADD COLUMN "{target}" VARCHAR')

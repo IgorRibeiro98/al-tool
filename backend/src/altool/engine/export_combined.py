@@ -34,6 +34,8 @@ from typing import Callable, Sequence
 
 import duckdb
 
+from .sql_valores import usa_ponto_milhar, valor_sql
+
 # Cores (v1 ConciliacaoExportService.ts:55-65), sem o alfa ARGB.
 HEADER_A = "#3C78D8"
 HEADER_B = "#78909C"
@@ -164,7 +166,7 @@ def _build_base_sheet(
         for col, name in enumerate(headers):
             ws.write(0, col, name, fmts["header"])
 
-        sql = _base_select_sql(meta, result_table, side, key_ids)
+        sql = _base_select_sql(con, meta, result_table, side, key_ids)
         return _stream_rows(con, sql, ws, money_idx=money_idx,
                             row_fmt=fmts["text"], money_fmt=fmts["money"])
     finally:
@@ -199,11 +201,11 @@ def _build_combined_sheet(
             ws.write(0, col, name, fmts_a["header"])
 
         # Linhas de A primeiro (colunas próprias), depois linhas de B (mapeadas em A).
-        sql_a = _base_select_sql(meta_a, result_table, "A", key_ids)
+        sql_a = _base_select_sql(con, meta_a, result_table, "A", key_ids)
         written = _stream_rows(con, sql_a, ws, money_idx=money_idx,
                                row_fmt=fmts_a["text"], money_fmt=fmts_a["money"], start_row=1)
 
-        sql_b = _combined_b_select_sql(meta_a, meta_b, mapping, result_table, key_ids)
+        sql_b = _combined_b_select_sql(con, meta_a, meta_b, mapping, result_table, key_ids)
         written += _stream_rows(con, sql_b, ws, money_idx=money_idx,
                                 row_fmt=fmts_b["text"], money_fmt=fmts_b["money"],
                                 start_row=written + 1)
@@ -214,15 +216,15 @@ def _build_combined_sheet(
 
 # ------------------------------------------------------------------ SQL builders
 def _base_select_sql(
-    meta: BaseSheetMeta, result_table: str, side: str, key_ids: Sequence[str]
+    con: duckdb.DuckDBPyConnection, meta: BaseSheetMeta, result_table: str, side: str, key_ids: Sequence[str]
 ) -> str:
     """SELECT das colunas da base (monetárias já como número) + CHAVE_n/status/chave/grupo."""
-    base_cols = ", ".join(_col_expr("b", c) for c in meta.columns)
+    base_cols = ", ".join(_col_expr(con, meta.table, c) for c in meta.columns)
     return _wrap_result_join(base_cols, meta.table, result_table, side, key_ids)
 
 
 def _combined_b_select_sql(
-    meta_a: BaseSheetMeta, meta_b: BaseSheetMeta, mapping: dict[str, str],
+    con: duckdb.DuckDBPyConnection, meta_a: BaseSheetMeta, meta_b: BaseSheetMeta, mapping: dict[str, str],
     result_table: str, key_ids: Sequence[str],
 ) -> str:
     """SELECT das linhas de B posicionadas sob o esquema de A (coluna a coluna)."""
@@ -232,7 +234,8 @@ def _combined_b_select_sql(
         mapped = mapping.get(a_col.sqlite_name)
         if mapped and mapped in b_types:
             # Usa o flag monetário de A (esquema do comparativo), mas a coluna de B.
-            exprs.append(_col_expr("b", SheetColumn(mapped, a_col.header, a_col.is_monetary)))
+            exprs.append(_col_expr(
+                con, meta_b.table, SheetColumn(mapped, a_col.header, a_col.is_monetary)))
         elif a_col.is_monetary:
             exprs.append("0.0")
         else:
@@ -253,19 +256,19 @@ def _wrap_result_join(
     )
 
 
-def _col_expr(alias: str, col: SheetColumn) -> str:
+def _col_expr(con: duckdb.DuckDBPyConnection, table: str, col: SheetColumn) -> str:
     """Expressão SQL de uma coluna base, com a coerção feita no DuckDB (vetorizado).
 
-    - Monetária → número (reproduz `ingest.numeric_sql`: trim → vírgula vira ponto → parse;
-      não-parseável/NULL → 0), garantindo o mesmo número que o engine usa no cálculo.
+    - Monetária → o mesmo número que o motor usa no cálculo (vazio/ilegível → 0).
     - Texto → vazio/NULL vira `'NULL'`; data ISO vira `dd/mm/aaaa`; senão o valor cru.
 
     Fazer isso em SQL (em vez de regex por célula em Python) é o que destrava o export em
     escala real — era o gargalo dominante nas bases fiscais.
     """
-    ref = f'{alias}."{col.sqlite_name}"'
+    ref = f'b."{col.sqlite_name}"'
     if col.is_monetary:
-        return f"COALESCE(TRY_CAST(replace(trim({ref}), ',', '.') AS DOUBLE), 0.0)"
+        pm = usa_ponto_milhar(con, table, col.sqlite_name)
+        return f"COALESCE({valor_sql(ref, ponto_milhar=pm)}, 0.0)"
     return (
         f"CASE WHEN {ref} IS NULL OR {ref} = '' THEN 'NULL' "
         f"WHEN regexp_full_match(trim({ref}), '{_ISO_FULL}') "

@@ -1,8 +1,4 @@
-"""Pipeline completo multi-chave + nível-linha nos dados REAIS.
-
-Config ilustrativa (não a oficial). Objetivo: escala + o invariante de que cada linha
-de A e de B aparece exatamente uma vez no resultado nível-linha.
-"""
+"""O motor nas bases reais: escala, cada linha uma vez, chaves normalizadas e ordem das chaves."""
 
 from __future__ import annotations
 
@@ -11,46 +7,63 @@ import time
 import pytest
 
 from altool.engine.conciliacao import KeyDef
-from altool.engine.pipeline import CancelamentoConfig, EstornoConfig, run_conciliacao
+from altool.engine.pipeline import CancelamentoConfig, run_conciliacao
+from altool.engine.sql_chaves import chave_sql
 
 pytestmark = pytest.mark.integration
 
-KEYS = [
-    KeyDef("CHAVE_1", ["id_origem"], ["id_origem"]),
-    KeyDef("CHAVE_2", ["nota_fiscal"], ["nota_fiscal"]),
-]
+VALOR = {"value_col_a": "mont_emmi", "value_col_b": "valor_cont_bil"}
 
 
-def test_multichave_nivel_linha_escala(real_con) -> None:  # type: ignore[no-untyped-def]
+def _colunas(con, tabela: str) -> list[str]:  # type: ignore[no-untyped-def]
+    return [d[0] for d in con.execute(f"SELECT * FROM {tabela} LIMIT 0").description]
+
+
+def test_cada_linha_uma_vez_em_escala(real_con) -> None:  # type: ignore[no-untyped-def]
     n_a = real_con.execute("SELECT count(*) FROM base_a").fetchone()[0]
     n_b = real_con.execute("SELECT count(*) FROM base_b").fetchone()[0]
-
     t = time.time()
     r = run_conciliacao(
-        real_con, KEYS,
-        value_col_a="mont_emmi", value_col_b="valor_cont_bil",
-        estorno=EstornoConfig(col_a="n__doc_", col_b="refer_ncia", col_soma="mont_emmi"),
-        cancelamento=CancelamentoConfig(
-            coluna="indicador_de_cancelamento", valor_cancelado="S"
-        ),
-    )
-    elapsed = time.time() - t
-
-    # Invariante: cada linha de A e de B aparece exatamente uma vez.
-    assert r.linhas == n_a + n_b  # 38874 + 429261 = 468135
+        real_con,
+        [KeyDef("CHAVE_1", ["id_origem"], ["id_origem"]),
+         KeyDef("CHAVE_2", ["nota_fiscal"], ["nota_fiscal"])],
+        cancelamento=CancelamentoConfig(coluna="indicador_de_cancelamento"), **VALOR)
+    assert time.time() - t < 30
+    assert (n_a, n_b, r.linhas) == (38874, 429261, 468135)
     assert real_con.execute(
-        "SELECT count(*) FROM conciliacao_result WHERE origem='A'"
-    ).fetchone()[0] == n_a
-    assert real_con.execute(
-        "SELECT count(*) FROM conciliacao_result WHERE origem='B'"
-    ).fetchone()[0] == n_b
-
-    # Cancelamento real refletido no resultado.
+        "SELECT count(DISTINCT row_id) FILTER (origem='A'), count(DISTINCT row_id) FILTER (origem='B') "
+        "FROM conciliacao_result").fetchone() == (n_a, n_b)
     assert r.canceladas == 1802
-    assert real_con.execute(
-        "SELECT count(*) FROM conciliacao_result WHERE grupo='NF Cancelada'"
-    ).fetchone()[0] == 1802
 
-    # Distribuição soma o total; roda em poucos segundos.
-    assert sum(r.distribuicao.values()) == r.linhas
-    assert elapsed < 30
+
+def test_ordem_das_chaves_nao_muda_a_base_a(real_con) -> None:  # type: ignore[no-untyped-def]
+    """Na Base B, as linhas que sobram de uma nota já conciliada ainda seguem a ordem."""
+    nota = KeyDef("N", ["divis_o_aa", "nota_fiscal_aa"], ["divis_o_aa", "nota_fiscal_aa"])
+    com_valor = KeyDef("NV", [*nota.cols_a, "mont_emmi"], [*nota.cols_b, "valor_do_icms"],
+                       [False, False, True])
+    contagens = []
+    for keys in ([nota, com_valor], [com_valor, nota]):
+        run_conciliacao(real_con, keys, value_col_a="mont_emmi", value_col_b="valor_do_icms", limite=1.0)
+        contagens.append(dict(real_con.execute(
+            "SELECT grupo, count(*) FROM conciliacao_result WHERE origem='A' GROUP BY 1").fetchall()))
+    assert contagens[0] == contagens[1]
+    assert contagens[0]["Conciliado"] == 37676
+
+
+def test_chave_com_data_encontra_par(real_con) -> None:  # type: ignore[no-untyped-def]
+    run_conciliacao(real_con, [KeyDef("D", ["divis_o", "data_doc_", "nota_fiscal"],
+                                      ["divis_o", "emiss_o", "nota_fiscal"])],
+                    value_col_a="mont_emmi", value_col_b="valor_do_icms")
+    achadas = real_con.execute("SELECT count(*) FROM conciliacao_result "
+                               "WHERE origem='A' AND chave_valor IS NOT NULL").fetchone()[0]
+    assert achadas >= 37_000
+
+
+def test_chave_calculada_igual_a_da_planilha(real_con) -> None:  # type: ignore[no-untyped-def]
+    """Só as linhas sem nota diferem: a planilha escreve a chave com o pedaço vazio."""
+    chave = chave_sql(["per_odo", "divis_o_aa", "nota_fiscal_aa", "valor_do_icms"],
+                      valores=[False, False, False, True])
+    assert real_con.execute(
+        f"SELECT count(*) FILTER (({chave}) IS NOT NULL AND ({chave}) <> chave), "
+        f"count(*) FILTER (({chave}) IS NULL AND nota_fiscal_aa IS NOT NULL) FROM base_b"
+    ).fetchone() == (0, 0)

@@ -12,12 +12,12 @@ from pathlib import Path
 import xlsxwriter
 
 from altool.engine.db import connect
+from altool.engine.sql_valores import valor_sql
 from altool.engine.ingest import (
     IngestSpec,
     ingest,
     ingest_calamine,
     ingest_csv,
-    numeric_sql,
 )
 
 FX = Path(__file__).resolve().parent / "fixtures"
@@ -31,7 +31,7 @@ def test_ingest_csv() -> None:
     assert [c[0] for c in con.execute("SELECT * FROM t LIMIT 0").description] == COLS
     # valor com vírgula decimal preservado como texto e normalizável.
     assert con.execute('SELECT valor_cont_bil FROM t LIMIT 1').fetchone()[0] == "1000,50"
-    total = con.execute(f'SELECT round(sum({numeric_sql("valor_cont_bil")}),2) FROM t').fetchone()[0]
+    total = con.execute(f'SELECT round(sum({valor_sql('valor_cont_bil')}),2) FROM t').fetchone()[0]
     assert total == 2250.49  # 1000.50 + 250.00 + 999.99
 
 

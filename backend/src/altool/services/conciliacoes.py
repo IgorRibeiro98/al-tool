@@ -25,6 +25,7 @@ from ..engine.export_combined import (
     normalize_sheets,
 )
 from ..engine.pipeline import CancelamentoConfig, EstornoConfig, run_conciliacao
+from ..engine.qualidade import avisos_do_resultado
 from ..metadata.store import MetadataStore
 from .avisos import AvisosService
 from .configs import ConfigsService
@@ -83,7 +84,9 @@ class ConciliacaoService:
         table_a = self._base_table(base_a_id)
         table_b = self._base_table(base_b_id)
 
-        keys = _build_keys(config["chaves_contabil"], config["chaves_fiscal"])
+        keys = _build_keys(
+            config["chaves_contabil"], config["chaves_fiscal"],
+            self._monetarias(base_a_id), self._monetarias(base_b_id))
         if not keys:
             raise ValueError("config sem chaves")
 
@@ -114,6 +117,10 @@ class ConciliacaoService:
                 estorno=estorno, cancelamento=cancelamento,
                 table_a=table_a, table_b=table_b, result=result_table,
             )
+            avisos = avisos_do_resultado(
+                con, result_table, value_col_a=config["coluna_conciliacao_contabil"],
+                value_col_b=config["coluna_conciliacao_fiscal"])
+        self._avisos.registrar("conciliacao", job_id, avisos)
         with self._store.tx() as con:
             con.execute(
                 f"UPDATE {TABLE} SET pipeline_stage='done', pipeline_progress=100, "
@@ -296,6 +303,11 @@ class ConciliacaoService:
             raise ValueError(f"base {base_id} não ingerida")
         return str(row["tabela_sqlite"])
 
+    def _monetarias(self, base_id: object) -> set[str]:
+        rows = self._store.query_all(
+            "SELECT sqlite_name FROM base_columns WHERE base_id = ? AND is_monetary = 1", (base_id,))
+        return {str(r["sqlite_name"]) for r in rows}
+
     def _sheet_meta(self, base_id: object) -> BaseSheetMeta:
         """Monta os metadados de planilha da base: ordem/cabeçalhos/monetário originais."""
         table = self._base_table(base_id)
@@ -355,13 +367,17 @@ class ConciliacaoService:
         return {"totalRows": total, "byStatus": by_status, "byGroup": by_group}
 
 
-def _build_keys(chaves_a: dict[str, list[str]], chaves_b: dict[str, list[str]]) -> list[KeyDef]:
+def _build_keys(
+    chaves_a: dict[str, list[str]], chaves_b: dict[str, list[str]],
+    monetarias_a: set[str], monetarias_b: set[str],
+) -> list[KeyDef]:
     keys: list[KeyDef] = []
     for kid in chaves_a:
         cols_a = chaves_a.get(kid) or []
         cols_b = chaves_b.get(kid) or cols_a
         if cols_a and cols_b:
-            keys.append(KeyDef(kid, cols_a, cols_b))
+            valores = [a in monetarias_a or b in monetarias_b for a, b in zip(cols_a, cols_b)]
+            keys.append(KeyDef(kid, cols_a, cols_b, valores))
     return keys
 
 

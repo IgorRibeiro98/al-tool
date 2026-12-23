@@ -7,8 +7,7 @@ Validado nos dados reais (storage/ref): 429k linhas × 73 colunas / 148MB → ~1
 sob PRAGMA memory_limit='900MB' (ver tests/integration/test_ingest_real.py).
 
 Lemos tudo como texto (all_varchar) — fiel à planilha, sem cast lossy no ingest. A tipagem
-(monetário/numérico) é aplicada nas etapas de compute via os helpers de nulls.py, reproduzindo
-a normalização vírgula→ponto que os dados reais exigem (ex.: "2790022,95").
+(monetário/numérico) é aplicada nas etapas de compute por `sql_valores` (ex.: "2790022,95").
 
 Exceção: data do .xlsx é só um número com formato de data, e all_varchar devolve o número
 ("45992"). `_convert_excel_dates` regrava essas colunas como ISO ("2025-12-01"), o mesmo texto
@@ -311,14 +310,6 @@ def _sanitize_unique(names: list[str | None], start_col: int) -> list[str]:
             seen[base] = 1
         out.append(base)
     return out
-
-
-def numeric_sql(col: str) -> str:
-    """SQL que normaliza uma coluna VARCHAR para DOUBLE reproduzindo a regra da v1:
-    trim → vírgula vira ponto → parse; não-parseável vira NULL (TRY_CAST).
-    """
-    q = f'"{col}"'
-    return f"TRY_CAST(replace(trim({q}), ',', '.') AS DOUBLE)"
 
 
 def _esc(path: str) -> str:
