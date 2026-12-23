@@ -4,6 +4,10 @@
 **Versão:** 1.0  
 **Escopo:** Módulo API (`apps/api`)
 
+> **Atenção.** O documento nasceu do código da v1 (Node). A referência hoje é a **conciliação
+> feita pelo contador**; onde ela diverge da v1, vale o que está aqui. As seções 1.5, 1.6, 2.4 a
+> 2.8, 4 e 5 descrevem o app atual (Python). As demais ainda descrevem a v1.
+
 Este documento consolida todas as regras de negócio extraídas do código-fonte da API do AL-Tool, organizadas por domínio funcional.
 
 ---
@@ -68,21 +72,24 @@ nome.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_')
 | 1000 primeiras linhas | `real` | Todos os valores são numéricos |
 | 1000 primeiras linhas | `text` | Pelo menos um valor não é numérico |
 
-### 1.5 Conversão de Valores Numéricos
+### 1.5 Leitura de valores
 
-```typescript
-// Normalização de strings numéricas
-valor.trim().replace(',', '.')  // Converte formato brasileiro para decimal
-parseFloat(normalized)          // Converte para número
-```
+Tudo é importado como texto; o valor é lido pelo conteúdo na hora de conciliar
+(`domain/valores.py`, espelhado em SQL por `engine/sql_valores.py`).
 
-**Regra:** Valores `NaN` ou não-finitos são convertidos para `NULL`.
+- Aceita formato brasileiro (`1.234,56`) e com ponto decimal (`1234.56`).
+- Um texto como `1.234` só é lido como mil e tantos se a coluna usa vírgula decimal e nunca
+  ponto decimal.
+- Vazio, `-` e `NULL` contam como vazio, com valor 0.
+- Um valor que não é número **não vira zero**: a linha sai como `04_Não Avaliado` /
+  `Valor ilegível` e gera aviso.
 
-### 1.6 Tabela de Destino
+### 1.6 Tabela de destino e linhas
 
-- Nome da tabela: `base_{baseId}`
-- Coluna `id` é criada automaticamente como `PRIMARY KEY`
-- Índices são criados automaticamente para colunas de chave configuradas
+- Cada importação cria uma versão: `base_{id}_v1`, `base_{id}_v2`… Uma versão usada por alguma
+  conciliação é preservada; sem uso, é apagada.
+- A leitura vai até a última linha do arquivo, mesmo com linhas em branco no meio ou com a
+  planilha declarando menos linhas. A tela mostra quantas entraram e quais em branco ficaram fora.
 
 ### 1.7 Limpeza Pós-Ingestão
 
@@ -171,53 +178,55 @@ limite_diferenca_imaterial: number   // Tolerância para diferenças
 
 ### 2.4 Status de Conciliação
 
-| Status | Código | Descrição |
-|--------|--------|-----------|
-| Conciliado | `01_Conciliado` | Match perfeito |
-| Encontrado c/Diferença | `02_Encontrado c/Diferença` | Match com diferença dentro do limite |
-| Não Encontrado | `03_Não Encontrado` | Sem correspondência |
-| Não Avaliado | `04_Não Avaliado` | Cancelado ou estornado |
+| Status | Código | Quando |
+|--------|--------|--------|
+| Conciliado | `01_Conciliado` | Os valores do grupo zeram, ou a linha é estorno com par |
+| Encontrado c/Diferença | `02_Encontrado c/Diferença` | A chave existe dos dois lados e sobra diferença, **de qualquer tamanho** |
+| Não Encontrado | `03_Não Encontrado` | A chave só existe de um lado, ou a linha não tem chave |
+| Não Avaliado | `04_Não Avaliado` | Nota cancelada, estorno sem par ou valor ilegível |
 
-### 2.5 Grupos Especiais
+### 2.5 Grupos
 
-| Grupo | Descrição | Origem |
-|-------|-----------|--------|
-| `Conciliado_Estorno` | Par de documentos estornados | EstornoBaseAStep |
-| `NF Cancelada` | Nota fiscal cancelada | CancelamentoBaseBStep |
-| `Documentos estornados` | Documentos identificados como estorno | EstornoBaseAStep |
+| Grupo | Status | Descrição |
+|-------|--------|-----------|
+| `Conciliado_Estorno` | 01 | Documentos que se estornam |
+| `Diferença Imaterial` | 02 | Diferença até o limite configurado |
+| `Sem chave` | 03 | Nenhuma chave preenchida |
+| `NF Cancelada` | 04 | Nota cancelada na Base B |
+| `Documentos estornados` | 04 | "Estorno c/" preenchido, sem par que zere |
+| `Valor ilegível` | 04 | O valor não é um número |
 
 ### 2.6 Regras de Matching
 
-```typescript
-const EPSILON = 1e-6;  // Tolerância para comparação de valores float
+Com várias chaves, o app faz três passadas, cada uma na ordem de prioridade das chaves:
 
-// Cálculo de diferença
-difference = value_a - value_b;
+1. grupos cuja diferença zera → `01_Conciliado`;
+2. grupos com diferença até o limite → `02`, `Diferença Imaterial`;
+3. grupos com diferença maior → `02`.
 
-// Classificação
-if (Math.abs(difference) < EPSILON) → STATUS_CONCILIADO
-else if (Math.abs(difference) <= limite_diferenca_imaterial) → STATUS_FOUND_DIFF
-else → STATUS_NOT_FOUND
-```
+A linha sai na primeira passada que a resolve e não volta às seguintes. O que sobra é
+`03_Não Encontrado`. Assim uma chave ampla não prende uma linha que outra chave conciliaria.
 
-### 2.7 Construção de Chave Composta
+**Limite conhecido:** na Base B, as linhas que sobram de uma nota já conciliada ainda podem variar
+com a ordem das chaves (20 de 429 mil na base real de teste).
 
-```typescript
-// Concatenação de valores das colunas de chave
-chave = colunas.map(c => String(row[c] ?? '')).join('_');
-```
+### 2.7 Construção da chave
 
-### 2.8 Pipeline de Conciliação
+As colunas são unidas por `_` depois de normalizadas (`domain/chaves.py`):
 
-**Ordem de execução dos steps:**
+- sem espaços nas pontas e em maiúsculas; só dígitos perde os zeros à esquerda;
+- datas em qualquer formato aceito viram a mesma data;
+- colunas monetárias comparam pelo valor (`10,5` = `10.50`), e vazio vale zero.
 
-1. `NullsBaseAStep` - Normalização de nulos na Base A
-2. `EstornoBaseAStep` - Identificação de estornos na Base A
-3. `NullsBaseBStep` - Normalização de nulos na Base B
-4. `CancelamentoBaseBStep` - Identificação de cancelamentos na Base B
-5. `CreateLightTableStep` - Criação de tabelas leves otimizadas
-6. `ConciliacaoABStep` - Matching principal A × B
-7. `CleanupLightTableStep` - Limpeza de tabelas temporárias
+Se falta outra parte da chave, a linha não usa essa chave.
+
+### 2.8 Ordem da conciliação
+
+1. Estorno na Base A → 2. Cancelamento na Base B → 3. Conciliação A × B → 4. Avisos.
+
+O job grava uma **fotografia** de bases, colunas, chaves e regras. O export lê só dela: mudar a
+base ou a configuração depois não altera uma conciliação já feita. A exceção é o formato
+monetário das colunas, que segue o atual.
 
 ### 2.9 Uso de Workers
 
@@ -335,48 +344,32 @@ Para cada chave configurada, uma coluna `CHAVE_n` é criada contendo a concatena
 
 ### 4.1 Conceito
 
-Identificar pares de documentos na **mesma base** (contábil) onde a soma de valores é aproximadamente zero, indicando operação de estorno.
+Na Base A, "Estorno c/" cita o número do documento que a linha estorna.
 
 ### 4.2 Configuração
 
-```typescript
-{
-  coluna_a: string,      // Coluna de identificação A (ex: doc_origem)
-  coluna_b: string,      // Coluna de identificação B (ex: doc_referencia)
-  coluna_soma: string,   // Coluna de valor para soma
-  limite_zero: number    // Tolerância para considerar soma = 0
-}
-```
+| Campo | Exemplo |
+|-------|---------|
+| `coluna_a` e `coluna_b` | "Estorno c/" e "Nº doc.", em qualquer ordem: a menos preenchida é a de estorno |
+| `coluna_soma` | "Montante" |
 
-### 4.3 Algoritmo de Matching
+`limite_zero` não é mais usado: o estorno precisa zerar no centavo.
 
-```typescript
-const SOMA_PRECISION = 100;  // 2 casas decimais
+### 4.3 Regra (`domain/estorno.py`)
 
-// Indexação por valor de soma
-somaKey = Math.round(soma * SOMA_PRECISION);
+Documentos ligados por citação formam um grupo. Em cada grupo:
 
-// Para cada item A, busca item B onde:
-// |soma_A + soma_B| <= limite_zero
-```
-
-**Complexidade:** O(n) usando lookup indexado, ao invés de O(n²) com nested loops.
+1. se a soma inteira zera, todas as linhas são estorno;
+2. senão, os pares que se citam e se anulam são estorno;
+3. do que sobra, quem tem "Estorno c/" preenchido vira `Documentos estornados`; quem só foi
+   citado segue para a conciliação.
 
 ### 4.4 Resultado
 
-- Pares encontrados recebem:
-  - `status = '01_Conciliado'`
-  - `grupo = 'Conciliado_Estorno'`
-- Documentos não pareados recebem:
-  - `status = '04_Não Avaliado'`
-  - `grupo = 'Documentos estornados'`
-
-### 4.5 Uso de Workers
-
-| Volume de Entries | Estratégia |
-|-------------------|------------|
-| < 5.000 entries | Processamento síncrono |
-| ≥ 5.000 entries | Worker único (algoritmo depende de estado global) |
+| Caso | Status | Grupo |
+|------|--------|-------|
+| Zerou | `01_Conciliado` | `Conciliado_Estorno` |
+| Não zerou | `04_Não Avaliado` | `Documentos estornados`, com aviso |
 
 ---
 
@@ -398,31 +391,15 @@ Identificar registros na **Base B (fiscal)** marcados como cancelados, para excl
 
 ### 5.3 Regra de Identificação
 
-```typescript
-// Comparação case-insensitive com trim
-lower(trim(ifnull(coluna_indicador, ''))) === lower(trim(valor_cancelado))
-```
+Espaços e maiúsculas não importam, e `valor_cancelado` aceita vários valores separados por vírgula
+(`S, Sim`). O app avisa quando aparece um indicador que não está na configuração, quando nenhuma
+cancelada é encontrada e quando a conciliação roda sem essa regra.
 
 ### 5.4 Resultado
 
 Registros cancelados recebem:
 - `status = '04_Não Avaliado'`
 - `grupo = 'NF Cancelada'`
-
-### 5.5 Estratégia por Volume
-
-| Volume da Tabela | Estratégia |
-|------------------|------------|
-| ≤ 500.000 rows | INSERT direto |
-| > 500.000 rows | INSERT em batches por faixa de ID |
-
-### 5.6 Batch Size Dinâmico
-
-| RAM Disponível | Batch Size |
-|----------------|------------|
-| < 6GB | 5.000 |
-| 6-10GB | 10.000 |
-| > 10GB | 20.000 |
 
 ---
 
@@ -850,6 +827,7 @@ const EXCLUDE_COLS = ['dest_row_id', 'orig_row_id', 'created_at', 'updated_at'];
 | Data | Versão | Descrição |
 |------|--------|-----------|
 | 01/02/2026 | 1.0 | Versão inicial extraída do código-fonte |
+| 23/12/2026 | 1.1 | Valores, chaves, três passadas, estorno e cancelamento conforme o contador |
 
 ---
 

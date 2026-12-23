@@ -3,6 +3,12 @@
 Prova de que a **conciliação da v2 (Python) é idêntica à da v1 (Node)**, rodando o **código
 real da v1** contra **dados reais**. É o gate de correção da reescrita (ver [../docs/remake-v2-python.md](../docs/remake-v2-python.md) §6).
 
+> **Registro histórico.** Esta comparação valeu para a reescrita. Desde então a referência é a
+> conciliação do contador, e o app diverge da v1 de propósito em: leitura de valores, chaves
+> normalizadas, várias chaves (três passadas), estorno por grupo e cancelamento. Ver
+> [regras de negócio](../docs/regras-de-negocio.md). A conferência atual é
+> `python -m altool.tools.gabarito <pasta>`.
+
 ## ✅ Resultado — TODOS os cenários idênticos
 
 Rodando o **código real da v1** (headless) contra a v2, mesma entrada + mesma config:

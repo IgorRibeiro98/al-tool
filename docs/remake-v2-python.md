@@ -149,6 +149,10 @@ O Electron da v1 roda o backend **in-process** (`import()` do server.js). Isso m
 
 ## 6. Estratégia de validação (o oráculo)
 
+> **Atualização:** a referência agora é a conciliação do contador, não a v1. Funções citadas abaixo
+> (`compose_key`, `numeric_sql`, `nulls`, `is_estorno_pair`) foram substituídas; as regras em vigor
+> estão em [regras-de-negocio.md](regras-de-negocio.md).
+
 > **✅ Oráculo executado e VERDE em TODOS os cenários** ([`oracle/`](../oracle/README.md)): rodando o **código real da v1** (build `dist`, headless) contra a v2, saída **idêntica** em: **conciliação A×B** (2×5000 linhas reais, 4644 chaves, 0 divergências), **multi-chave**, **cancelamento**, **estorno** e **atribuição** (datasets sintéticos controlados). Toda a lógica de negócio comprovadamente fiel.
 
 O app atual, **rodando**, é a fonte da verdade. Antes de aposentar o Node:
