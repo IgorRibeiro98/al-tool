@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from typing import Any, Sequence
 
 from ..domain.avisos import ALERTA, MAX_EXEMPLOS, Aviso, numero
@@ -18,30 +20,36 @@ class ColunasAusentes(ValueError):
         self.faltas = list(faltas)
 
 
+def _usos(fotografia: dict[str, Any], lado: str) -> list[tuple[str, str]]:
+    """[(coluna, para quê)] que a configuração usa em um lado."""
+    letra = lado[-1]
+    usos = [(c, rotulo_chave(k["id"])) for k in fotografia["chaves"] for c in k[letra]]
+    if valor := fotografia[f"valor_{letra}"]:
+        usos.append((valor, "valor"))
+    if (e := fotografia["estorno"]) and letra == "a":
+        usos += [(e[c], "estorno") for c in ("col_a", "col_b", "col_soma")]
+    if (c := fotografia["cancelamento"]) and letra == "b":
+        usos.append((c["coluna"], "cancelamento"))
+    return usos
+
+
+def faltas_da_base(
+    fotografia: dict[str, Any], lado: str, nome: str, existentes: set[str]
+) -> list[str]:
+    ausentes: dict[str, list[str]] = {}
+    for coluna, uso in _usos(fotografia, lado):
+        if coluna not in existentes and uso not in ausentes.setdefault(coluna, []):
+            ausentes[coluna].append(uso)
+    return [f'A coluna "{coluna}" ({", ".join(para)}) não existe na base "{nome}".'
+            for coluna, para in ausentes.items()]
+
+
 def verificar_colunas(
     fotografia: dict[str, Any], colunas_a: set[str], colunas_b: set[str]
 ) -> list[str]:
     """O que a configuração usa e a base não tem: chaves, valor, estorno e cancelamento."""
-    usos: dict[str, list[tuple[str, str]]] = {"base_a": [], "base_b": []}  # (coluna, para quê)
-    for k in fotografia["chaves"]:
-        usos["base_a"] += [(c, rotulo_chave(k["id"])) for c in k["a"]]
-        usos["base_b"] += [(c, rotulo_chave(k["id"])) for c in k["b"]]
-    usos["base_a"].append((fotografia["valor_a"], "valor"))
-    usos["base_b"].append((fotografia["valor_b"], "valor"))
-    if e := fotografia["estorno"]:
-        usos["base_a"] += [(e[c], "estorno") for c in ("col_a", "col_b", "col_soma")]
-    if c := fotografia["cancelamento"]:
-        usos["base_b"].append((c["coluna"], "cancelamento"))
-
-    faltas = []
-    for lado, existentes in (("base_a", colunas_a), ("base_b", colunas_b)):
-        ausentes: dict[str, list[str]] = {}
-        for coluna, uso in usos[lado]:
-            if coluna not in existentes and uso not in ausentes.setdefault(coluna, []):
-                ausentes[coluna].append(uso)
-        faltas += [f'A coluna "{coluna}" ({", ".join(para)}) não existe na base '
-                   f'"{fotografia[lado]["nome"]}".' for coluna, para in ausentes.items()]
-    return faltas
+    return [f for lado, cols in (("base_a", colunas_a), ("base_b", colunas_b))
+            if fotografia[lado] for f in faltas_da_base(fotografia, lado, fotografia[lado]["nome"], cols)]
 
 
 def separar_mapeamento(
@@ -76,3 +84,54 @@ def aviso_inversao_dupla(fotografia: dict[str, Any]) -> list[Aviso]:
         f'A coluna de valor da Base B é "{coluna["titulo"]}", que já tem o sinal trocado, e '
         "Inverter Sinal está ligado: o sinal foi trocado duas vezes. Desligue a opção ou escolha "
         "a coluna original.", 1)]
+
+
+# Partes de um nome de coluna que indicam data ou período ("dt_lcto", "ano_mes").
+_DE_PERIODO = {"periodo", "competencia", "mes", "ano", "data", "dt", "emissao"}
+
+
+def _ano(periodo: str | None) -> str | None:
+    m = re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", periodo or "")
+    return m[0] if m else None
+
+
+def avisos_de_varias_bases(
+    fotografia: dict[str, Any], bases: dict[str, list[dict[str, Any]]]
+) -> list[Aviso]:
+    """O que pode dar errado ao juntar vários períodos do mesmo lado."""
+    avisos: list[Aviso] = []
+    for lado in ("base_a", "base_b"):
+        partes = bases[lado]
+        if len(partes) < 2:
+            continue
+        letra = lado[-1].upper()
+        repetidos = {p: n for p, n in Counter(b["periodo"] for b in partes if b["periodo"]).items() if n > 1}
+        if repetidos:
+            avisos.append(Aviso(
+                "PERIODO_REPETIDO", ALERTA,
+                f"A Base {letra} tem mais de uma base do período {', '.join(repetidos)}. Se for o "
+                "mesmo arquivo importado duas vezes, os valores contam em dobro.", sum(repetidos.values()),
+                [{"base": b["nome"], "período": b["periodo"]} for b in partes
+                 if b["periodo"] in repetidos][:MAX_EXEMPLOS]))
+        todas = {c["nome"]: c["titulo"] for b in partes for c in b["colunas"]}
+        ausentes = [{"coluna": titulo, "falta em": ", ".join(fora)} for nome, titulo in todas.items()
+                    if (fora := [b["nome"] for b in partes
+                                 if nome not in {c["nome"] for c in b["colunas"]}])]
+        if ausentes:
+            avisos.append(Aviso(
+                "COLUNA_FORA_DE_UMA_BASE", ALERTA,
+                f"{numero(len(ausentes))} coluna(s) da Base {letra} não existem em todas as bases "
+                "escolhidas e ficam vazias onde faltam.", len(ausentes), ausentes[:MAX_EXEMPLOS]))
+        chaves = {rotulo_chave(k["id"]): c for k in fotografia["chaves"] for c in k[letra.lower()]
+                  if _DE_PERIODO & set(c.split("_"))}
+        if chaves:
+            avisos.append(Aviso(
+                "CHAVE_COM_PERIODO", ALERTA,
+                f"{', '.join(chaves)} usa data ou período ({', '.join(dict.fromkeys(chaves.values()))}). "
+                "Uma nota de um mês não encontra a de outro por essa chave.", len(chaves)))
+    if fotografia["estorno"] and len({a for b in bases["base_a"] if (a := _ano(b["periodo"]))}) > 1:
+        avisos.append(Aviso(
+            "ESTORNO_ENTRE_ANOS", ALERTA,
+            "As bases contábeis são de anos diferentes. Se o número do documento recomeça a cada "
+            "ano, o estorno pode ligar documentos que não têm relação.", 0))
+    return avisos

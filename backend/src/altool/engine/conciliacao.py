@@ -64,24 +64,34 @@ def conciliar_multichave(
     con: duckdb.DuckDBPyConnection,
     keys: Sequence[KeyDef],
     *,
-    value_col_a: str,
-    value_col_b: str,
+    value_col_a: str | None,
+    value_col_b: str | None,
     inverter: bool = False,
     limite: float = 0.0,
-    table_a: str = "base_a",
-    table_b: str = "base_b",
+    table_a: str | None = "base_a",
+    table_b: str | None = "base_b",
     marks_a: Marcas | None = None,
     marks_b: Marcas | None = None,
     result: str = "conciliacao_result",
+    conciliar: bool = True,
+    mostrar_a: Sequence[str] = (),
+    mostrar_b: Sequence[str] = (),
 ) -> int:
     """Concilia e grava `result`: uma linha por linha de A e de B. Retorna o total.
 
     `value_a`/`value_b` são as somas do grupo; `difference` = A − B. `marks_*` já saem com o
     status dado e não entram nas chaves.
+
+    `conciliar=False` só aplica as marcas: linha que nenhuma etapa avaliou fica sem status, e um
+    lado pode faltar (`table_*` None). `mostrar_*`: colunas extras a guardar no JSON da linha.
     """
-    _preparar(con, "_a", table_a, value_col_a, [(k.cols_a, k.valores) for k in keys], marks_a)
-    _preparar(con, "_b", table_b, value_col_b, [(k.cols_b, k.valores) for k in keys], marks_b,
-              inverter=inverter)
+    if conciliar and not (table_a and table_b):
+        raise ValueError("conciliar precisa das duas bases")
+    if table_a:
+        _preparar(con, "_a", table_a, value_col_a, [(k.cols_a, k.valores) for k in keys], marks_a)
+    if table_b:
+        _preparar(con, "_b", table_b, value_col_b, [(k.cols_b, k.valores) for k in keys], marks_b,
+                  inverter=inverter)
     con.execute(
         "CREATE OR REPLACE TEMP TABLE _res(origem VARCHAR, rid BIGINT, key_id VARCHAR, "
         "status VARCHAR, grupo VARCHAR, chave_valor VARCHAR, value_a DOUBLE, value_b DOUBLE, "
@@ -90,27 +100,37 @@ def conciliar_multichave(
     passadas: list[Passada] = ["zera", "imaterial", "diferenca"]
     if limite <= EPSILON:
         passadas.remove("imaterial")
-    for passada in passadas:
+    for passada in passadas if conciliar else []:
         for i, kd in enumerate(keys):
             _conciliar_uma_chave(con, i, kd.key_id, passada, limite)
 
-    _gravar(con, keys, result, value_col_a, value_col_b, table_a, table_b)
+    lados = [
+        (origem, t, base, [*(c for cols in chaves for c in cols), *mostrar, *([valor] if valor else [])])
+        for origem, t, base, chaves, mostrar, valor in (
+            ("A", "_a", table_a, [k.cols_a for k in keys], mostrar_a, value_col_a),
+            ("B", "_b", table_b, [k.cols_b for k in keys], mostrar_b, value_col_b)) if base
+    ]
+    _gravar(con, keys, result, lados, conciliar)
     for t in ("_a", "_b", "_res", "_g"):
         con.execute(f"DROP TABLE IF EXISTS temp.{t}")
     return con.execute(f'SELECT count(*) FROM "{result}"').fetchone()[0]  # type: ignore[index]
 
 
 def _preparar(
-    con: duckdb.DuckDBPyConnection, out: str, table: str, value_col: str,
+    con: duckdb.DuckDBPyConnection, out: str, table: str, value_col: str | None,
     chaves: Sequence[tuple[Sequence[str], Sequence[bool]]], marcas: Marcas | None,
     *, inverter: bool = False,
 ) -> None:
     """Tabela temporária (rid, val, status, grupo, k0..kn). `status` preenchido = fora das chaves."""
     milhar = {
         c: usa_ponto_milhar(con, table, c)
-        for c in {value_col, *(c for cols, vals in chaves for c, v in zip(cols, vals) if v)}
+        for c in {*([value_col] if value_col else []),
+                  *(c for cols, vals in chaves for c, v in zip(cols, vals) if v)}
     }
-    ref, pm = f't."{value_col}"', milhar[value_col]
+    val, ilegivel = "0.0", "false"
+    if value_col:
+        ref, pm = f't."{value_col}"', milhar[value_col]
+        val, ilegivel = valor_sql(ref, ponto_milhar=pm), ilegivel_sql(ref, ponto_milhar=pm)
     partes = "".join(
         f", {chave_sql(cols, alias='t', valores=vals, milhar=[milhar.get(c, False) for c in cols])}"
         f" AS k{i}"
@@ -124,8 +144,8 @@ def _preparar(
     }))
     con.execute(
         f"CREATE OR REPLACE TEMP TABLE {out} AS "
-        f"SELECT t.rowid AS rid, {'-1 * ' if inverter else ''}{valor_sql(ref, ponto_milhar=pm)} AS val, "
-        f"{ilegivel_sql(ref, ponto_milhar=pm)} AS ilegivel, m.status, m.grupo{partes} "
+        f"SELECT t.rowid AS rid, {'-1 * ' if inverter else ''}{val} AS val, "
+        f"{ilegivel} AS ilegivel, m.status, m.grupo{partes} "
         f'FROM "{table}" t LEFT JOIN _marcas m ON m.rid = t.rowid'
     )
     con.unregister("_marcas")
@@ -174,9 +194,12 @@ def _conciliar_uma_chave(
 
 def _gravar(
     con: duckdb.DuckDBPyConnection, keys: Sequence[KeyDef], result: str,
-    value_col_a: str, value_col_b: str, table_a: str, table_b: str,
+    lados: Sequence[tuple[str, str, str, Sequence[str]]], conciliar: bool,
 ) -> None:
-    """Junta casadas, marcadas e sem par às CHAVE_n e ao JSON da linha original."""
+    """Junta casadas, marcadas e sem par às CHAVE_n e ao JSON da linha original.
+
+    `lados`: (origem, tabela preparada, tabela da base, colunas do JSON).
+    """
     tem_chave = " OR ".join(f"t.k{i} IS NOT NULL" for i in range(len(keys))) or "false"
     chaves = "".join(
         ', t.k{} AS "{}"'.format(i, k.key_id.replace('"', '""')) for i, k in enumerate(keys))
@@ -187,29 +210,32 @@ def _gravar(
         # Sem par: o valor da própria linha, no seu lado. Marcada: idem, sem diferença.
         va, vb = ("t.val", "0") if origem == "A" else ("0", "t.val")
         dif = "t.val" if origem == "A" else "-t.val"
+        # Sem conciliar, ninguém procurou: não é "não encontrado".
+        resto_status, resto_grupo, resto_dif = (
+            (f"'{STATUS_NOT_FOUND}'", f"CASE WHEN {tem_chave} THEN '{LABEL_NOT_FOUND}' "
+             f"ELSE '{GROUP_SEM_CHAVE}' END", f"round({dif}, 6)")
+            if conciliar else ("NULL", "NULL", "NULL"))
         return (
             f"SELECT '{origem}' AS origem, t.rid AS row_id, "
             f"CASE WHEN r.rid IS NULL AND t.grupo = '{GROUP_ESTORNO}' THEN '{CHAVE_ESTORNO}' "
             f"ELSE r.key_id END AS key_id, "
-            f"COALESCE(r.status, t.status, '{STATUS_NOT_FOUND}') AS status, "
+            f"COALESCE(r.status, t.status, {resto_status}) AS status, "
             f"CASE WHEN r.rid IS NOT NULL THEN r.grupo WHEN t.status IS NOT NULL THEN t.grupo "
-            f"WHEN {tem_chave} THEN '{LABEL_NOT_FOUND}' ELSE '{GROUP_SEM_CHAVE}' END AS grupo, "
+            f"ELSE {resto_grupo} END AS grupo, "
             f"r.chave_valor, "
             f"CASE WHEN r.rid IS NOT NULL THEN r.value_a ELSE round({va}, 6) END AS value_a, "
             f"CASE WHEN r.rid IS NOT NULL THEN r.value_b ELSE round({vb}, 6) END AS value_b, "
             f"CASE WHEN r.rid IS NOT NULL THEN r.difference WHEN t.status IS NOT NULL THEN 0 "
-            f"ELSE round({dif}, 6) END AS difference{chaves}, "
+            f"ELSE {resto_dif} END AS difference{chaves}, "
             f"{dados if origem == 'A' else 'NULL'} AS a_values, "
             f"{dados if origem == 'B' else 'NULL'} AS b_values "
             f'FROM {t} t JOIN "{base}" b ON b.rowid = t.rid '
             f"LEFT JOIN _res r ON r.origem = '{origem}' AND r.rid = t.rid"
         )
 
-    cols_a = [*(c for k in keys for c in k.cols_a), value_col_a]
-    cols_b = [*(c for k in keys for c in k.cols_b), value_col_b]
+    selects = " UNION ALL ".join(lado(*x) for x in lados)
     con.execute(f'DROP TABLE IF EXISTS "{result}"')
     con.execute(
         f'CREATE TABLE "{result}" AS SELECT * FROM ('
-        f"{lado('A', '_a', table_a, cols_a)} UNION ALL {lado('B', '_b', table_b, cols_b)}) "
-        "ORDER BY origem, row_id"
+        f"{selects}) ORDER BY origem, row_id"
     )

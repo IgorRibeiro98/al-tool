@@ -6,14 +6,15 @@ export function fetchConciliacoes() {
 
 export function createConciliacao(data: {
     nome?: string;
-    configConciliacaoId: number;
+    etapas: EtapaConciliacao[];
+    configConciliacaoId?: number | null;
     configEstornoId?: number | null;
     configCancelamentoId?: number | null;
     configMapeamentoId?: number | null;
-    baseContabilId?: number | null;
-    baseFiscalId?: number | null;
+    // Vazio: usa a base da configuração.
+    basesContabeis?: number[];
+    basesFiscais?: number[];
 }) {
-    // API expects: { configConciliacaoId, configEstornoId, configCancelamentoId, configMapeamentoId, baseContabilId, baseFiscalId, nome }
     return api.post('/conciliacoes', data);
 }
 

@@ -11,7 +11,8 @@ from ..domain.constants import EPSILON, GROUP_SEM_CHAVE, GROUP_VALOR_ILEGIVEL
 
 
 def _exemplos(
-    con: duckdb.DuckDBPyConnection, result: str, grupo: str, value_col_a: str, value_col_b: str
+    con: duckdb.DuckDBPyConnection, result: str, grupo: str,
+    value_col_a: str | None, value_col_b: str | None,
 ) -> list[dict[str, object]]:
     """Primeiras linhas do grupo: lado, chaves e o valor como está na planilha."""
     cols = [d[0] for d in con.execute(f'SELECT * FROM "{result}" LIMIT 0').description]
@@ -23,14 +24,14 @@ def _exemplos(
     out: list[dict[str, object]] = []
     for lado, chave, dados in rows:
         campos = json.loads(dados)
-        valor = campos.pop(value_col_a if lado == "A" else value_col_b, None)
+        valor = campos.pop((value_col_a if lado == "A" else value_col_b) or "", None)
         partes = "; ".join(f"{k}: {v}" for k, v in campos.items() if v not in (None, ""))
         out.append({"lado": lado, "chave": chave, "valor": valor, "dados": partes or None})
     return out
 
 
 def avisos_do_resultado(
-    con: duckdb.DuckDBPyConnection, result: str, *, value_col_a: str, value_col_b: str,
+    con: duckdb.DuckDBPyConnection, result: str, *, value_col_a: str | None, value_col_b: str | None,
     inverter: bool = False,
 ) -> list[Aviso]:
     contagem = {

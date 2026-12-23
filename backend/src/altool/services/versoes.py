@@ -30,7 +30,7 @@ def _em_uso(store: MetadataStore) -> set[str]:
         "SELECT fotografia FROM jobs_conciliacao WHERE fotografia IS NOT NULL"
     ):
         foto = json.loads(r["fotografia"])
-        out |= {foto["base_a"]["tabela"], foto["base_b"]["tabela"]}
+        out |= {foto[lado]["tabela"] for lado in ("base_a", "base_b") if foto[lado]}
     return out
 
 

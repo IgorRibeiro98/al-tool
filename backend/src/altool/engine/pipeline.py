@@ -141,27 +141,31 @@ def run_conciliacao(
     con: duckdb.DuckDBPyConnection,
     keys: Sequence[KeyDef],
     *,
-    value_col_a: str,
-    value_col_b: str,
+    value_col_a: str | None,
+    value_col_b: str | None,
     inverter: bool = False,
     limite: float = 0.0,
     estorno: EstornoConfig | None = None,
     cancelamento: CancelamentoConfig | None = None,
-    table_a: str = "base_a",
-    table_b: str = "base_b",
+    table_a: str | None = "base_a",
+    table_b: str | None = "base_b",
     result: str = "conciliacao_result",
+    conciliar: bool = True,
 ) -> ConciliacaoResult:
-    """Resultado nível-linha em `result`, mais as contagens e os avisos."""
+    """Resultado nível-linha em `result`, mais as contagens e os avisos.
+
+    `conciliar=False` roda só o estorno (Base A) e o cancelamento (Base B) informados.
+    """
     avisos: list[Aviso] = []
     marks_a: Marcas = {}
-    if estorno is not None:
+    if estorno is not None and table_a:
         marks_a, novos = marcas_de_estorno(con, estorno, table_a)
         avisos += novos
     marks_b: Marcas = {}
-    if cancelamento is not None:
+    if cancelamento is not None and table_b:
         marks_b, novos = marcas_de_cancelamento(con, cancelamento, table_b)
         avisos += novos
-    else:
+    elif conciliar:
         avisos.append(Aviso(
             "SEM_CANCELAMENTO", ALERTA,
             "Esta conciliação rodou sem regra de notas canceladas.", 0))
@@ -169,7 +173,9 @@ def run_conciliacao(
     linhas = conciliar_multichave(
         con, keys, value_col_a=value_col_a, value_col_b=value_col_b,
         inverter=inverter, limite=limite, table_a=table_a, table_b=table_b,
-        marks_a=marks_a, marks_b=marks_b, result=result,
+        marks_a=marks_a, marks_b=marks_b, result=result, conciliar=conciliar,
+        mostrar_a=[estorno.col_a, estorno.col_b] if estorno and not conciliar else [],
+        mostrar_b=[cancelamento.coluna] if cancelamento and not conciliar else [],
     )
     avisos += avisos_do_resultado(
         con, result, value_col_a=value_col_a, value_col_b=value_col_b, inverter=inverter)

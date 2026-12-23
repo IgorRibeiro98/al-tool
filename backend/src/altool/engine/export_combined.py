@@ -103,8 +103,8 @@ def export_zip(
     out_path: str,
     *,
     result_table: str,
-    meta_a: BaseSheetMeta,
-    meta_b: BaseSheetMeta,
+    meta_a: BaseSheetMeta | None,
+    meta_b: BaseSheetMeta | None,
     key_ids: Sequence[str],
     mapping_pairs: Sequence[tuple[str, str]] = (),
     sheets: Sequence[str] | None = None,
@@ -126,17 +126,20 @@ def export_zip(
             progress(code, pct)
 
     neg_b = not inverter
-    a = (meta_a, _base_select(con, meta_a, "A", key_ids, result_table), ROW_A)
-    b = (meta_b, _base_select(con, meta_b, "B", key_ids, result_table, negar=neg_b), ROW_B)
-    b_em_a = (meta_a, _combined_b_select(
-        con, meta_a, meta_b, _build_mapping(meta_a, meta_b, mapping_pairs), key_ids, result_table,
-        negar=neg_b), ROW_B)
     # (seleção, nome no ZIP, código de progresso, aba, cor do cabeçalho, blocos) na ordem canônica.
-    plan = [
-        (SHEET_A, "Base_A.xlsx", "A", "Base_A", HEADER_A, [a]),
-        (SHEET_B, "Base_B.xlsx", "B", "Base_B", HEADER_B, [b]),
-        (SHEET_COMBINED, "Base_Comparativo.xlsx", "COMBINED", "Resultado", HEADER_A, [a, b_em_a]),
-    ]
+    plan: list[tuple[str, str, str, str, str, list[_Bloco]]] = []
+    if meta_a:
+        a = (meta_a, _base_select(con, meta_a, "A", key_ids, result_table), ROW_A)
+        plan.append((SHEET_A, "Base_A.xlsx", "A", "Base_A", HEADER_A, [a]))
+    if meta_b:
+        b = (meta_b, _base_select(con, meta_b, "B", key_ids, result_table, negar=neg_b), ROW_B)
+        plan.append((SHEET_B, "Base_B.xlsx", "B", "Base_B", HEADER_B, [b]))
+    if meta_a and meta_b:
+        b_em_a = (meta_a, _combined_b_select(
+            con, meta_a, meta_b, _build_mapping(meta_a, meta_b, mapping_pairs), key_ids,
+            result_table, negar=neg_b), ROW_B)
+        plan.append((SHEET_COMBINED, "Base_Comparativo.xlsx", "COMBINED", "Resultado", HEADER_A,
+                     [a, b_em_a]))
     steps = [item for item in plan if item[0] in sel]
 
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
@@ -166,6 +169,9 @@ class _Select:
     sql: str
     numeros: frozenset[int]
     textos: dict[int, int]
+
+
+_Bloco = tuple[BaseSheetMeta, _Select, str]  # (colunas, linhas, cor)
 
 
 def _base_select(
@@ -263,7 +269,7 @@ def _texto_sql(ref: str) -> str:
 # --------------------------------------------------------------------- escrita
 def _escrever(
     con: duckdb.DuckDBPyConnection, path: str, aba: str,
-    blocos: Sequence[tuple[BaseSheetMeta, _Select, str]], key_ids: Sequence[str], cor: str,
+    blocos: Sequence[_Bloco], key_ids: Sequence[str], cor: str,
 ) -> None:
     """Uma planilha com os blocos (metadados, SELECT, cor da linha) empilhados."""
     import xlsxwriter

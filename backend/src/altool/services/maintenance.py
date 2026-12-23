@@ -14,7 +14,8 @@ from typing import Any
 from ..engine.data_store import DuckDBStore
 from ..metadata.store import MetadataStore
 
-_RESULT_PREFIXES = ("conciliacao_result_", "atribuicao_result_")
+# "conciliacao_7_a" e "conciliacao_7_b" são as bases juntas de um job com vários períodos.
+_RESULT_PREFIXES = ("conciliacao_", "atribuicao_result_")
 # Tabelas de metadados com dados do usuário e suas filas (tudo que a limpeza completa zera).
 _DATA_TABLES = (
     "base_columns", "ingest_jobs", "derived_column_jobs", "export_jobs", "jobs_conciliacao",

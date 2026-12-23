@@ -192,7 +192,7 @@ def test_config_invalida_400(tmp_path) -> None:  # type: ignore[no-untyped-def]
         concil.create_job({"configConciliacaoId": 99999})
         raise AssertionError("deveria falhar")
     except ValueError as e:
-        assert "inválido" in str(e)
+        assert "não existe mais" in str(e)
 
 
 def test_http(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]

@@ -23,6 +23,7 @@ import { useBasesQuery, basesQueryKey } from '@/hooks/useBases';
 import { fetchConciliacoes } from '@/services/conciliacaoService';
 import { fetchConfigsConciliacao, fetchConfigsEstorno, fetchConfigsCancelamento, fetchConfigsMapeamento } from '@/services/configsService';
 import { maintenanceCleanup, maintenanceCleanupStorage } from '@/services/maintenanceService';
+import { etapasLabel } from '@/lib/etapas';
 
 const DAYS_30_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -58,7 +59,7 @@ const JobRow: FC<JobRowProps> = ({ job, onView }) => (
     >
         <div className="flex-1">
             <p className="font-medium">{job.nome || `Job ${job.id}`}</p>
-            <p className="text-sm text-muted-foreground">Config: {job.config_conciliacao_id}</p>
+            <p className="text-sm text-muted-foreground">{etapasLabel(job.etapas)}{job.config_conciliacao_id ? ` • Config: #${job.config_conciliacao_id}` : ''}</p>
         </div>
         <div className="flex items-center gap-4">
             <span className="text-sm text-muted-foreground">{formatDateOrEmpty(job.created_at)}</span>

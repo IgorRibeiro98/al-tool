@@ -288,6 +288,10 @@ _MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE jobs_conciliacao ADD COLUMN fotografia TEXT",
     "ALTER TABLE bases ADD COLUMN coluna_valor TEXT",
     "ALTER TABLE base_columns ADD COLUMN derivada TEXT",  # "ABS"/"INVERTER" criadas pelo app
+    # Listas JSON: etapas a rodar, e as bases de cada lado quando há mais de uma.
+    "ALTER TABLE jobs_conciliacao ADD COLUMN etapas TEXT",
+    "ALTER TABLE jobs_conciliacao ADD COLUMN bases_a TEXT",
+    "ALTER TABLE jobs_conciliacao ADD COLUMN bases_b TEXT",
 )
 
 

@@ -30,7 +30,7 @@ def colunas_pesquisaveis(foto: dict[str, Any], pares: Sequence[Par]) -> dict[str
     out: dict[str, Colunas] = {}
     por_titulo: dict[str, str] = {}  # título comparável → título exibido
     for lado in ("base_a", "base_b"):
-        for c in foto[lado]["colunas"]:
+        for c in (foto[lado] or {"colunas": []})["colunas"]:
             ligadas = {a for a, b in pares if b == c["nome"]} if lado == "base_b" else set()
             dono = por_titulo.get(_titulo(c["titulo"])) or next(
                 (t for t, cols in out.items() if ligadas & set(cols["base_a"])
@@ -45,7 +45,7 @@ def colunas_pesquisaveis(foto: dict[str, Any], pares: Sequence[Par]) -> dict[str
 def opcoes(chaves: Sequence[str], colunas: dict[str, Colunas]) -> list[dict[str, str]]:
     """O que a tela oferece em "Buscar em"."""
     return [
-        {"id": TODAS_AS_CHAVES, "label": "Todas as chaves"},
+        *([{"id": TODAS_AS_CHAVES, "label": "Todas as chaves"}] if chaves else []),
         *({"id": k, "label": rotulo_chave(k)} for k in chaves),
         *({"id": f"{_COLUNA}{t}", "label": t} for t in colunas),
     ]

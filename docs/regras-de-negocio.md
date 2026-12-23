@@ -6,7 +6,7 @@
 
 > **Atenção.** O documento nasceu do código da v1 (Node). A referência hoje é a **conciliação
 > feita pelo contador**; onde ela diverge da v1, vale o que está aqui. As seções 1.5, 1.6, 1.6.1, 2.4 a
-> 2.8.1, 3.4, 3.5, 3.10, 4, 5 e 7 descrevem o app atual (Python). As demais ainda descrevem a v1.
+> 2.8.1, 2.11 a 2.13, 3.4, 3.5, 3.10, 4, 5 e 7 descrevem o app atual (Python). As demais ainda descrevem a v1.
 
 Este documento consolida todas as regras de negócio extraídas do código-fonte da API do AL-Tool, organizadas por domínio funcional.
 
@@ -289,6 +289,33 @@ monetário das colunas, que segue o atual.
   acha o valor.
 - A chave exata vem primeiro, e as linhas de A e B do mesmo grupo ficam juntas.
 - Numa conciliação feita antes da fotografia existir, só as chaves.
+
+### 2.12 Etapas isoladas
+
+O usuário escolhe o que rodar: estorno, cancelamento e conciliação, juntos ou separados.
+
+- **Só estorno** usa apenas a base contábil; **só cancelamento**, apenas a fiscal. Sem base
+  escolhida, vale a da configuração da regra.
+- Etapa marcada sem configuração não roda: o app pede para escolher. Etapa desmarcada não roda,
+  mesmo que a configuração tenha sido informada.
+- Linha que nenhuma etapa avaliou fica **sem status**. Não é `03_Não Encontrado`: ninguém procurou.
+- O export traz só as bases usadas. O Comparativo só existe quando houve conciliação.
+
+### 2.13 Vários períodos (`engine/uniao.py`)
+
+Cada lado aceita mais de uma base. Uma nota de janeiro na contábil acha a de março na fiscal
+quando as duas estão na mesma rodada.
+
+- Com mais de uma base, o app junta as linhas numa tabela da conciliação
+  (`conciliacao_{id}_a` e `_b`), casando as colunas pelo nome. Ela some quando a conciliação é excluída.
+- O export ganha `Base de origem` e `Período da base`; a tela, a coluna "Período".
+- A mesma base duas vezes no mesmo lado é recusada.
+- Coluna usada em chave, valor ou regra tem de existir em **todas** as bases do lado. As demais
+  ficam vazias onde faltam, com aviso.
+- Cada base mantém a sua leitura de números: `1.234` pode ser mil em uma e um e pouco em outra.
+- **Avisos:** duas bases do mesmo período (`PERIODO_REPETIDO`); chave com data ou período, que impede
+  o encontro entre meses (`CHAVE_COM_PERIODO`); coluna que falta em alguma base
+  (`COLUNA_FORA_DE_UMA_BASE`); estorno com bases de anos diferentes (`ESTORNO_ENTRE_ANOS`).
 
 ---
 
