@@ -618,59 +618,39 @@ curl http://localhost:3000/api/diagnostics/env
 
 ## 📦 Build e Distribuição
 
-### Build Completo
+### Publicar uma versão
 
-O comando `npm run app:dist` executa a sequência completa:
+Os instaladores de Windows (`.exe`) e Linux (`.deb`) são gerados e publicados pelo GitHub Actions:
+
+1. Faça o merge do que vai na versão para a `master`.
+2. No GitHub: **Actions → Publicar versão → Run workflow**, na `master`.
+3. Informe a versão (`MAIOR.MENOR.PATCH`, maior que a última) e, se quiser, o que mudou. Vazio, o GitHub lista os PRs desde a versão anterior.
+
+A release `v<versão>` só fica pública, em **Releases**, se os dois instaladores passarem nos testes e na conferência do pacote. Se algo falhar antes, nada é publicado. A versão não precisa ser alterada em nenhum arquivo: ela é gravada no pacote durante o build.
+
+Para conferir o empacotamento de uma branch sem publicar, rode **Actions → Instalador de teste**. Os arquivos ficam em Artifacts por 3 dias.
+
+Os instaladores não são assinados, então o Windows mostra o aviso do SmartScreen na primeira execução.
+
+### Gerar o instalador na sua máquina
+
+O PyInstaller não faz cross-compile: cada sistema gera o próprio instalador, em `apps/desktop/dist`.
 
 ```bash
-npm run app:dist
-
-# Equivalente a:
-# npm run python:setup    # Prepara runtime Python
-# npm run client:build    # Compila frontend
-# npm run api:build       # Compila API
-# npm run desktop:build   # Compila Electron
-# npm run rebuild:native  # Recompila better-sqlite3
-# npm --workspace=apps/desktop run dist  # Gera instalador
+npm run dist:linux   # Linux ou macOS
+npm run dist:win     # Windows
 ```
 
-### Estrutura do Instalador
+> ⚠️ O build local copia o `.env` da raiz, com seus segredos, para dentro do instalador. Não distribua esse arquivo: use o do GitHub Actions, que sai sem `.env`.
 
-O instalador empacota:
+### Estrutura do instalador
 
 ```
 resources/
-├── api/
-│   ├── dist/           # API compilada
-│   ├── migrations/     # Migrations Knex
-│   └── node_modules/   # Dependências da API
-├── client/
-│   └── dist/           # Frontend compilado
-├── python/             # Runtime Python (Unix)
-├── python-win/         # Runtime Python (Windows)
-├── scripts/            # Scripts de conversão
-└── .env                # Variáveis de ambiente
+├── altool-sidecar/     # Backend Python (PyInstaller), não exige Python instalado
+└── client/
+    └── dist/           # Frontend compilado
 ```
-
-### Checklist de Release
-
-Antes de gerar o instalador:
-
-- [ ] Executar `npm run python:setup` (ou `python:prepare-win` no Windows)
-- [ ] Validar runtime Python em `apps/desktop/python-runtime`
-- [ ] Executar `npm run client:build`
-- [ ] Executar `npm run api:build`
-- [ ] Executar `npm run rebuild:native`
-- [ ] Executar `npm --workspace=apps/desktop run dist`
-- [ ] Testar instalador em VM limpa (sem Node.js/Python instalados)
-
-### Plataformas Suportadas
-
-| Plataforma | Formato | Notas |
-|------------|---------|-------|
-| Windows | `.exe` / `.msi` | NSIS ou MSI installer |
-| Linux | `.AppImage` / `.deb` | AppImage é portátil |
-| macOS | `.dmg` | Requer assinatura para Gatekeeper |
 
 ---
 
