@@ -139,6 +139,7 @@ All colors MUST be HSL.
     .titulo {
         font-weight: 680;
         font-stretch: 88%;
+        letter-spacing: 0; /* condensada, ela perde o espaço entre as palavras com o tracking negativo dos h1 a h6 */
     }
 }
 

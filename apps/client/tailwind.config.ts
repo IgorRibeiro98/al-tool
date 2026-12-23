@@ -79,6 +79,11 @@ export default {
                     ring: "hsl(var(--sidebar-ring))",
                 },
             },
+            // Menu, diálogo e recolher em 120ms; painel lateral em 180ms.
+            transitionDuration: {
+                120: "120ms",
+                180: "180ms",
+            },
             borderRadius: {
                 lg: "var(--radius)",
                 md: "calc(var(--radius) - 2px)",
