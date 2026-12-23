@@ -193,14 +193,18 @@ def test_resultado_abre_durante_uma_exportacao(c: Cenario, monkeypatch) -> None:
 
 
 def test_excluir_com_leitura_aberta(c: Cenario) -> None:
-    a, b = _bases(c)
+    linhas = [[i, 10] for i in range(3000)]  # mais que um lote do DuckDB
+    a, b = c.base("CONTABIL", [CAB, *linhas]), c.base("FISCAL", [CAB, *linhas])
     job = c.conciliar(a, b, chaves=CHAVE, valor=VALOR)
     with c.data.ler() as cur:
         cur.execute(f'SELECT * FROM "conciliacao_result_{job}"')
         primeiras = cur.fetchmany(1)
         c.concil.delete(job)
         c.bases.delete_base(a)
-        assert len(primeiras) + len(cur.fetchall()) == 4
+        assert len(primeiras) + len(cur.fetchall()) == 6000
+        # Consulta nova, depois de excluir: a foto da leitura ainda tem as tabelas.
+        for tabela, n in ((f"conciliacao_result_{job}", 6000), (f"base_{a}_v1", 3000)):
+            assert cur.execute(f'SELECT count(*) FROM "{tabela}"').fetchone() == (n,)
 
 
 # ------------------------------------------------------------------ nada pela metade
@@ -300,12 +304,13 @@ def test_previa_de_base_reimportada_no_meio(c: Cenario, monkeypatch) -> None:  #
     assert [r["nota"] for r in c.bases.preview(a)["rows"]] == ["9"]  # type: ignore[index]
 
 
-def test_previa_durante_a_limpeza_completa(c: Cenario) -> None:
+def test_previa_durante_a_limpeza_completa(c: Cenario, caplog) -> None:  # type: ignore[no-untyped-def]
     """A limpeza apaga as tabelas antes dos cadastros."""
     a = c.base("CONTABIL", [CAB, [1, 10]])
     with c.data.use() as con:
         con.execute(f'DROP TABLE "base_{a}_v1"')
     assert c.bases.preview(a) is None
+    assert f"base_{a}_v1" in caplog.text
 
 
 def test_limpeza_de_resultados_nao_deixa_resultado_pela_metade(c: Cenario) -> None:

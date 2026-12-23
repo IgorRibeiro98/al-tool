@@ -37,7 +37,11 @@ def configurar_sessao(con: duckdb.DuckDBPyConnection) -> None:
 
 @contextmanager
 def transacao(con: duckdb.DuckDBPyConnection) -> Iterator[None]:
-    """Os comandos aparecem juntos para quem lê por outro cursor, ou nenhum aparece."""
+    """Os comandos aparecem juntos para quem lê por outro cursor, ou nenhum aparece.
+
+    Não aninhe: um `begin()` dentro de outro falha e aborta a transação de fora, cujo `commit`
+    então descarta o trabalho sem avisar.
+    """
     con.begin()
     try:
         yield

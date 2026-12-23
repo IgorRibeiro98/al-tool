@@ -7,6 +7,7 @@ processador chamado pelo JobWorker: ingere o arquivo no DuckDB (base_{id}) e pop
 
 from __future__ import annotations
 
+import logging
 import os
 import sqlite3
 from math import ceil
@@ -21,9 +22,9 @@ from ..engine.ingest import IngestSpec, ResultadoIngestao, ingest
 from ..metadata.store import MetadataStore
 from . import colunas_valor, versoes
 from .avisos import AvisosService
-from .jobs import enqueue_ingest, latest_ingest_job_for_base
+from .jobs import EM_ANDAMENTO, enqueue_ingest, latest_ingest_job_for_base
 
-_ACTIVE = ("PENDING", "RUNNING")
+_log = logging.getLogger(__name__)
 _DERIVED_SYNC_MAX = 10_000  # acima disso, derivação vira job assíncrono (igual à v1)
 _DERIVED_OPS = ("ABS", "INVERTER")
 
@@ -142,6 +143,7 @@ class BasesService:
             if not table:
                 raise ValueError("base ainda não ingerida")
             if table == sumida:  # a limpeza apaga a tabela antes do cadastro
+                _log.warning("Base %s sem a tabela %s, mas ainda cadastrada.", base_id, table)
                 return None
             try:
                 with self._data.ler() as con:
@@ -371,7 +373,7 @@ class BasesService:
         job = latest_ingest_job_for_base(self._store, int(row["id"]))
         base["ingest_job"] = dict(job) if job else None
         base["ingest_status"] = job["status"] if job else None
-        base["ingest_in_progress"] = bool(job and job["status"] in _ACTIVE)
+        base["ingest_in_progress"] = bool(job and job["status"] in EM_ANDAMENTO)
         return base
 
     def _row_count(self, table: str | None) -> int | None:

@@ -166,7 +166,8 @@ const ConciliacaoDetails: FC = () => {
             const res = await fetchConciliacaoResultado(jobId, page, pageSize, statusFilter, submittedSearch || undefined, submittedSearchColumn || undefined);
             return res.data;
         },
-        enabled: hasValidId,
+        // Durante a rodada o backend responde vazio: só busca depois que ela termina.
+        enabled: hasValidId && !!job && !shouldPollJob(job),
         placeholderData: keepPreviousData,
     });
     const results = resultsQuery.data?.data ?? [];
