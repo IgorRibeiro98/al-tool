@@ -8,11 +8,11 @@ export function getKeysPair(id: number) {
     return api.get(`/keys-pairs/${id}`);
 }
 
-export function createKeysPair(payload: any) {
+export function createKeysPair(payload: unknown) {
     return api.post('/keys-pairs', payload);
 }
 
-export function updateKeysPair(id: number, payload: any) {
+export function updateKeysPair(id: number, payload: unknown) {
     return api.put(`/keys-pairs/${id}`, payload);
 }
 

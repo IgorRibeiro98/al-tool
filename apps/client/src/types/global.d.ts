@@ -16,6 +16,8 @@ declare global {
         conversion_started_at?: string | null;
         conversion_finished_at?: string | null;
         conversion_error?: string | null;
+        subtype?: string | null;
+        reference_base_id?: number | null;
         // ingest job info (added to support background ingestion status)
         ingest_in_progress?: boolean;
         ingest_status?: JobStatus | null;
@@ -35,6 +37,7 @@ declare global {
         col_index: number; // 1-based coluna absoluta no Excel
         excel_name?: string | null;
         sqlite_name: string;
+        is_monetary?: number | boolean | null;
         created_at?: string | null;
     }
 
@@ -55,7 +58,7 @@ declare global {
         base_tipo?: BaseType | string | null;
         base_subtype?: string | null;
         // stored as JSON array or native array depending on backend
-        columns?: string[] | any;
+        columns?: string[] | string | null;
         created_at?: string | null;
         updated_at?: string | null;
     }
@@ -100,8 +103,9 @@ declare global {
         base_contabil_id: number;
         base_fiscal_id: number;
         // agora é um mapa de identificadores para array de nomes de colunas
-        chaves_contabil: Record<string, string[]> | any;
-        chaves_fiscal: Record<string, string[]> | any;
+        // (pode chegar como string JSON dependendo do backend)
+        chaves_contabil: Record<string, string[]> | string | null;
+        chaves_fiscal: Record<string, string[]> | string | null;
         coluna_conciliacao_contabil: string | null;
         coluna_conciliacao_fiscal: string | null;
         inverter_sinal_fiscal?: boolean;
@@ -155,8 +159,8 @@ declare global {
         grupo?: string | null;
         a_row_id?: number | null;
         b_row_id?: number | null;
-        a_values?: any | null; // JSON serialized values from base A
-        b_values?: any | null; // JSON serialized values from base B
+        a_values?: Record<string, unknown> | string | null; // JSON serialized values from base A
+        b_values?: Record<string, unknown> | string | null; // JSON serialized values from base B
         value_a?: number | null;
         value_b?: number | null;
         difference?: number | null;
@@ -179,13 +183,13 @@ declare global {
 
     interface BasePreview {
         columns: string[];
-        rows: Array<Record<string, any>> | any[][];
+        rows: Array<Record<string, unknown>> | unknown[][];
     }
 
     // helper types for API error responses
     interface ApiError {
         error: string;
-        details?: any;
+        details?: unknown;
     }
 
 }

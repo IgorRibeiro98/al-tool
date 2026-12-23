@@ -29,7 +29,7 @@ const NavLink = forwardRef<HTMLAnchorElement, NavLinkCompatProps>(function NavLi
             className={({ isActive, isPending }) =>
                 cn(className, isActive && activeClassName, isPending && pendingClassName)
             }
-            {...(rest as any)}
+            {...rest}
         />
     );
 });

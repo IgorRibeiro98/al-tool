@@ -23,12 +23,12 @@ export type AtribuicaoRun = {
         keys_pair_id: number;
         key_identifier: string;
         ordem: number;
-        keys_pair?: any;
+        keys_pair?: { nome?: string | null } | null;
     }>;
 };
 
 export function listRuns(page = 1, pageSize = 20, status?: string) {
-    const params: any = { page, pageSize };
+    const params: { page: number; pageSize: number; status?: string } = { page, pageSize };
     if (status) params.status = status;
     return api.get('/atribuicoes/runs', { params });
 }
@@ -54,7 +54,7 @@ export function startRun(id: number) {
 }
 
 export function getResults(id: number, page = 1, pageSize = 50, search?: string) {
-    const params: any = { page, pageSize };
+    const params: { page: number; pageSize: number; search?: string } = { page, pageSize };
     if (search) params.search = search;
     return api.get(`/atribuicoes/runs/${id}/results`, { params });
 }

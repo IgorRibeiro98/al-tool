@@ -43,11 +43,12 @@ export function getIngestStatusMeta(base?: Base | null): BaseStatusMeta {
     if (!base) return FALLBACK_INGEST;
 
     // If the SQLite table is present we consider ingestion completed
-    if (base.tabela_sqlite && base.ingest_status === 'DONE') return { chip: 'success', label: 'Ingestão concluída' };
+    // (covers legacy bases where ingest_status is absent)
+    if (base.tabela_sqlite) return { chip: 'success', label: 'Ingestão concluída' };
 
-    const key = normalizeStatus(base.ingest_status as any);
+    const key = normalizeStatus(base.ingest_status);
     if (!key) {
-        const convKey = normalizeStatus(base.conversion_status as any);
+        const convKey = normalizeStatus(base.conversion_status);
         if (convKey && convKey !== 'READY') return { chip: 'warning', label: 'Aguardando término da conversão' };
         return FALLBACK_INGEST;
     }
@@ -64,7 +65,7 @@ export function isConversionStatusActive(status?: ConversionStatus | null): bool
 const ACTIVE_INGEST = new Set(['PENDING', 'RUNNING']);
 export function isIngestStatusActive(base?: Base | null): boolean {
     if (!base) return false;
-    const key = normalizeStatus(base.ingest_status as any);
+    const key = normalizeStatus(base.ingest_status);
     if (key && ACTIVE_INGEST.has(key)) return true;
     return Boolean(base.ingest_in_progress);
 }

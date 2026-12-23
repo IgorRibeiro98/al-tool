@@ -1,7 +1,5 @@
 export type MappingState = Record<string, string | null>;
 
-const MIN_FILENAME_LENGTH = 1;
-
 function toArray<T>(value?: T[] | null): T[] {
     return Array.isArray(value) ? value : [];
 }
@@ -9,8 +7,7 @@ function toArray<T>(value?: T[] | null): T[] {
 function getColumnName(col?: BaseColumn | null): string | undefined {
     const name = col?.sqlite_name;
     if (!name) return undefined;
-    const trimmed = String(name).trim();
-    return trimmed.length >= MIN_FILENAME_LENGTH ? trimmed : undefined;
+    return String(name).trim() || undefined;
 }
 
 function buildExistingMap(
@@ -73,7 +70,7 @@ export function serializeMappingState(
 ): Array<{ coluna_contabil: string; coluna_fiscal: string }> {
     const result: Array<{ coluna_contabil: string; coluna_fiscal: string }> = [];
     for (const [source, target] of Object.entries(state || {})) {
-        if (typeof target === 'string' && target.trim().length >= MIN_FILENAME_LENGTH) {
+        if (typeof target === 'string' && target.trim()) {
             result.push({ coluna_contabil: source, coluna_fiscal: target });
         }
     }

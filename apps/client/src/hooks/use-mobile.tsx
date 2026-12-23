@@ -39,9 +39,9 @@ export function useIsMobile(breakpoint: number = DEFAULT_MOBILE_BREAKPOINT): boo
         }
 
         // Fallback for older browsers
-        if (typeof (mq as any).addListener === 'function') {
-            (mq as any).addListener(onChange);
-            return () => (mq as any).removeListener(onChange);
+        if (typeof mq.addListener === 'function') {
+            mq.addListener(onChange);
+            return () => mq.removeListener(onChange);
         }
 
         return () => {};

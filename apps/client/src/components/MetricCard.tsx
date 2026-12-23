@@ -28,7 +28,7 @@ export const MetricCard: FC<MetricCardProps> = memo(function MetricCard({ title,
     const containerClass = `${CARD_BASE}${className ? ` ${className}` : ''}`;
 
     return (
-        <Card className={containerClass} role="region" aria-label={`Metric: ${title}`}>
+        <Card className={containerClass} role="region" aria-label={`Métrica: ${title}`}>
             <MetricCardHeader title={title} Icon={Icon} />
             <CardContent>
                 <div className={VALUE_CLASS}>{value}</div>
