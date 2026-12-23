@@ -16,6 +16,7 @@ from typing import Any
 import duckdb
 
 from ..engine.data_store import DuckDBStore
+from ..engine.db import transacao
 from ..engine.sql_valores import ilegivel_sql, usa_ponto_milhar, valor_sql, vazio_sql
 from ..metadata.store import MetadataStore
 from . import versoes
@@ -78,8 +79,9 @@ def _gravar(
                 return alvo
         n += 1
         alvo = f"{nome}_{n}"
-    con.execute(f'ALTER TABLE "{tabela}" ADD COLUMN "{alvo}" VARCHAR')
-    con.execute(f'UPDATE "{tabela}" SET "{alvo}" = {expr}')
+    with transacao(con):  # quem lê não pode ver a coluna ainda vazia
+        con.execute(f'ALTER TABLE "{tabela}" ADD COLUMN "{alvo}" VARCHAR')
+        con.execute(f'UPDATE "{tabela}" SET "{alvo}" = {expr}')
     return alvo
 
 

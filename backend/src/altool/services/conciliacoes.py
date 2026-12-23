@@ -35,6 +35,7 @@ from ..metadata.store import MetadataStore
 from . import busca, colunas_valor, fotografia, verificacao, versoes
 from .avisos import AvisosService
 from .configs import ConfigsService
+from .jobs import EM_ANDAMENTO
 
 TABLE = "jobs_conciliacao"
 
@@ -216,8 +217,9 @@ class ConciliacaoService:
         table = job.get("result_table_name") or f"conciliacao_result_{job_id}"
         foto = json.loads(job["fotografia"]) if job.get("fotografia") else None
         colunas = busca.colunas_pesquisaveis(foto, fotografia.pares_ligados(foto)) if foto else {}
-        with self._data.use() as con:
-            if not _table_exists(con, table):
+        with self._data.ler() as con:
+            # Job em andamento não mostra resultado, mesmo que a tabela já exista.
+            if job["status"] in EM_ANDAMENTO or not _table_exists(con, table):
                 return {"page": page, "pageSize": page_size, "total": 0, "totalPages": 0,
                         "data": [], "keys": [], "searchColumns": [], "rowColumns": []}
             cols = [d[0] for d in con.execute(f'SELECT * FROM "{table}" LIMIT 0').description]
@@ -388,8 +390,8 @@ class ConciliacaoService:
 
     def _metrics(self, job: dict[str, Any]) -> dict[str, Any]:
         table = job.get("result_table_name") or f"conciliacao_result_{job['id']}"
-        with self._data.use() as con:
-            if not _table_exists(con, table):
+        with self._data.ler() as con:
+            if job["status"] in EM_ANDAMENTO or not _table_exists(con, table):
                 return {"totalRows": 0, "byStatus": [], "byGroup": []}
             total = con.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
             by_status = [

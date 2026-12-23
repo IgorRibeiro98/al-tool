@@ -17,6 +17,7 @@ from typing import Callable, Sequence
 from ..metadata.store import MetadataStore
 
 JobProcessor = Callable[[sqlite3.Row], None]
+EM_ANDAMENTO = ("PENDING", "RUNNING")
 
 
 # --------------------------------------------------------------- fila genérica

@@ -16,6 +16,7 @@ from typing import Any, Sequence
 import duckdb
 
 from ..domain.avisos import ALERTA, INFO, MAX_EXEMPLOS, Aviso, numero
+from .db import transacao
 from .sql_chaves import chave_sql
 from .sql_valores import usa_ponto_milhar
 
@@ -249,11 +250,12 @@ def aplicar_no_destino(
     if not columns:
         return
     existing = _columns(con, table_destino)
-    for c in columns:
-        if c not in existing:
-            con.execute(f'ALTER TABLE "{table_destino}" ADD COLUMN "{c}" VARCHAR')
     sets = ", ".join(f'"{c}" = r."{c}"' for c in columns)
-    con.execute(
-        f'UPDATE "{table_destino}" SET {sets} FROM "{result}" r '
-        f'WHERE "{table_destino}".rowid = r.dest_row_id'
-    )
+    with transacao(con):  # quem lê não pode ver a coluna ainda vazia
+        for c in columns:
+            if c not in existing:
+                con.execute(f'ALTER TABLE "{table_destino}" ADD COLUMN "{c}" VARCHAR')
+        con.execute(
+            f'UPDATE "{table_destino}" SET {sets} FROM "{result}" r '
+            f'WHERE "{table_destino}".rowid = r.dest_row_id'
+        )

@@ -13,6 +13,8 @@ from math import ceil
 from pathlib import Path
 from typing import Any
 
+import duckdb
+
 from ..engine.data_store import DuckDBStore
 from ..domain.avisos import ALERTA, INFO, Aviso, numero
 from ..engine.ingest import IngestSpec, ResultadoIngestao, ingest
@@ -131,17 +133,24 @@ class BasesService:
         return [dict(r) for r in rows]
 
     def preview(self, base_id: int, limit: int = 50) -> dict[str, Any] | None:
-        row = self._store.query_one("SELECT * FROM bases WHERE id = ?", (base_id,))
-        if row is None:
-            return None
-        table = row["tabela_sqlite"]
-        if not table:
-            raise ValueError("base ainda não ingerida")
-        with self._data.use() as con:
-            cur = con.execute(f'SELECT * FROM "{table}" LIMIT {int(limit)}')
-            columns = [d[0] for d in cur.description]
-            rows = [dict(zip(columns, rec)) for rec in cur.fetchall()]
-        return {"columns": columns, "rows": rows}
+        sumida = None
+        while True:
+            row = self._store.query_one("SELECT * FROM bases WHERE id = ?", (base_id,))
+            if row is None:
+                return None
+            table = row["tabela_sqlite"]
+            if not table:
+                raise ValueError("base ainda não ingerida")
+            if table == sumida:  # a limpeza apaga a tabela antes do cadastro
+                return None
+            try:
+                with self._data.ler() as con:
+                    cur = con.execute(f'SELECT * FROM "{table}" LIMIT {int(limit)}')
+                    columns = [d[0] for d in cur.description]
+                    rows = [dict(zip(columns, rec)) for rec in cur.fetchall()]
+                return {"columns": columns, "rows": rows}
+            except duckdb.CatalogException:
+                sumida = table  # excluída ou reimportada depois da consulta acima: relê
 
     # ------------------------------------------------------------------ ingest
     def enqueue_ingest(self, base_id: int) -> dict[str, Any]:
@@ -368,7 +377,7 @@ class BasesService:
     def _row_count(self, table: str | None) -> int | None:
         if not table:
             return None
-        with self._data.use() as con:
+        with self._data.ler() as con:
             exists = con.execute(
                 "SELECT 1 FROM information_schema.tables WHERE table_name = ?", (table,)
             ).fetchone()

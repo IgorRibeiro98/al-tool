@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ..engine.data_store import DuckDBStore
+from ..engine.db import transacao
 from ..metadata.store import MetadataStore
 
 # "conciliacao_7_a" e "conciliacao_7_b" são as bases juntas de um job com vários períodos.
@@ -82,8 +83,10 @@ class MaintenanceService:
                 ).fetchall()
                 if str(r[0]).startswith(prefixes)
             ]
-            for t in names:
-                con.execute(f'DROP TABLE IF EXISTS "{t}"')
+            # Juntas: o resultado não pode sobrar sem as bases unidas que ele consulta.
+            with transacao(con):
+                for t in names:
+                    con.execute(f'DROP TABLE IF EXISTS "{t}"')
         return names
 
     def cleanup_results(self, ttl_days: int = 7) -> dict[str, Any]:

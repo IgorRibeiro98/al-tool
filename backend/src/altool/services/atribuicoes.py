@@ -19,6 +19,7 @@ from ..engine.export import export_resultado_xlsx
 from ..metadata.store import MetadataStore
 from . import colunas_valor, versoes
 from .avisos import AvisosService
+from .jobs import EM_ANDAMENTO
 from .keys import KeysService
 
 RUNS = "atribuicao_runs"
@@ -174,8 +175,9 @@ class AtribuicaoService:
         if run is None:
             return None
         table = run.get("result_table_name") or f"atribuicao_result_{run_id}"
-        with self._data.use() as con:
-            if not _table_exists(con, table):
+        with self._data.ler() as con:
+            # Run em andamento não mostra resultado, mesmo que a tabela já exista.
+            if run["status"] in EM_ANDAMENTO or not _table_exists(con, table):
                 return {"page": page, "pageSize": page_size, "total": 0, "totalPages": 0,
                         "data": [], "columns": []}
             cols = [d[0] for d in con.execute(f'SELECT * FROM "{table}" LIMIT 0').description]
