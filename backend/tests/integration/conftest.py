@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from altool.engine.db import connect
-from altool.engine.ingest import IngestSpec, ingest_xlsx
+from altool.engine.ingest import IngestSpec, ingest
 
 REF = Path(__file__).resolve().parents[3] / "storage" / "ref"
 RAZAO = REF / "Razão_223_122025.xlsx"
@@ -20,7 +20,7 @@ def real_con():  # type: ignore[no-untyped-def]
         pytest.skip("planilhas reais ausentes em storage/ref")
     con = connect()
     con.execute("PRAGMA memory_limit='900MB'")  # simula desktop modesto
-    ingest_xlsx(con, str(RAZAO), "base_a", IngestSpec(header_row=6, start_col=2))
-    ingest_xlsx(con, str(LIVRO), "base_b", IngestSpec(header_row=5, start_col=1))
+    ingest(con, str(RAZAO), "base_a", IngestSpec(header_row=6, start_col=2))
+    ingest(con, str(LIVRO), "base_b", IngestSpec(header_row=5, start_col=1))
     yield con
     con.close()

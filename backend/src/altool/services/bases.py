@@ -14,7 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from ..engine.data_store import DuckDBStore
-from ..engine.ingest import IngestSpec, column_mapping, ingest
+from ..domain.avisos import ALERTA, INFO, Aviso, numero
+from ..engine.ingest import IngestSpec, ResultadoIngestao, ingest
 from ..engine.sql_valores import usa_ponto_milhar, valor_sql
 from ..metadata.store import MetadataStore
 from .avisos import AvisosService
@@ -40,6 +41,24 @@ def _delete_upload(path: str | None) -> None:
             f.unlink(missing_ok=True)
         except OSError:
             pass  # arquivo em uso (Windows): a base sai mesmo assim, como na v1
+
+
+def _avisos_da_leitura(lido: ResultadoIngestao) -> list[Aviso]:
+    """O que entrou e o que ficou de fora, para conferir com o Excel."""
+    n = lido.linhas
+    avisos = [Aviso("LINHAS_LIDAS", INFO, f"{numero(n)} linha(s) importada(s).", n)]
+    if lido.vazias:
+        avisos.append(Aviso(
+            "LINHAS_EM_BRANCO", INFO,
+            f"{numero(lido.vazias)} linha(s) em branco no meio da planilha foram ignoradas.",
+            lido.vazias, [{"linha": x} for x in lido.linhas_vazias]))
+    sem_nome = sum(1 for titulo, _ in lido.colunas if not titulo.strip())
+    if sem_nome > 0.3 * len(lido.colunas):
+        avisos.append(Aviso(
+            "CABECALHO_SUSPEITO", ALERTA,
+            f"{sem_nome} de {len(lido.colunas)} colunas estão sem nome. Confira se a linha do "
+            "cabeçalho está certa.", sem_nome))
+    return avisos
 
 
 class BasesService:
@@ -143,11 +162,10 @@ class BasesService:
         )
         table = f"base_{base_id}"
         with self._data.use() as con:
-            mapping = column_mapping(con, path, spec)
-            ingest(con, path, table, spec)
+            lido = ingest(con, path, table, spec)
         with self._store.tx() as con:
             con.execute("DELETE FROM base_columns WHERE base_id = ?", (base_id,))
-            for idx, (excel, sqlite_name) in enumerate(mapping):
+            for idx, (excel, sqlite_name) in enumerate(lido.colunas):
                 con.execute(
                     "INSERT INTO base_columns (base_id, col_index, excel_name, sqlite_name, "
                     "is_monetary) VALUES (?,?,?,?,0)",
@@ -158,6 +176,7 @@ class BasesService:
                 "updated_at=datetime('now') WHERE id=?",
                 (table, base_id),
             )
+        self._avisos.registrar("base", base_id, _avisos_da_leitura(lido))
 
     # ------------------------------------------------------------------ patch
     def patch_base(self, base_id: int, body: dict[str, Any]) -> dict[str, Any] | None:

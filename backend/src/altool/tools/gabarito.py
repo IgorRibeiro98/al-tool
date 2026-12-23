@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from ..engine.data_store import DuckDBStore
-from ..engine.ingest import IngestSpec, column_mapping, ingest
+from ..engine.ingest import IngestSpec, ingest
 from ..metadata.store import MetadataStore
 from ..services.bases import BasesService
 from ..services.conciliacoes import ConciliacaoService
@@ -191,9 +191,8 @@ class _Caso:
                         header_row=gab.get("linha_cabecalho", 1),
                         start_col=gab.get("coluna_inicial", 1), sheet=aba)
                     caminho = str(self.pasta / gab["arquivo"])
-                    ingest(con, caminho, tabela, spec)
                     colunas = {"": tabela}
-                    for t, s in column_mapping(con, caminho, spec):
+                    for t, s in ingest(con, caminho, tabela, spec).colunas:
                         colunas.setdefault(t.strip(), s)
                     lidas[aba] = colunas
                 cols = lidas[aba]

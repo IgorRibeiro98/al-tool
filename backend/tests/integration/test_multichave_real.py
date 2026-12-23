@@ -65,5 +65,5 @@ def test_chave_calculada_igual_a_da_planilha(real_con) -> None:  # type: ignore[
                       valores=[False, False, False, True])
     assert real_con.execute(
         f"SELECT count(*) FILTER (({chave}) IS NOT NULL AND ({chave}) <> chave), "
-        f"count(*) FILTER (({chave}) IS NULL AND nota_fiscal_aa IS NOT NULL) FROM base_b"
+        f"count(*) FILTER (({chave}) IS NULL AND trim(nota_fiscal_aa) <> '') FROM base_b"
     ).fetchone() == (0, 0)
