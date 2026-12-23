@@ -7,7 +7,9 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "python-multipart>=0.0.9",
-    "duckdb>=1.1",
+    # A 2.0 recusa consultar com um resultado ainda aberto, e a conciliação falha. Antes de subir:
+    # adaptar o motor e repetir o gabarito (altool.tools.gabarito).
+    "duckdb>=1.5.4,<2",
     "polars>=1.9",
     "pyarrow>=18.0",
     "python-calamine>=0.3",
@@ -41,6 +43,10 @@ markers = [
 [tool.ruff]
 line-length = 100
 src = ["src", "tests"]
+
+[tool.ruff.lint]
+# Explícitas: o conjunto padrão muda de uma versão do ruff para outra.
+select = ["E4", "E7", "E9", "F"]
 
 [tool.mypy]
 python_version = "3.11"
