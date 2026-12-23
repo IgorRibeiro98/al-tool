@@ -15,12 +15,17 @@ export default {
         },
         extend: {
             fontFamily: {
-                sans: ['Inter', 'system-ui', 'sans-serif'],
+                sans: ['"Archivo Variable"', 'system-ui', 'sans-serif'],
             },
             colors: {
                 border: "hsl(var(--border))",
                 input: "hsl(var(--input))",
                 ring: "hsl(var(--ring))",
+                linha: "hsl(var(--linha))",
+                marca: {
+                    aviso: "hsl(var(--marca-aviso))",
+                    erro: "hsl(var(--marca-erro))",
+                },
                 background: "hsl(var(--background))",
                 foreground: "hsl(var(--foreground))",
                 primary: {
