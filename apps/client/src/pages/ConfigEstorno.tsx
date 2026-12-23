@@ -3,27 +3,22 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Plus, Pencil, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { FC } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import PageSkeletonWrapper from "@/components/PageSkeletonWrapper";
+import ConfirmDeleteDialog from "@/components/ConfirmDeleteDialog";
 import { fetchConfigsEstorno, updateConfigEstorno, deleteConfigEstorno } from "@/services/configsService";
-import { fetchBases, getBaseColumns } from "@/services/baseService";
+import { useBasesQuery, useColumnsForBases } from "@/hooks/useBases";
+import { buildBasesMap, formatColumnDisplay, type ColumnsMap } from "@/lib/columns";
 import { toast } from "sonner";
-import {
-    AlertDialog,
-    AlertDialogContent,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogAction,
-    AlertDialogCancel,
-} from "@/components/ui/alert-dialog";
 
 const SCOPE = "ConfigEstorno";
 const MSG_LOAD_FAILED = "Falha ao carregar configurações";
 const MSG_UPDATED = "Configuração atualizada";
 const MSG_REMOVED = "Configuração removida";
+
+const configsQueryKey = ["configsEstorno"] as const;
 
 type EstornoConfig = {
     id: number;
@@ -34,42 +29,6 @@ type EstornoConfig = {
     coluna_soma?: string | null;
     limite_zero?: boolean | null;
     ativa?: boolean;
-};
-
-type BaseItem = { id: number; nome?: string | null };
-type ColumnsMap = Record<string, string>;
-
-const buildBasesMap = (bases: BaseItem[]) =>
-    bases.reduce<Record<number, string>>((acc, b) => {
-        if (b?.id != null) acc[b.id] = b.nome ?? String(b.id);
-        return acc;
-    }, {});
-
-const fetchColumnsForBaseIds = async (ids: number[]) => {
-    const results: Record<number, ColumnsMap> = {};
-    await Promise.all(
-        ids.map(async (id) => {
-            try {
-                const res = await getBaseColumns(id);
-                const rows: any[] = res.data?.data ?? [];
-                results[id] = rows.reduce<ColumnsMap>((acc, r: any) => {
-                    if (r?.sqlite_name) acc[r.sqlite_name] = r.excel_name ?? r.sqlite_name;
-                    return acc;
-                }, {} as ColumnsMap);
-            } catch (err) {
-                // eslint-disable-next-line no-console
-                console.error(`${SCOPE} - failed to fetch columns for base ${id}`, err);
-                results[id] = {};
-            }
-        })
-    );
-    return results;
-};
-
-const formatColumnDisplay = (columnsByBase: Record<number, ColumnsMap>, baseId?: number | null, sqliteName?: string) => {
-    if (!sqliteName) return "-";
-    const map = columnsByBase[Number(baseId)] || {};
-    return map[sqliteName] ?? sqliteName;
 };
 
 const EstornoRow: FC<{
@@ -122,80 +81,77 @@ const EstornoRow: FC<{
 
 const ConfigEstorno: FC = () => {
     const navigate = useNavigate();
+    const queryClient = useQueryClient();
 
-    const [configs, setConfigs] = useState<EstornoConfig[]>([]);
-    const [basesMap, setBasesMap] = useState<Record<number, string>>({});
-    const [columnsByBase, setColumnsByBase] = useState<Record<number, ColumnsMap>>({});
-    const [loading, setLoading] = useState(true);
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
     const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
 
-    const loadAll = useCallback(async () => {
-        setLoading(true);
-        try {
-            const [cfgResp, basesResp] = await Promise.all([fetchConfigsEstorno(), fetchBases()]);
-            const cfgs: EstornoConfig[] = cfgResp.data ?? [];
-            setConfigs(cfgs);
+    const configsQuery = useQuery<EstornoConfig[]>({
+        queryKey: configsQueryKey,
+        queryFn: async () => {
+            const res = await fetchConfigsEstorno();
+            return res.data ?? [];
+        },
+    });
 
-            const bases: BaseItem[] = basesResp.data?.data ?? [];
-            setBasesMap(buildBasesMap(bases));
-
-            const uniqueBaseIds = Array.from(new Set(cfgs.map((c) => Number(c.base_id)).filter(Boolean))) as number[];
-            if (uniqueBaseIds.length > 0) {
-                const cols = await fetchColumnsForBaseIds(uniqueBaseIds);
-                setColumnsByBase(cols);
-            }
-        } catch (err) {
-            // eslint-disable-next-line no-console
-            console.error(`${SCOPE} - failed to load data`, err);
-            toast.error(MSG_LOAD_FAILED);
-        } finally {
-            setLoading(false);
-        }
-    }, []);
+    const basesQuery = useBasesQuery();
+    const configs = configsQuery.data ?? [];
+    const basesMap = buildBasesMap(basesQuery.data ?? []);
+    const { columnsByBase, isLoading: columnsLoading } = useColumnsForBases(configs.map((c) => Number(c.base_id)));
 
     useEffect(() => {
-        loadAll();
-    }, [loadAll]);
-
-    const toggleActive = useCallback(async (cfg: EstornoConfig) => {
-        const id = cfg.id;
-        setConfigs((cur) => cur.map((c) => (c.id === id ? { ...c, ativa: !c.ativa } : c)));
-        try {
-            await updateConfigEstorno(id, { ...cfg, ativa: !cfg.ativa });
-            toast.success(MSG_UPDATED);
-        } catch (err) {
-            // rollback
-            setConfigs((cur) => cur.map((c) => (c.id === id ? { ...c, ativa: !!cfg.ativa } : c)));
-            // eslint-disable-next-line no-console
-            console.error(`${SCOPE} - toggle failed`, err);
-            toast.error('Falha ao atualizar configuração');
+        if (configsQuery.isError || basesQuery.isError) {
+            console.error(`${SCOPE} - failed to load data`, configsQuery.error ?? basesQuery.error);
+            toast.error(MSG_LOAD_FAILED);
         }
-    }, []);
+    }, [configsQuery.isError, basesQuery.isError, configsQuery.error, basesQuery.error]);
 
-    const requestDelete = useCallback((id: number) => {
-        setPendingDeleteId(id);
-        setDeleteDialogOpen(true);
-    }, []);
+    const toggleMutation = useMutation({
+        mutationFn: (cfg: EstornoConfig) => updateConfigEstorno(cfg.id, { ...cfg, ativa: !cfg.ativa }),
+        onMutate: async (cfg) => {
+            await queryClient.cancelQueries({ queryKey: configsQueryKey, exact: true });
+            const previous = queryClient.getQueryData<EstornoConfig[]>(configsQueryKey);
+            queryClient.setQueryData<EstornoConfig[]>(configsQueryKey, (cur) =>
+                (cur ?? []).map((c) => (c.id === cfg.id ? { ...c, ativa: !c.ativa } : c))
+            );
+            return { previous };
+        },
+        onSuccess: () => {
+            toast.success(MSG_UPDATED);
+        },
+        onError: (err, _cfg, context) => {
+            if (context?.previous) queryClient.setQueryData(configsQueryKey, context.previous);
+            console.error(`${SCOPE} - toggle failed`, err);
+            toast.error("Falha ao atualizar configuração");
+        },
+        onSettled: () => queryClient.invalidateQueries({ queryKey: configsQueryKey, exact: true }),
+    });
 
-    const confirmDelete = useCallback(async () => {
-        const id = pendingDeleteId;
-        if (id == null) return;
-        try {
-            await deleteConfigEstorno(id);
-            setConfigs((cur) => cur.filter((c) => c.id !== id));
+    const deleteMutation = useMutation({
+        mutationFn: (id: number) => deleteConfigEstorno(id),
+        onSuccess: (_res, id) => {
+            queryClient.setQueryData<EstornoConfig[]>(configsQueryKey, (cur) => (cur ?? []).filter((c) => c.id !== id));
             toast.success(MSG_REMOVED);
-        } catch (err) {
-            // eslint-disable-next-line no-console
+        },
+        onError: (err) => {
             console.error(`${SCOPE} - delete failed`, err);
-            toast.error('Falha ao remover configuração');
-        } finally {
+            toast.error("Falha ao remover configuração");
+        },
+        onSettled: () => {
             setDeleteDialogOpen(false);
             setPendingDeleteId(null);
-        }
-    }, [pendingDeleteId]);
+            queryClient.invalidateQueries({ queryKey: configsQueryKey, exact: true });
+        },
+    });
 
-    const handleEdit = useCallback((id: number) => navigate(`/configs/estorno/${id}`), [navigate]);
+    const requestDelete = (id: number) => {
+        setPendingDeleteId(id);
+        setDeleteDialogOpen(true);
+    };
+
+    const handleEdit = (id: number) => navigate(`/configs/estorno/${id}`);
+
+    const loading = configsQuery.isLoading || basesQuery.isLoading || columnsLoading;
 
     return (
         <PageSkeletonWrapper loading={loading}>
@@ -219,6 +175,8 @@ const ConfigEstorno: FC = () => {
                         <div className="space-y-2">
                             {loading ? (
                                 <div className="text-sm text-muted-foreground">Carregando...</div>
+                            ) : configs.length === 0 ? (
+                                <div className="text-sm text-muted-foreground">Nenhuma configuração cadastrada.</div>
                             ) : (
                                 configs.map((config) => (
                                     <EstornoRow
@@ -226,7 +184,7 @@ const ConfigEstorno: FC = () => {
                                         config={config}
                                         baseLabel={config.base_id ? basesMap[Number(config.base_id)] : undefined}
                                         columnsByBase={columnsByBase}
-                                        onToggleActive={toggleActive}
+                                        onToggleActive={(c) => toggleMutation.mutate(c)}
                                         onEdit={handleEdit}
                                         onRequestDelete={requestDelete}
                                     />
@@ -236,27 +194,18 @@ const ConfigEstorno: FC = () => {
                     </CardContent>
                 </Card>
 
-                <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-                    <AlertDialogContent>
-                        <AlertDialogHeader>
-                            <AlertDialogTitle>Confirmação de Exclusão</AlertDialogTitle>
-                            <AlertDialogDescription>
-                                Deseja realmente deletar esta configuração? Esta ação não pode ser desfeita.
-                            </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                            <AlertDialogCancel
-                                onClick={() => {
-                                    setDeleteDialogOpen(false);
-                                    setPendingDeleteId(null);
-                                }}
-                            >
-                                Cancelar
-                            </AlertDialogCancel>
-                            <AlertDialogAction onClick={confirmDelete}>Excluir</AlertDialogAction>
-                        </AlertDialogFooter>
-                    </AlertDialogContent>
-                </AlertDialog>
+                <ConfirmDeleteDialog
+                    open={deleteDialogOpen}
+                    onOpenChange={(open) => {
+                        setDeleteDialogOpen(open);
+                        if (!open) setPendingDeleteId(null);
+                    }}
+                    onConfirm={() => {
+                        if (pendingDeleteId != null) deleteMutation.mutate(pendingDeleteId);
+                    }}
+                    deleting={deleteMutation.isPending}
+                    description="Deseja realmente deletar esta configuração? Esta ação não pode ser desfeita."
+                />
             </div>
         </PageSkeletonWrapper>
     );

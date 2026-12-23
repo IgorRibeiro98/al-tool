@@ -2,11 +2,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Plus, Pencil, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { FC } from "react";
 import PageSkeletonWrapper from "@/components/PageSkeletonWrapper";
-import * as React from 'react';
+import ConfirmDeleteDialog from "@/components/ConfirmDeleteDialog";
 import { useForm } from 'react-hook-form';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
     fetchBaseSubtypes,
     createBaseSubtype,
@@ -47,10 +48,19 @@ const SubtypeRow: FC<{
 
 const ConfigSubtypes: FC = () => {
     const navigate = useNavigate();
+    const queryClient = useQueryClient();
 
-    const [items, setItems] = useState<SubtypeItem[]>([]);
-    const [loading, setLoading] = useState(true);
+    const subtypesQuery = useQuery<SubtypeItem[]>({
+        queryKey: ['baseSubtypes'],
+        queryFn: async () => {
+            const res = await fetchBaseSubtypes();
+            return res.data?.data ?? [];
+        },
+    });
+    const items = useMemo(() => subtypesQuery.data ?? [], [subtypesQuery.data]);
+
     const [deletePending, setDeletePending] = useState<number | null>(null);
+    const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
     // dialog/form state
     const [dialogOpen, setDialogOpen] = useState(false);
@@ -59,25 +69,6 @@ const ConfigSubtypes: FC = () => {
     const form = useForm<{ name: string }>({
         defaultValues: { name: '' },
     });
-
-    const load = useCallback(async () => {
-        setLoading(true);
-        try {
-            const res = await fetchBaseSubtypes();
-            const rows = res.data?.data ?? [];
-            setItems(rows as SubtypeItem[]);
-        } catch (err) {
-            // eslint-disable-next-line no-console
-            console.error(`${SCOPE} - failed to load`, err);
-            toast.error('Falha ao carregar subtipos');
-        } finally {
-            setLoading(false);
-        }
-    }, []);
-
-    useEffect(() => {
-        load();
-    }, [load]);
 
     const openCreateDialog = useCallback(() => {
         setEditing(null);
@@ -91,47 +82,42 @@ const ConfigSubtypes: FC = () => {
         setDialogOpen(true);
     }, [form]);
 
-    const handleSubmit = useCallback(async (values: { name: string }) => {
-        try {
-            if (editing) {
-                const resp = await updateBaseSubtype(editing.id, values);
-                const updated = resp.data?.data;
-                if (updated) setItems((cur) => cur.map((c) => (c.id === updated.id ? updated : c)));
-                toast.success('Subtipo atualizado');
-            } else {
-                const resp = await createBaseSubtype(values);
-                const created = resp.data?.data;
-                if (created) setItems((cur) => [created, ...cur]);
-                toast.success('Subtipo criado');
-            }
+    const saveMutation = useMutation({
+        mutationFn: (values: { name: string }) => (editing ? updateBaseSubtype(editing.id, values) : createBaseSubtype(values)),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['baseSubtypes'] });
+            toast.success(editing ? 'Subtipo atualizado' : 'Subtipo criado');
             setDialogOpen(false);
-        } catch (err) {
-            // eslint-disable-next-line no-console
+        },
+        onError: (err) => {
             console.error(`${SCOPE} - save failed`, err);
             toast.error('Falha ao salvar subtipo');
-        }
-    }, [editing]);
+        },
+    });
 
-    const requestDelete = useCallback((id: number) => setDeletePending(id), []);
-
-    const confirmDelete = useCallback(async () => {
-        const id = deletePending;
-        if (!id) return;
-        try {
-            await deleteBaseSubtype(id);
-            setItems((cur) => cur.filter((c) => c.id !== id));
+    const deleteMutation = useMutation({
+        mutationFn: (id: number) => deleteBaseSubtype(id),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['baseSubtypes'] });
             toast.success('Subtipo removido');
-        } catch (err) {
-            // eslint-disable-next-line no-console
+        },
+        onError: (err) => {
             console.error(`${SCOPE} - delete failed`, err);
             toast.error('Falha ao remover subtipo');
-        } finally {
+        },
+        onSettled: () => {
+            setDeleteDialogOpen(false);
             setDeletePending(null);
-        }
-    }, [deletePending]);
+        },
+    });
+
+    const requestDelete = useCallback((id: number) => {
+        setDeletePending(id);
+        setDeleteDialogOpen(true);
+    }, []);
 
     return (
-        <PageSkeletonWrapper loading={loading}>
+        <PageSkeletonWrapper loading={subtypesQuery.isLoading}>
             <div className="space-y-6">
                 <div className="flex items-center justify-between">
                     <div>
@@ -152,25 +138,33 @@ const ConfigSubtypes: FC = () => {
                     </CardHeader>
                     <CardContent>
                         <div className="space-y-2">
-                            {items.map((it) => (
-                                <SubtypeRow key={it.id} item={it} onEdit={openEditDialog} onRequestDelete={requestDelete} />
-                            ))}
-                            {!items.length && !loading && <div className="text-sm text-muted-foreground">Nenhum subtipo cadastrado</div>}
+                            {subtypesQuery.isError ? (
+                                <div className="text-sm text-muted-foreground">Falha ao carregar subtipos</div>
+                            ) : (
+                                <>
+                                    {items.map((it) => (
+                                        <SubtypeRow key={it.id} item={it} onEdit={openEditDialog} onRequestDelete={requestDelete} />
+                                    ))}
+                                    {!items.length && <div className="text-sm text-muted-foreground">Nenhum subtipo cadastrado</div>}
+                                </>
+                            )}
                         </div>
                     </CardContent>
                 </Card>
 
-                {deletePending ? (
-                    <div className="fixed inset-0 flex items-end md:items-center justify-center p-4 pointer-events-none">
-                        <div className="pointer-events-auto bg-background p-4 rounded shadow">
-                            <p>Confirma exclusão do subtipo?</p>
-                            <div className="flex gap-2 mt-2">
-                                <Button variant="outline" onClick={() => setDeletePending(null)}>Cancelar</Button>
-                                <Button onClick={confirmDelete}>Confirmar</Button>
-                            </div>
-                        </div>
-                    </div>
-                ) : null}
+                <ConfirmDeleteDialog
+                    open={deleteDialogOpen}
+                    onOpenChange={(open) => {
+                        setDeleteDialogOpen(open);
+                        if (!open) setDeletePending(null);
+                    }}
+                    onConfirm={() => {
+                        if (deletePending != null) deleteMutation.mutate(deletePending);
+                    }}
+                    deleting={deleteMutation.isPending}
+                    description="Deseja realmente deletar este subtipo? Esta ação não pode ser desfeita."
+                />
+
                 {/* Create/Edit dialog */}
                 <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
                     <DialogContent>
@@ -180,7 +174,7 @@ const ConfigSubtypes: FC = () => {
 
                         <Form {...form}>{/* react-hook-form provider */}
                             <form
-                                onSubmit={form.handleSubmit((values) => handleSubmit(values))}
+                                onSubmit={form.handleSubmit((values) => saveMutation.mutate(values))}
                                 className="space-y-4"
                             >
                                 <FormItem>
@@ -188,14 +182,15 @@ const ConfigSubtypes: FC = () => {
                                     <FormControl>
                                         <Input {...form.register('name', { required: true })} placeholder="Nome do subtipo" />
                                     </FormControl>
+                                    {form.formState.errors.name && (
+                                        <p className="text-sm font-medium text-destructive">Nome é obrigatório</p>
+                                    )}
                                 </FormItem>
-
-                                                {/* 'tipo' removed — subtypes are independent */}
 
                                 <DialogFooter>
                                     <div className="flex gap-2">
                                         <Button variant="outline" type="button" onClick={() => setDialogOpen(false)}>Cancelar</Button>
-                                        <Button type="submit">Salvar</Button>
+                                        <Button type="submit" disabled={saveMutation.isPending}>{saveMutation.isPending ? 'Salvando...' : 'Salvar'}</Button>
                                     </div>
                                 </DialogFooter>
                             </form>

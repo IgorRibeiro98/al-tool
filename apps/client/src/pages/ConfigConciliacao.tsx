@@ -3,32 +3,24 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Plus, Pencil, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { FC } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import PageSkeletonWrapper from "@/components/PageSkeletonWrapper";
+import ConfirmDeleteDialog from "@/components/ConfirmDeleteDialog";
 import {
     fetchConfigsConciliacao,
     deleteConfigConciliacao,
 } from "@/services/configsService";
-import { fetchBases } from "@/services/baseService";
+import { useBasesQuery } from "@/hooks/useBases";
+import { buildBasesMap } from "@/lib/columns";
 import { toast } from "sonner";
-import {
-    AlertDialog,
-    AlertDialogContent,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogAction,
-    AlertDialogCancel,
-} from "@/components/ui/alert-dialog";
 
 const SCOPE = "ConfigConciliacao";
 const MSG_LOAD_FAILED = "Falha ao carregar configurações";
-const MSG_UPDATED = "Configuração atualizada";
 const MSG_REMOVED = "Configuração removida";
 
-type ConciliacaoConfig = {
+type ConciliacaoConfigItem = {
     id: number;
     nome?: string | null;
     base_contabil_id?: number | null;
@@ -38,14 +30,6 @@ type ConciliacaoConfig = {
     chaves_contabil?: Record<string, unknown> | string[] | null;
     chaves_fiscal?: Record<string, unknown> | string[] | null;
 };
-
-type BaseItem = { id: number; nome?: string | null };
-
-const buildBasesMap = (bases: BaseItem[]) =>
-    bases.reduce<Record<number, string>>((acc, b) => {
-        if (b?.id != null) acc[b.id] = b.nome ?? String(b.id);
-        return acc;
-    }, {});
 
 const renderKeyBadges = (keys?: Record<string, unknown> | string[] | null) => {
     if (!keys) return null;
@@ -64,7 +48,7 @@ const renderKeyBadges = (keys?: Record<string, unknown> | string[] | null) => {
 };
 
 const ConfigCard: FC<{
-    config: ConciliacaoConfig;
+    config: ConciliacaoConfigItem;
     baseLabelMap: Record<number, string>;
     onEdit: (id: number) => void;
     onRequestDelete: (id: number) => void;
@@ -113,49 +97,38 @@ const ConfigCard: FC<{
 
 const ConfigConciliacao: FC = () => {
     const navigate = useNavigate();
+    const queryClient = useQueryClient();
 
-    const [configs, setConfigs] = useState<ConciliacaoConfig[]>([]);
-    const [basesMap, setBasesMap] = useState<Record<number, string>>({});
-    const [loading, setLoading] = useState(true);
+    const configsQuery = useQuery<ConciliacaoConfigItem[]>({
+        queryKey: ['configsConciliacao'],
+        queryFn: async () => {
+            const res = await fetchConfigsConciliacao();
+            return res.data ?? [];
+        },
+    });
+    const configs = useMemo(() => configsQuery.data ?? [], [configsQuery.data]);
+
+    const basesQuery = useBasesQuery();
+    const basesMap = useMemo(() => buildBasesMap(basesQuery.data ?? []), [basesQuery.data]);
+
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
     const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
 
-    const loadAll = useCallback(async () => {
-        setLoading(true);
-        try {
-            const [cfgResp, basesResp] = await Promise.all([fetchConfigsConciliacao(), fetchBases()]);
-            const cfgs: ConciliacaoConfig[] = cfgResp.data ?? [];
-            setConfigs(cfgs);
-            const bases: BaseItem[] = basesResp.data?.data ?? [];
-            setBasesMap(buildBasesMap(bases));
-        } catch (err) {
-            // eslint-disable-next-line no-console
-            console.error(`${SCOPE} - failed to load configuracoes`, err);
-            toast.error(MSG_LOAD_FAILED);
-        } finally {
-            setLoading(false);
-        }
-    }, []);
-
-    useEffect(() => {
-        loadAll();
-    }, [loadAll]);
-
-    const handleDelete = useCallback(async (id: number | null) => {
-        if (id == null) return;
-        try {
-            await deleteConfigConciliacao(id);
-            setConfigs((cur) => cur.filter((c) => c.id !== id));
+    const deleteMutation = useMutation({
+        mutationFn: (id: number) => deleteConfigConciliacao(id),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['configsConciliacao'] });
             toast.success(MSG_REMOVED);
-        } catch (err) {
-            // eslint-disable-next-line no-console
+        },
+        onError: (err) => {
             console.error(`${SCOPE} - delete failed`, err);
             toast.error('Falha ao remover configuração');
-        } finally {
+        },
+        onSettled: () => {
             setDeleteDialogOpen(false);
             setPendingDeleteId(null);
-        }
-    }, []);
+        },
+    });
 
     const requestDelete = useCallback((id: number) => {
         setPendingDeleteId(id);
@@ -164,10 +137,8 @@ const ConfigConciliacao: FC = () => {
 
     const handleEdit = useCallback((id: number) => navigate(`/configs/conciliacao/${id}`), [navigate]);
 
-    const visibleList = useMemo(() => configs || [], [configs]);
-
     return (
-        <PageSkeletonWrapper loading={loading}>
+        <PageSkeletonWrapper loading={configsQuery.isLoading || basesQuery.isLoading}>
             <div className="space-y-6">
                 <div className="flex items-center justify-between">
                     <div>
@@ -186,10 +157,12 @@ const ConfigConciliacao: FC = () => {
                     </CardHeader>
                     <CardContent>
                         <div className="space-y-4">
-                            {loading ? (
-                                <div className="text-sm text-muted-foreground">Carregando...</div>
+                            {configsQuery.isError ? (
+                                <div className="text-sm text-muted-foreground">{MSG_LOAD_FAILED}</div>
+                            ) : configs.length === 0 ? (
+                                <div className="text-sm text-muted-foreground">Nenhuma configuração cadastrada.</div>
                             ) : (
-                                visibleList.map((config) => (
+                                configs.map((config) => (
                                     <ConfigCard
                                         key={config.id}
                                         config={config}
@@ -203,27 +176,18 @@ const ConfigConciliacao: FC = () => {
                     </CardContent>
                 </Card>
 
-                <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-                    <AlertDialogContent>
-                        <AlertDialogHeader>
-                            <AlertDialogTitle>Confirmação de Exclusão</AlertDialogTitle>
-                            <AlertDialogDescription>
-                                Deseja realmente deletar esta configuração? Esta ação não pode ser desfeita.
-                            </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                            <AlertDialogCancel
-                                onClick={() => {
-                                    setDeleteDialogOpen(false);
-                                    setPendingDeleteId(null);
-                                }}
-                            >
-                                Cancelar
-                            </AlertDialogCancel>
-                            <AlertDialogAction onClick={() => handleDelete(pendingDeleteId)}>Excluir</AlertDialogAction>
-                        </AlertDialogFooter>
-                    </AlertDialogContent>
-                </AlertDialog>
+                <ConfirmDeleteDialog
+                    open={deleteDialogOpen}
+                    onOpenChange={(open) => {
+                        setDeleteDialogOpen(open);
+                        if (!open) setPendingDeleteId(null);
+                    }}
+                    onConfirm={() => {
+                        if (pendingDeleteId != null) deleteMutation.mutate(pendingDeleteId);
+                    }}
+                    deleting={deleteMutation.isPending}
+                    description="Deseja realmente deletar esta configuração? Esta ação não pode ser desfeita."
+                />
             </div>
         </PageSkeletonWrapper>
     );
