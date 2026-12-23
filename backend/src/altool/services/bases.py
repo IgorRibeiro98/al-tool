@@ -18,6 +18,7 @@ from ..domain.avisos import ALERTA, INFO, Aviso, numero
 from ..engine.ingest import IngestSpec, ResultadoIngestao, ingest
 from ..engine.sql_valores import usa_ponto_milhar, valor_sql
 from ..metadata.store import MetadataStore
+from . import versoes
 from .avisos import AvisosService
 from .jobs import enqueue_ingest, latest_ingest_job_for_base
 
@@ -160,8 +161,9 @@ class BasesService:
             header_row=int(base["header_linha_inicial"] or 1),
             start_col=int(base["header_coluna_inicial"] or 1),
         )
-        table = f"base_{base_id}"
+        # Tabela nova a cada importação: a anterior pode ser de uma conciliação já feita.
         with self._data.use() as con:
+            table = versoes.proxima_tabela(con, base_id)
             lido = ingest(con, path, table, spec)
         with self._store.tx() as con:
             con.execute("DELETE FROM base_columns WHERE base_id = ?", (base_id,))
@@ -176,6 +178,7 @@ class BasesService:
                 "updated_at=datetime('now') WHERE id=?",
                 (table, base_id),
             )
+        versoes.limpar(self._store, self._data, base_id)
         self._avisos.registrar("base", base_id, _avisos_da_leitura(lido))
 
     # ------------------------------------------------------------------ patch
@@ -330,16 +333,13 @@ class BasesService:
     # ------------------------------------------------------------------ delete
     def delete_base(self, base_id: int) -> dict[str, Any]:
         row = self._store.query_one(
-            "SELECT tabela_sqlite, arquivo_caminho FROM bases WHERE id = ?", (base_id,)
+            "SELECT arquivo_caminho FROM bases WHERE id = ?", (base_id,)
         )
-        table = row["tabela_sqlite"] if row else None
-        if table:
-            with self._data.use() as con:
-                con.execute(f'DROP TABLE IF EXISTS "{table}"')
         with self._store.tx() as con:
             con.execute("DELETE FROM base_columns WHERE base_id = ?", (base_id,))
             con.execute("DELETE FROM ingest_jobs WHERE base_id = ?", (base_id,))
             con.execute("DELETE FROM bases WHERE id = ?", (base_id,))
+        versoes.limpar(self._store, self._data, base_id)
         if row:
             _delete_upload(row["arquivo_caminho"])
         self._avisos.apagar("base", base_id)

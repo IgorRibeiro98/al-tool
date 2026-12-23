@@ -285,6 +285,7 @@ _SCHEMA: tuple[str, ...] = (
 # altera tabela existente. Cada uma roda em try/except (ignora "duplicate column").
 _MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE export_jobs ADD COLUMN sheets TEXT",
+    "ALTER TABLE jobs_conciliacao ADD COLUMN fotografia TEXT",
 )
 
 

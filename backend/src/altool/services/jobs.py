@@ -68,6 +68,26 @@ def process_pending_once(store: MetadataStore, table: str, process: JobProcessor
     return True
 
 
+INTERROMPIDO = "Interrompido: o aplicativo foi fechado durante a execução. Rode novamente."
+_FILAS = ("ingest_jobs", "jobs_conciliacao", "export_jobs", "atribuicao_runs",
+          "atribuicao_export_jobs", "derived_column_jobs")
+
+
+def recuperar_interrompidos(store: MetadataStore) -> int:
+    """Ao abrir o app, nada pode estar em execução: o que ficou RUNNING foi interrompido."""
+    n = 0
+    with store.tx() as con:
+        for fila in _FILAS:
+            n += con.execute(
+                f"UPDATE {fila} SET status='FAILED', erro=?, updated_at=datetime('now') "
+                "WHERE status='RUNNING'", (INTERROMPIDO,)).rowcount
+        for dono in ("jobs_conciliacao", "atribuicao_runs"):
+            con.execute(
+                f"UPDATE {dono} SET export_status='FAILED', export_progress=NULL "
+                "WHERE export_status NOT IN ('PENDING', 'READY', 'DONE', 'FAILED')")
+    return n
+
+
 # --------------------------------------------------------------- ingest (wrappers)
 
 def enqueue_ingest(store: MetadataStore, base_id: int) -> int:

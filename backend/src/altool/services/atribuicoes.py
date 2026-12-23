@@ -17,6 +17,7 @@ from ..engine.atribuicao import AtribKey, AtribuicaoConfig, aplicar_no_destino, 
 from ..engine.data_store import DuckDBStore
 from ..engine.export import export_resultado_xlsx
 from ..metadata.store import MetadataStore
+from . import versoes
 from .avisos import AvisosService
 from .keys import KeysService
 
@@ -122,6 +123,7 @@ class AtribuicaoService:
             atribuir(con, config, table_origem=origem_table, table_destino=destino_table,
                      result=result_table)
             if run["update_original_base"]:
+                destino_table = versoes.tabela_para_alterar(self._store, con, int(destino_id))
                 aplicar_no_destino(con, selected, table_destino=destino_table, result=result_table)
         if run["update_original_base"]:
             self._register_columns(int(destino_id), selected)

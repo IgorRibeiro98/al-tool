@@ -23,7 +23,7 @@ from ..services.avisos import AvisosService
 from ..services.bases import BasesService
 from ..services.conciliacoes import ConciliacaoService
 from ..services.configs import ConfigsService
-from ..services.jobs import JobWorker
+from ..services.jobs import JobWorker, recuperar_interrompidos
 from ..services.keys import KeysService
 from ..services.licensing import LicensingService
 from ..services.maintenance import MaintenanceService
@@ -40,6 +40,7 @@ from .routers.maintenance import router as maintenance_router
 def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = None) -> FastAPI:
     store = store or default_store()
     store.bootstrap()
+    recuperar_interrompidos(store)
     data = data or default_data_store()
 
     bases = BasesService(store, data)

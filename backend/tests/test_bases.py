@@ -56,7 +56,7 @@ def test_ingest_via_job_popula_colunas_e_preview() -> None:
     # base agora READY com rowCount
     base = svc.get_base(bid)
     assert base["conversion_status"] == "READY"
-    assert base["tabela_sqlite"] == f"base_{bid}"
+    assert base["tabela_sqlite"] == f"base_{bid}_v1"
     assert base["rowCount"] == 3
     assert base["ingest_status"] == "DONE"
 
@@ -96,7 +96,7 @@ def test_delete_remove_base_e_tabela() -> None:
     assert svc.get_base(bid) is None
     with data.use() as con:
         exists = con.execute(
-            "SELECT 1 FROM information_schema.tables WHERE table_name = ?", (f"base_{bid}",)
+            "SELECT 1 FROM information_schema.tables WHERE table_name = ?", (f"base_{bid}_v1",)
         ).fetchone()
     assert exists is None
 

@@ -16,6 +16,7 @@ from typing import Any
 import re
 import unicodedata
 
+from ..domain.avisos import ALERTA, Aviso
 from ..engine.conciliacao import KeyDef
 from ..engine.data_store import DuckDBStore
 from ..engine.export_combined import (
@@ -27,6 +28,7 @@ from ..engine.export_combined import (
 from ..engine.pipeline import CancelamentoConfig, EstornoConfig, run_conciliacao
 from ..engine.qualidade import avisos_do_resultado
 from ..metadata.store import MetadataStore
+from . import versoes
 from .avisos import AvisosService
 from .configs import ConfigsService
 
@@ -70,56 +72,31 @@ class ConciliacaoService:
                  _int_or_none(body.get("baseFiscalId"))),
             )
             jid = int(cur.lastrowid or 0)
-        return self._job(jid)  # type: ignore[return-value]
+        return _publico(self._job(jid) or {})
 
     # ------------------------------------------------------------------ process
     def process(self, job: Any) -> None:
         job_id = int(job["id"])
-        config = self._configs.get_conciliacao(int(job["config_conciliacao_id"]))
-        if config is None:
-            raise ValueError("config de conciliação não encontrada")
+        foto = self._fotografar(job)
+        with self._store.tx() as con:
+            con.execute(f"UPDATE {TABLE} SET fotografia=? WHERE id=?",
+                        (json.dumps(foto, ensure_ascii=False), job_id))
 
-        base_a_id = job["base_contabil_id_override"] or config["base_contabil_id"]
-        base_b_id = job["base_fiscal_id_override"] or config["base_fiscal_id"]
-        table_a = self._base_table(base_a_id)
-        table_b = self._base_table(base_b_id)
-
-        keys = _build_keys(
-            config["chaves_contabil"], config["chaves_fiscal"],
-            self._monetarias(base_a_id), self._monetarias(base_b_id))
-        if not keys:
-            raise ValueError("config sem chaves")
-
-        estorno = None
-        if job["config_estorno_id"]:
-            e = self._configs.get_estorno(int(job["config_estorno_id"]))
-            if e:
-                estorno = EstornoConfig(
-                    col_a=e["coluna_a"], col_b=e["coluna_b"], col_soma=e["coluna_soma"],
-                    limite_zero=float(e["limite_zero"] or 0),
-                )
-        cancelamento = None
-        if job["config_cancelamento_id"]:
-            c = self._configs.get_cancelamento(int(job["config_cancelamento_id"]))
-            if c:
-                cancelamento = CancelamentoConfig(
-                    coluna=c["coluna_indicador"], valor_cancelado=c["valor_cancelado"],
-                )
-
+        e, c = foto["estorno"], foto["cancelamento"]
         result_table = f"conciliacao_result_{job_id}"
         with self._data.use() as con:
             run_conciliacao(
-                con, keys,
-                value_col_a=config["coluna_conciliacao_contabil"],
-                value_col_b=config["coluna_conciliacao_fiscal"],
-                inverter=config["inverter_sinal_fiscal"],
-                limite=float(config["limite_diferenca_imaterial"] or 0),
-                estorno=estorno, cancelamento=cancelamento,
-                table_a=table_a, table_b=table_b, result=result_table,
+                con,
+                [KeyDef(k["id"], k["a"], k["b"], k["valores"]) for k in foto["chaves"]],
+                value_col_a=foto["valor_a"], value_col_b=foto["valor_b"],
+                inverter=foto["inverter"], limite=foto["limite"],
+                estorno=EstornoConfig(**e) if e else None,
+                cancelamento=CancelamentoConfig(**c) if c else None,
+                table_a=foto["base_a"]["tabela"], table_b=foto["base_b"]["tabela"],
+                result=result_table,
             )
             avisos = avisos_do_resultado(
-                con, result_table, value_col_a=config["coluna_conciliacao_contabil"],
-                value_col_b=config["coluna_conciliacao_fiscal"])
+                con, result_table, value_col_a=foto["valor_a"], value_col_b=foto["valor_b"])
         self._avisos.registrar("conciliacao", job_id, avisos)
         with self._store.tx() as con:
             con.execute(
@@ -127,6 +104,38 @@ class ConciliacaoService:
                 "result_table_name=?, updated_at=datetime('now') WHERE id=?",
                 (result_table, job_id),
             )
+
+    def _fotografar(self, job: Any) -> dict[str, Any]:
+        """Tudo o que a conciliação usa. O export lê daqui: mudar a base ou a configuração
+        depois não altera um job já feito."""
+        config = self._configs.get_conciliacao(int(job["config_conciliacao_id"]))
+        if config is None:
+            raise ValueError("config de conciliação não encontrada")
+        base_a_id = job["base_contabil_id_override"] or config["base_contabil_id"]
+        base_b_id = job["base_fiscal_id_override"] or config["base_fiscal_id"]
+        base_a, base_b = self._foto_base(base_a_id), self._foto_base(base_b_id)
+
+        chaves = _chaves(config["chaves_contabil"], config["chaves_fiscal"], base_a, base_b)
+        if not chaves:
+            raise ValueError("config sem chaves")
+        e = (self._configs.get_estorno(int(job["config_estorno_id"]))
+             if job["config_estorno_id"] else None)
+        c = (self._configs.get_cancelamento(int(job["config_cancelamento_id"]))
+             if job["config_cancelamento_id"] else None)
+        return {
+            "base_a": base_a, "base_b": base_b, "chaves": chaves,
+            "valor_a": config["coluna_conciliacao_contabil"],
+            "valor_b": config["coluna_conciliacao_fiscal"],
+            "inverter": bool(config["inverter_sinal_fiscal"]),
+            "limite": float(config["limite_diferenca_imaterial"] or 0),
+            "estorno": e and {
+                "col_a": e["coluna_a"], "col_b": e["coluna_b"], "col_soma": e["coluna_soma"],
+                "limite_zero": float(e["limite_zero"] or 0)},
+            "cancelamento": c and {
+                "coluna": c["coluna_indicador"], "valor_cancelado": c["valor_cancelado"]},
+            "mapeamentos": self._mapping_pairs(
+                job["config_mapeamento_id"], base_a_id, base_b_id),
+        }
 
     # ------------------------------------------------------------------ read
     def list_jobs(self, *, page: int = 1, page_size: int = 20, status: str | None = None) -> dict:
@@ -142,14 +151,14 @@ class ConciliacaoService:
         return {
             "page": page, "pageSize": page_size, "total": total,
             "totalPages": ceil(total / page_size) if page_size else 0,
-            "data": [dict(r) for r in rows],
+            "data": [_publico(dict(r)) for r in rows],
         }
 
     def get_with_metrics(self, job_id: int) -> dict[str, Any] | None:
         job = self._job(job_id)
         if job is None:
             return None
-        return {"job": job, "metrics": self._metrics(job)}
+        return {"job": _publico(job), "metrics": self._metrics(job)}
 
     def resultado(
         self, job_id: int, *, page: int = 1, page_size: int = 50,
@@ -223,16 +232,17 @@ class ConciliacaoService:
         job = self._job(job_id)
         if job is None:
             raise ValueError("job de conciliação não encontrado")
-        config = self._configs.get_conciliacao(int(job["config_conciliacao_id"]))
-        if config is None:
-            raise ValueError("config de conciliação não encontrada")
-
-        base_a_id = job["base_contabil_id_override"] or config["base_contabil_id"]
-        base_b_id = job["base_fiscal_id_override"] or config["base_fiscal_id"]
-        meta_a = self._sheet_meta(base_a_id)
-        meta_b = self._sheet_meta(base_b_id)
-        key_ids = list(config["chaves_contabil"].keys())
-        mapping_pairs = self._mapping_pairs(job.get("config_mapeamento_id"), base_a_id, base_b_id)
+        if job.get("fotografia"):
+            foto = json.loads(job["fotografia"])
+        else:  # job de versão anterior do app: só resta a configuração atual
+            foto = self._fotografar(job)
+            self._avisos.registrar("conciliacao", job_id, [Aviso(
+                "JOB_SEM_FOTOGRAFIA", ALERTA,
+                "Conciliação feita em versão anterior do app: o arquivo usa a base e a "
+                "configuração de hoje. Se elas mudaram, rode a conciliação de novo.", 1)])
+        meta_a, meta_b = self._sheet_meta(foto["base_a"]), self._sheet_meta(foto["base_b"])
+        key_ids = [k["id"] for k in foto["chaves"]]
+        mapping_pairs = [(a, b) for a, b in foto["mapeamentos"]]
 
         table = job.get("result_table_name") or f"conciliacao_result_{job_id}"
         out_path = _export_dir() / f"{_safe_filename(job.get('nome'), job_id)}.zip"
@@ -288,6 +298,10 @@ class ConciliacaoService:
         with self._store.tx() as con:
             con.execute(f"DELETE FROM {TABLE} WHERE id = ?", (job_id,))
         self._avisos.apagar("conciliacao", job_id)
+        if job and job.get("fotografia"):
+            foto = json.loads(job["fotografia"])
+            for lado in ("base_a", "base_b"):
+                versoes.limpar(self._store, self._data, foto[lado]["id"])
         return {"success": True}
 
     # ------------------------------------------------------------------ helpers
@@ -303,29 +317,31 @@ class ConciliacaoService:
             raise ValueError(f"base {base_id} não ingerida")
         return str(row["tabela_sqlite"])
 
-    def _monetarias(self, base_id: object) -> set[str]:
-        rows = self._store.query_all(
-            "SELECT sqlite_name FROM base_columns WHERE base_id = ? AND is_monetary = 1", (base_id,))
-        return {str(r["sqlite_name"]) for r in rows}
-
-    def _sheet_meta(self, base_id: object) -> BaseSheetMeta:
-        """Monta os metadados de planilha da base: ordem/cabeçalhos/monetário originais."""
-        table = self._base_table(base_id)
+    def _colunas(self, base_id: object) -> list[dict[str, Any]]:
         rows = self._store.query_all(
             "SELECT excel_name, sqlite_name, is_monetary FROM base_columns "
             "WHERE base_id = ? ORDER BY col_index ASC", (base_id,),
         )
-        if not rows:
-            raise ValueError(f"base {base_id} sem metadados de colunas")
-        cols = [
-            SheetColumn(
-                sqlite_name=str(r["sqlite_name"]),
-                header=str(r["excel_name"]) if r["excel_name"] is not None else str(r["sqlite_name"]),
-                is_monetary=bool(r["is_monetary"]),
-            )
+        return [
+            {"nome": str(r["sqlite_name"]), "monetaria": bool(r["is_monetary"]),
+             "titulo": str(r["sqlite_name"] if r["excel_name"] is None else r["excel_name"])}
             for r in rows
         ]
-        return BaseSheetMeta(table=table, columns=cols)
+
+    def _foto_base(self, base_id: Any) -> dict[str, Any]:
+        tabela, colunas = self._base_table(base_id), self._colunas(base_id)
+        if not colunas:
+            raise ValueError(f"base {base_id} sem metadados de colunas")
+        return {"id": int(base_id), "tabela": tabela, "colunas": colunas}
+
+    def _sheet_meta(self, base: dict[str, Any]) -> BaseSheetMeta:
+        """Colunas da fotografia. O formato monetário é o atual, para o usuário poder corrigir."""
+        atuais = {c["nome"]: c["monetaria"] for c in self._colunas(base["id"])}
+        return BaseSheetMeta(table=base["tabela"], columns=[
+            SheetColumn(sqlite_name=c["nome"], header=c["titulo"],
+                        is_monetary=atuais.get(c["nome"], c["monetaria"]))
+            for c in base["colunas"]
+        ])
 
     def _mapping_pairs(
         self, config_mapeamento_id: Any, base_a_id: Any, base_b_id: Any
@@ -367,18 +383,24 @@ class ConciliacaoService:
         return {"totalRows": total, "byStatus": by_status, "byGroup": by_group}
 
 
-def _build_keys(
+def _chaves(
     chaves_a: dict[str, list[str]], chaves_b: dict[str, list[str]],
-    monetarias_a: set[str], monetarias_b: set[str],
-) -> list[KeyDef]:
-    keys: list[KeyDef] = []
-    for kid in chaves_a:
-        cols_a = chaves_a.get(kid) or []
+    base_a: dict[str, Any], base_b: dict[str, Any],
+) -> list[dict[str, Any]]:
+    monetarias_a = {c["nome"] for c in base_a["colunas"] if c["monetaria"]}
+    monetarias_b = {c["nome"] for c in base_b["colunas"] if c["monetaria"]}
+    out = []
+    for kid, cols_a in chaves_a.items():
         cols_b = chaves_b.get(kid) or cols_a
         if cols_a and cols_b:
-            valores = [a in monetarias_a or b in monetarias_b for a, b in zip(cols_a, cols_b)]
-            keys.append(KeyDef(kid, cols_a, cols_b, valores))
-    return keys
+            out.append({"id": kid, "a": cols_a, "b": cols_b, "valores": [
+                a in monetarias_a or b in monetarias_b for a, b in zip(cols_a, cols_b)]})
+    return out
+
+
+def _publico(job: dict[str, Any]) -> dict[str, Any]:
+    """O job como a API devolve: sem a fotografia, que é grande e interna."""
+    return {k: v for k, v in job.items() if k != "fotografia"}
 
 
 def _parse_sheets(export_row: Any) -> list[str] | None:
