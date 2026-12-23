@@ -321,3 +321,84 @@ def test_apagar_so_os_arquivos_libera_nova_exportacao(tmp_path, monkeypatch) -> 
     assert concil.exportar(job["id"])[0] == 202
     assert process_pending_once(store, "export_jobs", concil.process_export) is True
     assert Path(concil.export_status(job["id"])["arquivo_exportado"]).exists()
+
+
+def _pastas_e_zip(tmp_path, monkeypatch):  # type: ignore[no-untyped-def]
+    """Uma conciliação já exportada, com as pastas do app em `tmp_path`."""
+    from altool.services.maintenance import MaintenanceService
+
+    for var in ("UPLOAD_DIR", "EXPORT_DIR", "INGESTS_DIR"):
+        (tmp_path / var).mkdir()
+        monkeypatch.setenv(var, str(tmp_path / var))
+    store, data, bases, _configs, concil, config = _setup(tmp_path)
+    job = concil.create_job({"configConciliacaoId": config["id"]})
+    process_pending_once(store, "jobs_conciliacao", concil.process)
+    concil.exportar(job["id"])
+    process_pending_once(store, "export_jobs", concil.process_export)
+    zip_ = Path(concil.export_status(job["id"])["arquivo_exportado"])
+    return MaintenanceService(store, data), store, bases, concil, job["id"], zip_
+
+
+def _travar(monkeypatch, *nomes: str):  # type: ignore[no-untyped-def]
+    """Faz o sistema recusar apagar esses arquivos, como o Windows com um arquivo aberto."""
+    apagar = Path.unlink
+
+    def unlink(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if self.name in nomes:
+            raise PermissionError(13, "em uso", str(self))
+        return apagar(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+
+def test_limpeza_conta_o_que_nao_conseguiu_apagar(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    svc, _store, _bases, concil, jid, zip_ = _pastas_e_zip(tmp_path, monkeypatch)
+    presa = tmp_path / "UPLOAD_DIR" / "presa.xlsx"
+    solta = tmp_path / "UPLOAD_DIR" / "solta.xlsx"
+    presa.write_text("x")
+    solta.write_text("x")
+    with monkeypatch.context() as m:
+        _travar(m, presa.name, zip_.name)
+        r = svc.cleanup_storage()
+
+    assert (r["deletedUploads"], r["deletedExports"], r["failedFiles"]) == (1, 0, 2)
+    assert presa.exists() and zip_.exists() and not solta.exists()
+    # O ZIP continua no disco: a conciliação não pode esquecer dele.
+    assert concil.export_status(jid)["export_status"] == "READY"
+    assert concil.download_info(jid)["path"] == str(zip_)
+
+    r = svc.cleanup_storage()  # arquivo fechado, nova tentativa
+    assert (r["deletedUploads"], r["deletedExports"], r["failedFiles"]) == (1, 1, 0)
+    assert not presa.exists() and not zip_.exists()
+    assert concil.export_status(jid)["export_status"] is None
+    assert concil.export_status(jid)["arquivo_exportado"] is None
+
+
+def test_limpeza_completa_conta_os_arquivos_que_ficaram(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    svc, _store, bases, concil, _jid, zip_ = _pastas_e_zip(tmp_path, monkeypatch)
+    with monkeypatch.context() as m:
+        _travar(m, zip_.name)
+        r = svc.cleanup()
+
+    assert (r["deletedJobs"], r["deletedBases"], r["failedFiles"]) == (1, 2, 1)
+    assert bases.list_bases()["total"] == 0 and concil.list_jobs()["total"] == 0
+    assert zip_.exists()
+
+    assert svc.cleanup()["failedFiles"] == 0
+    assert not zip_.exists()
+
+
+def test_limpeza_nao_mexe_na_exportacao_em_andamento(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    svc, store, _bases, concil, jid, zip_ = _pastas_e_zip(tmp_path, monkeypatch)
+    # Exportar de novo, escolhendo planilhas: na fila, com o arquivo anterior ainda gravado.
+    assert concil.exportar(jid, ["comparativo"])[0] == 202
+    svc.cleanup_storage()
+    st = concil.export_status(jid)
+    assert (st["export_status"], st["arquivo_exportado"]) == ("PENDING", None)
+
+    svc.cleanup_storage()  # agora sem arquivo nenhum
+    assert concil.export_status(jid)["export_status"] == "PENDING"
+
+    assert process_pending_once(store, "export_jobs", concil.process_export) is True
+    assert concil.export_status(jid)["export_status"] == "READY"
+    assert zip_.exists()

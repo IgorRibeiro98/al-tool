@@ -3,7 +3,7 @@ import { act, render, renderHook, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { ThemeProvider } from "next-themes";
 import { lazy, type ReactNode } from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import { Toaster } from "@/components/ui/sonner";
 import { useLeituraAutomatica } from "@/hooks/usePreferencias";
@@ -87,6 +87,60 @@ it("ao trocar de página, a nova começa do topo", async () => {
     await usuario.click(screen.getByRole("link", { name: "Bases" }));
     expect(screen.getByRole("status")).toHaveTextContent("/bases");
     expect(pagina.scrollTop).toBe(0);
+});
+
+it("o foco começa na página, para o teclado rolar, e o Tab segue para o primeiro controle dela", async () => {
+    const pagina = (nome: string) => <button>{nome}</button>;
+    const usuario = abrir(
+        "/",
+        <>
+            <Route index element={pagina("Nova conciliação")} />
+            <Route path="bases" element={pagina("Importar base")} />
+        </>,
+    );
+    const main = screen.getByRole("main");
+    expect(main).toHaveFocus();
+
+    await usuario.click(screen.getByRole("link", { name: "Bases" }));
+    expect(main).toHaveFocus();
+    await usuario.tab();
+    expect(screen.getByRole("button", { name: "Importar base" })).toHaveFocus();
+
+    screen.getByRole("link", { name: "Conciliações" }).focus();
+    await usuario.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Nova conciliação" })).toBeInTheDocument();
+    expect(main).toHaveFocus();
+});
+
+it("o foco vai para a página também quando se chega por um link de outra e o código ainda está carregando", async () => {
+    let carregar!: () => void;
+    const Bases = lazy(async () => {
+        await new Promise<void>((ok) => (carregar = ok));
+        return { default: () => <h1>Bases</h1> };
+    });
+    const usuario = abrir(
+        "/",
+        <>
+            <Route index element={<Link to="/bases">Importar a primeira base</Link>} />
+            <Route path="bases" element={<Bases />} />
+        </>,
+    );
+    await usuario.click(screen.getByRole("link", { name: "Importar a primeira base" }));
+    await act(async () => carregar());
+    expect(await screen.findByRole("heading", { name: "Bases" })).toBeInTheDocument();
+    expect(screen.getByRole("main")).toHaveFocus();
+});
+
+it("se a página já pôs o foco em um campo dela, ele fica lá", async () => {
+    const usuario = abrir(
+        "/",
+        <>
+            <Route index element={<p>Conciliações</p>} />
+            <Route path="bases" element={<input aria-label="Filtrar por nome" autoFocus />} />
+        </>,
+    );
+    await usuario.click(screen.getByRole("link", { name: "Bases" }));
+    expect(screen.getByRole("textbox", { name: "Filtrar por nome" })).toHaveFocus();
 });
 
 it("NaBarra põe a busca da página na barra, também ao trocar de página, e não deixa nada para trás", async () => {
@@ -249,6 +303,51 @@ it("depois de apagar tudo, o que foi apagado não é buscado de novo", async () 
     await screen.findByText("Bases e conciliações apagadas");
     expect(await screen.findByRole("status", { name: "Carregando página" })).toBeInTheDocument();
     expect(buscarConciliacao).toHaveBeenCalledTimes(1);
+});
+
+it("arquivo que não pôde ser apagado não conta como sucesso, e dá para tentar de novo", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(maintenanceCleanupStorage).mockResolvedValueOnce(resposta({ deletedUploads: 4, failedFiles: 3 }));
+    const { buscar, rotas } = rotasComLista();
+    const { usuario, menu } = await abrirPreferencias("/", rotas);
+    await usuario.click(within(menu).getByRole("menuitem", { name: "Apagar só os arquivos" }));
+    const dialogo = await screen.findByRole("alertdialog");
+    await usuario.click(within(dialogo).getByRole("button", { name: "Apagar só os arquivos" }));
+
+    expect(await within(dialogo).findByRole("alert")).toHaveTextContent(
+        "Não foi possível apagar 3 arquivos. Se estiverem abertos em outro programa, feche e tente de novo.",
+    );
+    expect(screen.queryByText("Arquivos apagados")).not.toBeInTheDocument();
+    await waitFor(() => expect(buscar).toHaveBeenCalledTimes(2));
+
+    await usuario.click(within(dialogo).getByRole("button", { name: "Apagar só os arquivos" }));
+    expect(await screen.findByText("Arquivos apagados")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+});
+
+it("se tudo foi apagado menos um arquivo, o diálogo diz as duas coisas e continua com o foco", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(maintenanceCleanup).mockResolvedValueOnce(resposta({ deletedBases: 2, failedFiles: 1 }));
+    const { usuario, menu } = await abrirPreferencias("/conciliacoes/3");
+    await usuario.click(within(menu).getByRole("menuitem", { name: "Apagar bases e conciliações" }));
+    await usuario.type(await screen.findByRole("textbox"), "APAGAR");
+    const dialogo = screen.getByRole("alertdialog");
+    const focarPagina = vi.spyOn(document.querySelector("main")!, "focus");
+    await usuario.click(within(dialogo).getByRole("button", { name: "Apagar bases e conciliações" }));
+
+    expect(await within(dialogo).findByRole("alert")).toHaveTextContent(
+        "As bases, conciliações e atribuições foram apagadas, mas não foi possível apagar 1 arquivo. " +
+            "Se estiver aberto em outro programa, feche e tente de novo.",
+    );
+    expect(screen.queryByText("Bases e conciliações apagadas")).not.toBeInTheDocument();
+    // A conciliação aberta não existe mais: a página troca por baixo, sem tirar o foco do diálogo.
+    expect(await screen.findByText("/")).toBeInTheDocument();
+    expect(within(dialogo).getByRole("button", { name: "Manter" })).toHaveFocus();
+    expect(focarPagina).not.toHaveBeenCalled();
+
+    await usuario.click(within(dialogo).getByRole("button", { name: "Apagar bases e conciliações" }));
+    expect(await screen.findByText("Bases e conciliações apagadas")).toBeInTheDocument();
+    expect(maintenanceCleanup).toHaveBeenCalledTimes(2);
 });
 
 it.each([

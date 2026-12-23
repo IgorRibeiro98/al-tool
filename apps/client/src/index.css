@@ -133,6 +133,11 @@ All colors MUST be HSL.
         outline: 2px solid hsl(var(--foreground));
         outline-offset: 1px;
     }
+
+    /* Com o mouse, o fundo do item já basta. A marca vem de lib/mouse.ts. */
+    [data-mouse] :is([role^="menuitem"], [role="option"]):focus-visible {
+        outline: none;
+    }
 }
 
 @layer components {

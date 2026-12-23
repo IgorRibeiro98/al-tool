@@ -240,7 +240,7 @@ const Bases = () => {
             if (auto && !autoIngestDisabledByErrorRef.current) {
                 autoIngestDisabledByErrorRef.current = true;
                 setAutoIngestEnabled(false);
-                toast.error('Ingestão automática desativada após falha. Para ligar de novo, vá em Preferências.');
+                toast.error('A opção "Ler arquivos assim que chegam" foi desligada depois de uma falha. Para ligar de novo, vá em Preferências.');
             }
         },
         onSettled: (_data, _error, { id }) => {

@@ -23,19 +23,20 @@ _DATA_TABLES = (
 )
 
 
-def _clear_dir(env_key: str) -> int:
+def _clear_dir(env_key: str) -> tuple[int, int]:
+    """Apaga os arquivos da pasta. Devolve quantos apagou e quantos não conseguiu apagar."""
     d = os.environ.get(env_key)
     if not d or not Path(d).is_dir():
-        return 0
-    n = 0
+        return 0, 0
+    apagados = falhas = 0
     for f in Path(d).iterdir():
         try:
             if f.is_file():
                 f.unlink()
-                n += 1
-        except OSError:
-            pass
-    return n
+                apagados += 1
+        except OSError:  # aberto em outro programa ou sem permissão
+            falhas += 1
+    return apagados, falhas
 
 
 class MaintenanceService:
@@ -44,16 +45,34 @@ class MaintenanceService:
         self._data = data
 
     def cleanup_storage(self) -> dict[str, Any]:
-        deleted = {
-            "deletedUploads": _clear_dir("UPLOAD_DIR"),
-            "deletedIngests": _clear_dir("INGESTS_DIR"),
-            "deletedExports": _clear_dir("EXPORT_DIR"),
+        uploads, uploads_falhos = _clear_dir("UPLOAD_DIR")
+        ingests, ingests_falhos = _clear_dir("INGESTS_DIR")
+        exports, exports_falhos = _clear_dir("EXPORT_DIR")
+        self._esquecer_exportados()
+        return {
+            "deletedUploads": uploads,
+            "deletedIngests": ingests,
+            "deletedExports": exports,
+            "failedFiles": uploads_falhos + ingests_falhos + exports_falhos,
+            "message": "storage cleanup finished",
         }
-        # Os exportados foram junto: sem isto, a tela ofereceria baixar um arquivo que não existe mais.
+
+    def _esquecer_exportados(self) -> None:
+        """Sem isto, a tela ofereceria baixar um arquivo que não existe mais.
+
+        O que continua no disco fica como está, e a exportação na fila ou em andamento segue o seu curso.
+        """
         with self._store.tx() as con:
             for table in ("jobs_conciliacao", "atribuicao_runs"):
-                con.execute(f"UPDATE {table} SET arquivo_exportado=NULL, export_status=NULL")
-        return {**deleted, "message": "storage cleanup finished"}
+                gravados = con.execute(
+                    f"SELECT id, arquivo_exportado FROM {table} WHERE arquivo_exportado IS NOT NULL"
+                ).fetchall()
+                con.executemany(
+                    f"UPDATE {table} SET arquivo_exportado=NULL, export_status=CASE "
+                    "WHEN export_status IN ('READY', 'DONE', 'FAILED') THEN NULL ELSE export_status END "
+                    "WHERE id=?",
+                    [(r["id"],) for r in gravados if not Path(r["arquivo_exportado"]).exists()],
+                )
 
     def _drop_tables(self, prefixes: tuple[str, ...]) -> list[str]:
         with self._data.use() as con:
@@ -70,7 +89,7 @@ class MaintenanceService:
     def cleanup_results(self, ttl_days: int = 7) -> dict[str, Any]:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=ttl_days)).isoformat()
         dropped = self._drop_tables(_RESULT_PREFIXES)
-        deleted_exports = _clear_dir("EXPORT_DIR")
+        deleted_exports, _ = _clear_dir("EXPORT_DIR")
         with self._store.tx() as con:
             updated = con.execute(
                 "UPDATE jobs_conciliacao SET arquivo_exportado=NULL, export_status=NULL"
@@ -97,6 +116,7 @@ class MaintenanceService:
             "deletedUploads": storage["deletedUploads"],
             "deletedIngests": storage["deletedIngests"],
             "deletedExports": storage["deletedExports"],
+            "failedFiles": storage["failedFiles"],
             "droppedTables": dropped_tables,
             "droppedResultTables": dropped_results,
             "deletedBases": deleted["bases"],

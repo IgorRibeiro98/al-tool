@@ -19,10 +19,16 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useLicenca } from "@/hooks/useLicenca";
 import { useLeituraAutomatica } from "@/hooks/usePreferencias";
-import { data } from "@/lib/formato";
+import { data, inteiro } from "@/lib/formato";
 import { maintenanceCleanup, maintenanceCleanupStorage } from "@/services/maintenanceService";
 
-type Limpeza = { acao: string; texto: string; feito: string; apagar: () => Promise<unknown>; digitar?: string };
+type Limpeza = {
+    acao: string;
+    texto: string;
+    feito: string;
+    apagar: () => Promise<{ data: { failedFiles?: number } }>;
+    digitar?: string;
+};
 
 const SO_ARQUIVOS: Limpeza = {
     acao: "Apagar só os arquivos",
@@ -40,6 +46,17 @@ const TUDO: Limpeza = {
     digitar: "APAGAR",
 };
 const LIMPEZAS = [SO_ARQUIVOS, TUDO];
+
+/** A limpeza terminou, mas `n` arquivos continuam no disco. */
+function sobraram(limpeza: Limpeza, n: number) {
+    const inicio =
+        limpeza === TUDO
+            ? "As bases, conciliações e atribuições foram apagadas, mas não foi possível apagar"
+            : "Não foi possível apagar";
+    return n === 1
+        ? `${inicio} 1 arquivo. Se estiver aberto em outro programa, feche e tente de novo.`
+        : `${inicio} ${inteiro(n)} arquivos. Se estiverem abertos em outro programa, feche e tente de novo.`;
+}
 
 /** De uma conciliação, base ou atribuição aberta para a lista dela. Os outros endereços ficam como estão. */
 const listaDoItem = (pathname: string) => pathname.replace(/^\/(?:conciliacoes|(bases|atribuicoes))\/\d+$/, "/$1");
@@ -59,8 +76,9 @@ export function Preferencias() {
 
     const apagar = async (limpeza: Limpeza) => {
         setFalha("");
+        let ficaram: number;
         try {
-            await limpeza.apagar();
+            ficaram = (await limpeza.apagar()).data.failedFiles ?? 0;
         } catch (erro) {
             const motivo = (erro as { response?: { data?: { error?: string } } })?.response?.data?.error;
             setFalha(motivo ? `Não foi possível apagar: ${motivo}` : "Não foi possível apagar. Tente de novo.");
@@ -73,6 +91,11 @@ export function Preferencias() {
         // Sem filtro: a limpeza mexe em todas as listas. Quem sai não busca de novo o item que não existe mais;
         // a lista se atualiza ao abrir.
         void queryClient.invalidateQueries({ refetchType: sai ? "none" : "active" });
+        if (ficaram > 0) {
+            const aviso = sobraram(limpeza, ficaram);
+            setFalha(aviso);
+            throw new Error(aviso); // o diálogo continua aberto, para tentar de novo
+        }
         toast.success(limpeza.feito);
     };
 
