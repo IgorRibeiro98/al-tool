@@ -1,0 +1,107 @@
+# Monta e confere o instalador do AL-Tool para o SO do runner: Windows (.exe) ou
+# Linux (.deb). O PyInstaller não faz cross-compile, então cada SO monta o seu.
+# Usado por build-desktop.yml (teste) e publicar-versao.yml (release).
+name: Montar instalador
+description: Testa o backend, empacota sidecar + client + Electron e confere o resultado
+
+inputs:
+  versao:
+    description: Versão gravada no instalador; vazia usa a do apps/desktop/package.json
+    required: false
+    default: ''
+
+outputs:
+  arquivo:
+    description: Caminho do instalador, a partir da raiz do repositório
+    value: ${{ steps.conferir.outputs.arquivo }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+        cache: pip
+        cache-dependency-path: backend/constraints.txt
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: npm
+
+    - name: Instalar o backend
+      shell: bash
+      run: python -m pip install -e "./backend[dev]" pyinstaller -c backend/constraints.txt
+
+    - name: Testes do backend (os de integração são pulados sem storage/ref)
+      shell: bash
+      working-directory: backend
+      run: python -m pytest
+
+    - name: Empacotar o sidecar
+      shell: bash
+      run: pyinstaller --noconfirm --distpath packaging/dist --workpath packaging/build packaging/altool-sidecar.spec
+
+    - name: Instalar dependências JS
+      shell: bash
+      run: npm ci --no-audit --no-fund
+
+    - name: Montar client e desktop
+      shell: bash
+      run: |
+        npm run client:build
+        npm run desktop:build
+
+    # A versão entra só no pacote (extraMetadata); nenhum arquivo do repositório muda.
+    # "--publish never": quem publica é o fluxo publicar-versao.yml.
+    - name: Gerar o instalador
+      shell: bash
+      env:
+        VERSAO: ${{ inputs.versao }}
+        # Sem certificado: impede o electron-builder de procurar um.
+        CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      run: |
+        set -euo pipefail
+        versao="${VERSAO:-$(node -p "require('./apps/desktop/package.json').version")}"
+        npm --workspace=apps/desktop run dist -- --publish never "-c.extraMetadata.version=$versao"
+        echo "VERSAO_MONTADA=$versao" >> "$GITHUB_ENV"
+
+    - name: Conferir o pacote
+      id: conferir
+      shell: bash
+      run: |
+        set -euo pipefail
+        dist=apps/desktop/dist
+        ls -la "$dist"
+        falta() { echo "::error::Faltou ou não bate no pacote: $1"; exit 1; }
+        if [ "$RUNNER_OS" = "Windows" ]; then
+          arquivo="$dist/AL-Tool-Setup-$VERSAO_MONTADA.exe"
+          recursos="$dist/win-unpacked/resources"
+          sidecar="$recursos/altool-sidecar/altool-sidecar.exe"
+        else
+          arquivo="$dist/al-tool-$VERSAO_MONTADA-amd64.deb"
+          recursos="$dist/linux-unpacked/resources"
+          sidecar="$recursos/altool-sidecar/altool-sidecar"
+        fi
+        test -f "$arquivo" || falta "$arquivo"
+        test -f "$sidecar" || falta "$sidecar"
+        test -f "$recursos/client/dist/index.html" || falta "client/dist/index.html"
+        # O .env guarda segredo e o instalador é público.
+        test ! -e "$recursos/.env" || falta "o pacote não pode levar o .env"
+        if [ "$RUNNER_OS" = "Linux" ]; then
+          test "$(dpkg-deb -f "$arquivo" Version)" = "$VERSAO_MONTADA" || falta "a versão dentro do .deb"
+          # Sem o perfil, o app não abre no Ubuntu 24.04+ (sandbox do Chromium).
+          test -f "$recursos/apparmor-profile" || falta "apparmor-profile"
+        fi
+        echo "arquivo=$arquivo" >> "$GITHUB_OUTPUT"
+        echo "SIDECAR=$sidecar" >> "$GITHUB_ENV"
+
+    # O binário que vai dentro do instalador, não o de packaging/dist.
+    - name: "Fumaça: o sidecar do pacote sobe e responde"
+      shell: bash
+      env:
+        APP_PORT: '8099'
+      run: |
+        export DATA_DIR="$RUNNER_TEMP/altool-fumaca"
+        mkdir -p "$DATA_DIR"
+        node packaging/spawn-sidecar.mjs "$SIDECAR"

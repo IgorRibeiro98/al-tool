@@ -1,3 +1,6 @@
 dist/
 build/
 *.spec
+
+# A receita do sidecar é escrita à mão e o build depende dela.
+!altool-sidecar.spec

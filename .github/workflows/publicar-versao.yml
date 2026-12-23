@@ -1,0 +1,146 @@
+name: Publicar versão
+
+# Lança uma versão do AL-Tool para Windows (.exe) e Linux (.deb).
+#
+# Como usar: Actions → "Publicar versão" → Run workflow, na master, com a versão
+# (MAIOR.MENOR.PATCH) e, se quiser, o que mudou. A versão tem de ser maior que a da
+# última release.
+#
+# "conferir" valida a versão e abre a release em RASCUNHO; "instalador" monta os dois
+# em paralelo e sobe cada um para o rascunho; "publicar" só roda se os dois passarem:
+# torna a release pública, e o GitHub cria a tag v<versão> no commit construído. Se
+# algo falhar antes disso, "limpar" apaga o rascunho e nada fica publicado.
+on:
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: 'Versão a publicar, no formato MAIOR.MENOR.PATCH (por exemplo 1.0.0)'
+        required: true
+        type: string
+      o_que_mudou:
+        description: 'O que mudou (vazio: o GitHub lista os PRs desde a última versão)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# Uma publicação por vez, nunca cancelada no meio.
+concurrency:
+  group: publicar-versao
+  cancel-in-progress: false
+
+# As entradas chegam aos comandos só como variável de ambiente: texto digitado no
+# formulário não pode virar comando.
+env:
+  VERSAO: ${{ inputs.versao }}
+  NOTAS: ${{ inputs.o_que_mudou }}
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  conferir:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Conferir a versão
+        run: |
+          set -euo pipefail
+          erro() { echo "::error::$1"; exit 1; }
+          n='(0|[1-9][0-9]*)'
+          [[ "$VERSAO" =~ ^$n\.$n\.$n$ ]] || erro "Versão '$VERSAO' inválida: use MAIOR.MENOR.PATCH, por exemplo 1.0.0."
+
+          # Só "release not found" quer dizer que ainda não há release; outra falha para aqui.
+          if ! ultima=$(gh release view --json tagName -q .tagName 2>erro.txt); then
+            grep -qi 'release not found' erro.txt || erro "Não foi possível ler a última release: $(cat erro.txt)"
+            ultima=""
+          fi
+          echo "Última release: ${ultima:-nenhuma}"
+          if [ -n "$ultima" ]; then
+            maior=$(printf '%s\n' "$VERSAO" "${ultima#v}" | sort -V | tail -n 1)
+            if [ "$VERSAO" = "${ultima#v}" ] || [ "$maior" != "$VERSAO" ]; then
+              erro "A versão $VERSAO não é maior que a última publicada ($ultima)."
+            fi
+          fi
+
+          tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/v$VERSAO" -q '.[].ref')
+          if grep -qxF "refs/tags/v$VERSAO" <<< "$tags"; then
+            erro "A tag v$VERSAO já existe."
+          fi
+
+      - name: Abrir a release em rascunho
+        run: |
+          set -euo pipefail
+          # Sem a tag, uma release v<versão> só pode ser rascunho de execução interrompida.
+          if [ "$(gh release view "v$VERSAO" --json isDraft -q .isDraft 2>/dev/null || true)" = "true" ]; then
+            echo "Apagando o rascunho que sobrou de uma execução anterior."
+            gh release delete "v$VERSAO" --yes
+          fi
+          if [ -n "$NOTAS" ]; then notas=(--notes "$NOTAS"); else notas=(--generate-notes); fi
+          gh release create "v$VERSAO" --draft --target "$GITHUB_SHA" --title "AL-Tool $VERSAO" "${notas[@]}"
+
+  instalador:
+    needs: conferir
+    strategy:
+      matrix:
+        # 22.04: a glibc mais antiga serve a mais versões do Linux.
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: montar
+        uses: ./.github/actions/montar-instalador
+        with:
+          versao: ${{ inputs.versao }}
+
+      - name: Subir para o rascunho
+        env:
+          ARQUIVO: ${{ steps.montar.outputs.arquivo }}
+        run: gh release upload "v$VERSAO" "$ARQUIVO" --clobber
+
+  publicar:
+    needs: instalador
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Publicar a release
+        run: |
+          set -euo pipefail
+          arquivos=$(gh release view "v$VERSAO" --json assets -q '.assets[].name')
+          echo "$arquivos"
+          for nome in "AL-Tool-Setup-$VERSAO.exe" "al-tool-$VERSAO-amd64.deb"; do
+            grep -qxF "$nome" <<< "$arquivos" || { echo "::error::Faltou no rascunho: $nome"; exit 1; }
+          done
+          gh release edit "v$VERSAO" --draft=false --latest
+          echo "Publicada: $GITHUB_SERVER_URL/$GH_REPO/releases/tag/v$VERSAO" >> "$GITHUB_STEP_SUMMARY"
+
+  limpar:
+    needs: [conferir, instalador, publicar]
+    if: always() && needs.conferir.result != 'skipped' && needs.publicar.result != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # Só rascunho: release que já ficou pública nunca é apagada.
+      - name: Apagar o rascunho
+        run: |
+          set -euo pipefail
+          if [ "$(gh release view "v$VERSAO" --json isDraft -q .isDraft 2>/dev/null || true)" = "true" ]; then
+            gh release delete "v$VERSAO" --yes
+          else
+            echo "Sem rascunho v$VERSAO."
+          fi
