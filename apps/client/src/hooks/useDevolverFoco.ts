@@ -2,7 +2,8 @@ import { useRef } from "react";
 
 /**
  * Para o `Content` de um diálogo ou painel aberto por estado: ao fechar, o foco volta a quem abriu.
- * O Radix só faz isso quando o diálogo tem um Trigger próprio.
+ * O Radix só faz isso quando o diálogo tem um Trigger próprio. Se quem abriu não existe mais, porque a linha foi
+ * apagada, o foco vai para o `main`.
  */
 export function useDevolverFoco() {
     const quemAbriu = useRef<HTMLElement | null>(null);
@@ -15,7 +16,8 @@ export function useDevolverFoco() {
         },
         onCloseAutoFocus: (evento: Event) => {
             evento.preventDefault();
-            quemAbriu.current?.focus();
+            const destino = quemAbriu.current?.isConnected ? quemAbriu.current : document.querySelector("main");
+            destino?.focus();
         },
     };
 }

@@ -1,5 +1,6 @@
 import { Loader2, Trash2 } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import {
     AlertDialog,
     AlertDialogCancel,
@@ -36,6 +37,7 @@ export function DialogoConfirmar(props: DialogoConfirmarProps) {
     const { aberto, aoFechar } = props;
     const [ocupado, setOcupado] = useState(false);
     const conteudo = useRef<HTMLDivElement>(null);
+    const manter = useRef<HTMLButtonElement>(null);
     const foco = useDevolverFoco();
 
     const executar = async () => {
@@ -45,10 +47,11 @@ export function DialogoConfirmar(props: DialogoConfirmarProps) {
             await props.aoConfirmar();
         } catch (erro) {
             console.error(`"${props.confirmar}" falhou`, erro);
+            flushSync(() => setOcupado(false)); // travado, o botão não recebe o foco
+            manter.current?.focus();
             return;
-        } finally {
-            setOcupado(false);
         }
+        setOcupado(false);
         aoFechar();
     };
 
@@ -56,16 +59,22 @@ export function DialogoConfirmar(props: DialogoConfirmarProps) {
         <AlertDialog open={aberto} onOpenChange={(abre) => !abre && !ocupado && aoFechar()}>
             <AlertDialogContent {...foco} ref={conteudo} className="max-w-[430px] gap-0 bg-card px-6 py-5 outline-none">
                 {/* Fechado, ele ainda fica 120ms na tela: o segundo clique de um clique duplo não pode valer. */}
-                <Conteudo {...props} ocupado={ocupado} travado={ocupado || !aberto} executar={executar} />
+                <Conteudo {...props} ocupado={ocupado} travado={ocupado || !aberto} executar={executar} refManter={manter} />
             </AlertDialogContent>
         </AlertDialog>
     );
 }
 
-type ConteudoProps = DialogoConfirmarProps & { ocupado: boolean; travado: boolean; executar: () => void };
+type ConteudoProps = DialogoConfirmarProps & {
+    ocupado: boolean;
+    travado: boolean;
+    executar: () => void;
+    refManter: RefObject<HTMLButtonElement>;
+};
 
 /** À parte para o texto digitado sumir quando o diálogo fecha. */
-function Conteudo({ titulo, children, confirmar, manter = "Manter", digitar, ocupado, travado, executar }: ConteudoProps) {
+function Conteudo(props: ConteudoProps) {
+    const { titulo, children, confirmar, manter = "Manter", digitar, ocupado, travado, executar, refManter } = props;
     const [texto, setTexto] = useState("");
     const idCampo = useId();
     const Icone = ocupado ? Loader2 : Trash2;
@@ -92,7 +101,7 @@ function Conteudo({ titulo, children, confirmar, manter = "Manter", digitar, ocu
                 </div>
             )}
             <AlertDialogFooter className="mt-5">
-                <AlertDialogCancel className="h-9 px-3" disabled={travado}>
+                <AlertDialogCancel ref={refManter} className="h-9 px-3" disabled={travado}>
                     {manter}
                 </AlertDialogCancel>
                 <Button variant="outline" size="sm" disabled={travado || (!!digitar && texto !== digitar)} onClick={executar}>

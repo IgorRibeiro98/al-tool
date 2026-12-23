@@ -21,8 +21,9 @@ export function PainelLateral({ titulo, aberto, aoFechar, children, rodape }: Pa
                 aria-describedby={undefined}
                 className="flex w-[360px] flex-col gap-0 bg-card p-0 text-sm outline-none sm:max-w-none"
             >
-                <SheetTitle className="shrink-0 py-4 pl-5 pr-14 leading-6">{titulo}</SheetTitle>
-                <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">{children}</div>
+                <SheetTitle className="shrink-0 pb-3 pl-5 pr-14 pt-4 leading-6">{titulo}</SheetTitle>
+                {/* O espaço em cima é para a rolagem não cortar o contorno de foco do primeiro controle. */}
+                <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-1">{children}</div>
                 {rodape && <div className="flex shrink-0 items-center justify-end gap-2 border-t px-5 py-3">{rodape}</div>}
             </SheetContent>
         </Sheet>

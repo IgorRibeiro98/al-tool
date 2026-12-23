@@ -12,14 +12,14 @@ export function inteiro(n: number): string {
     return INTEIRO.format(n);
 }
 
-/** 1234.5 → "1.234,50"; sem valor → "" */
-export function valor(n: number | null | undefined): string {
-    return n == null ? "" : COM_SINAL.format(n).replace("+", "");
-}
-
 /** 184.7 → "+184,70"; -3 → "−3,00", com o sinal de menos, que tem a largura do "+"; 0 → "0,00" */
 export function diferenca(n: number): string {
     return COM_SINAL.format(n).replace("-", "\u2212");
+}
+
+/** 1234.5 → "1.234,50"; -3 → "−3,00"; sem valor → "" */
+export function valor(n: number | null | undefined): string {
+    return n == null ? "" : diferenca(n).replace("+", "");
 }
 
 const SO_DATA = /^\d{4}-\d{2}-\d{2}$/;

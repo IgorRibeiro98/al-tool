@@ -12,7 +12,10 @@ import { PainelLateral } from "./PainelLateral";
 import { RazoneteCabecalho, RazoneteLinha } from "./Razonete";
 import { BarraProporcional, MarcaSituacao } from "./Situacao";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+});
 
 /** Diálogo de exclusão aberto por um botão, como nas telas. */
 function Exclusao({ aoConfirmar, digitar }: { aoConfirmar: () => Promise<unknown> | void; digitar?: string }) {
@@ -113,6 +116,16 @@ it("se falhar, continua aberto, volta a aceitar cliques e deixa o erro registrad
     expect(aoConfirmar).toHaveBeenCalledTimes(2);
 });
 
+it("se falhar, o foco volta para Manter", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { p, rejeitar } = promessa();
+    const usuario = await abrirExclusao({ aoConfirmar: () => p });
+    await usuario.click(excluir());
+    expect(manter()).toBeDisabled();
+    rejeitar(new Error("sem resposta"));
+    await waitFor(() => expect(manter()).toHaveFocus());
+});
+
 it('com digitar="APAGAR" o botão só libera com o texto exato', async () => {
     const usuario = await abrirExclusao({ aoConfirmar: vi.fn(), digitar: "APAGAR" });
     const campo = screen.getByRole("textbox", { name: "Digite APAGAR para confirmar" });
@@ -138,6 +151,65 @@ it("ao fechar, o foco volta para quem abriu o diálogo", async () => {
     const usuario = await abrirExclusao({ aoConfirmar: vi.fn() });
     await usuario.keyboard("{Escape}");
     await waitFor(() => expect(screen.getByRole("button", { name: "Abrir" })).toHaveFocus());
+});
+
+/** Uma linha com menu, e a exclusão aberta por um item dele. */
+function LinhaComMenu() {
+    const [aberto, setAberto] = useState(false);
+    const [existe, setExiste] = useState(true);
+    return (
+        <main tabIndex={-1}>
+            {existe && (
+                <MenuAcoes
+                    rotulo="Mais ações"
+                    itens={[{ rotulo: "Excluir base", icone: Trash2, aoEscolher: () => setAberto(true), destrutivo: true }]}
+                />
+            )}
+            <DialogoConfirmar
+                aberto={aberto}
+                aoFechar={() => setAberto(false)}
+                titulo="Excluir Razão 223?"
+                confirmar="Excluir base"
+                aoConfirmar={() => setExiste(false)}
+            >
+                Apaga a base e o arquivo guardado.
+            </DialogoConfirmar>
+        </main>
+    );
+}
+
+/** O jsdom não anima nem tem `CSS.escape`: avisa o Radix que a animação de saída acabou. */
+function acabarAnimacao(elemento: Element) {
+    vi.stubGlobal("CSS", { escape: (nome: string) => nome });
+    const fim = createEvent.animationEnd(elemento);
+    Object.defineProperty(fim, "animationName", { value: "saida" });
+    fireEvent(elemento, fim);
+}
+
+async function abrirPeloMenu() {
+    // Com a animação de saída, o menu ainda está na tela, com o foco no item, quando o diálogo abre.
+    render(<style>{"[role=menu][data-state=closed] { animation-name: saida; }"}</style>);
+    const usuario = userEvent.setup();
+    render(<LinhaComMenu />);
+    await usuario.click(screen.getByRole("button", { name: "Mais ações" }));
+    await usuario.click(await screen.findByRole("menuitem", { name: "Excluir base" }));
+    await waitFor(() => expect(manter()).toHaveFocus());
+    acabarAnimacao(document.querySelector("[role=menu][data-state=closed]")!);
+    await waitFor(() => expect(document.querySelector("[role=menu]")).not.toBeInTheDocument());
+    expect(manter()).toHaveFocus();
+    return usuario;
+}
+
+it("diálogo aberto por um item de menu devolve o foco ao botão do menu", async () => {
+    const usuario = await abrirPeloMenu();
+    await usuario.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Mais ações" })).toHaveFocus());
+});
+
+it("se quem abriu o diálogo foi apagado, o foco vai para a página", async () => {
+    const usuario = await abrirPeloMenu();
+    await usuario.click(screen.getByRole("button", { name: "Excluir base" }));
+    await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
 });
 
 it("o painel lateral tem título e botão de fechar com nome", async () => {
@@ -172,6 +244,7 @@ it("item destrutivo do menu chama a ação", async () => {
     expect(await screen.findByRole("menuitem", { name: "Exportar" })).toHaveFocus();
     await usuario.keyboard("{ArrowDown}{Enter}");
     expect(excluirConciliacao).toHaveBeenCalledTimes(1);
+    expect(excluirConciliacao).toHaveBeenCalledWith(); // sem o evento do menu
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 });
 

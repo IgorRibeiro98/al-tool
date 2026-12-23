@@ -27,7 +27,7 @@ export function MenuAcoes({ rotulo, itens }: { rotulo: string; itens: ItemMenu[]
                     if (item === "separador") return <DropdownMenuSeparator key={i} />;
                     const { rotulo: texto, icone: Icone, aoEscolher, destrutivo, desabilitado } = item;
                     return (
-                        <DropdownMenuItem key={i} disabled={desabilitado} onSelect={aoEscolher} className="gap-2.5">
+                        <DropdownMenuItem key={i} disabled={desabilitado} onSelect={() => aoEscolher()} className="gap-2.5">
                             <Icone className={cn("size-4 shrink-0", destrutivo && "text-marca-erro")} />
                             {texto}
                         </DropdownMenuItem>

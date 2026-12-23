@@ -10,7 +10,7 @@ it.each([[1034, "1.034"], [0, "0"], [1234567, "1.234.567"]])("inteiro(%s)", (n, 
 it.each([
     [1234.5, "1.234,50"],
     [0, "0,00"],
-    [-3, "-3,00"],
+    [-3, "\u22123,00"], // o mesmo sinal de menos da diferença
     [-1e-10, "0,00"], // resto de soma com casas decimais
     [null, ""],
     [undefined, ""],
