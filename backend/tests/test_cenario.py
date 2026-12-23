@@ -17,5 +17,7 @@ def test_cenario_minimo(tmp_path) -> None:  # type: ignore[no-untyped-def]
 def test_job_que_falha_mostra_o_erro(tmp_path) -> None:  # type: ignore[no-untyped-def]
     c = Cenario(tmp_path)
     a = c.base("CONTABIL", [["Nota", "Valor"], [1, 10]])
-    with pytest.raises(AssertionError, match="jobs_conciliacao: "):
+    with pytest.raises(AssertionError, match="ingest_jobs: "):
+        c.base("FISCAL", [], ext="txt", texto="")
+    with pytest.raises(ValueError, match="nao_existe"):
         c.conciliar(a, a, chaves=[(["nao_existe"], ["nota"])], valor=("valor", "valor"))

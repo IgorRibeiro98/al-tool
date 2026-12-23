@@ -7,7 +7,7 @@ import json
 import duckdb
 
 from ..domain.avisos import ALERTA, ERRO, MAX_EXEMPLOS, Aviso, numero, reais
-from ..domain.constants import GROUP_SEM_CHAVE, GROUP_VALOR_ILEGIVEL
+from ..domain.constants import EPSILON, GROUP_SEM_CHAVE, GROUP_VALOR_ILEGIVEL
 
 
 def _exemplos(
@@ -30,7 +30,8 @@ def _exemplos(
 
 
 def avisos_do_resultado(
-    con: duckdb.DuckDBPyConnection, result: str, *, value_col_a: str, value_col_b: str
+    con: duckdb.DuckDBPyConnection, result: str, *, value_col_a: str, value_col_b: str,
+    inverter: bool = False,
 ) -> list[Aviso]:
     contagem = {
         (r[0], r[1]): (int(r[2]), float(r[3] or 0))
@@ -59,4 +60,19 @@ def avisos_do_resultado(
             avisos.append(Aviso(
                 codigo, severidade, f"{numero(total)} {texto} {por_lado(grupo, soma=soma)}.", total,
                 _exemplos(con, result, grupo, value_col_a, value_col_b)))
-    return avisos
+    return avisos + _sinal_suspeito(con, result, inverter)
+
+
+def _sinal_suspeito(con: duckdb.DuckDBPyConnection, result: str, inverter: bool) -> list[Aviso]:
+    """Mais da metade dos grupos com par zeraria com o sinal contrário. Zero × zero não conta."""
+    pares, zerariam = con.execute(
+        f"SELECT count(*), count(*) FILTER (abs(value_a + value_b) <= {EPSILON!r}) FROM ("
+        f'SELECT DISTINCT key_id, chave_valor, value_a, value_b FROM "{result}" '
+        f"WHERE chave_valor IS NOT NULL AND abs(value_a) + abs(value_b) > {EPSILON!r})"
+    ).fetchone() or (0, 0)
+    if zerariam * 2 <= pares:
+        return []
+    return [Aviso(
+        "SINAL_SUSPEITO", ALERTA,
+        f"A maioria dos pares zeraria com Inverter Sinal {'desligado' if inverter else 'ligado'}. "
+        "Confira a configuração.", zerariam)]

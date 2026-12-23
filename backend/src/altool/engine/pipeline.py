@@ -171,7 +171,8 @@ def run_conciliacao(
         inverter=inverter, limite=limite, table_a=table_a, table_b=table_b,
         marks_a=marks_a, marks_b=marks_b, result=result,
     )
-    avisos += avisos_do_resultado(con, result, value_col_a=value_col_a, value_col_b=value_col_b)
+    avisos += avisos_do_resultado(
+        con, result, value_col_a=value_col_a, value_col_b=value_col_b, inverter=inverter)
     pares = sum(1 for _, grupo in marks_a.values() if grupo == GROUP_ESTORNO)
     return ConciliacaoResult(
         linhas=linhas, estorno_pares=pares, estorno_docs=len(marks_a) - pares,

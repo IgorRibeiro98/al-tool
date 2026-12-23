@@ -52,7 +52,7 @@ const NewConfigConciliacao: FC = () => {
                     colunaConciliacaoContabil: '',
                     colunaConciliacaoFiscal: '',
                     inverterSinal: false,
-                    diferencaImaterial: null,
+                    diferencaImaterial: 1,
                 }}
                 defaultChaves={DEFAULT_CHAVES}
                 submitLabel="Criar Configuração"

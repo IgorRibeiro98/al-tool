@@ -61,8 +61,8 @@ def update_key(key_id: int, request: Request, body: dict[str, Any] = Body(defaul
 def delete_key(key_id: int, request: Request):  # type: ignore[no-untyped-def]
     try:
         _svc(request).delete_key(key_id)
-    except KeyInUse:
-        return JSONResponse(status_code=400, content={"error": "key referenciada; não pode remover"})
+    except KeyInUse as e:
+        return JSONResponse(status_code=409, content={"error": str(e)})
     return Response(status_code=204)
 
 
@@ -98,5 +98,8 @@ def update_pair(pair_id: int, request: Request, body: dict[str, Any] = Body(defa
 
 @keys_pairs_router.delete("/{pair_id:int}")
 def delete_pair(pair_id: int, request: Request) -> Response:
-    _svc(request).delete_pair(pair_id)
+    try:
+        _svc(request).delete_pair(pair_id)
+    except KeyInUse as e:
+        return JSONResponse(status_code=409, content={"error": str(e)})
     return Response(status_code=204)

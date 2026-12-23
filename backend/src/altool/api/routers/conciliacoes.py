@@ -8,6 +8,7 @@ from fastapi import APIRouter, Body, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from ...services.conciliacoes import ConciliacaoService
+from ...services.verificacao import ColunasAusentes
 
 router = APIRouter(prefix="/conciliacoes", tags=["conciliacoes"])
 
@@ -20,6 +21,9 @@ def _svc(request: Request) -> ConciliacaoService:
 def create(request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
     try:
         job = _svc(request).create_job(body)
+    except ColunasAusentes as e:
+        return JSONResponse(status_code=400, content={
+            "error": "A configuração não serve para estas bases.", "faltas": e.faltas})
     except ValueError as e:
         return JSONResponse(status_code=400, content={"error": str(e)})
     return JSONResponse(status_code=201, content=job)

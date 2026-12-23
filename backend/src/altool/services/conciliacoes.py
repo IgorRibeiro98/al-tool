@@ -11,7 +11,7 @@ import json
 import os
 from math import ceil
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import re
 import unicodedata
@@ -27,7 +27,7 @@ from ..engine.export_combined import (
 )
 from ..engine.pipeline import CancelamentoConfig, EstornoConfig, run_conciliacao
 from ..metadata.store import MetadataStore
-from . import colunas_valor, versoes
+from . import colunas_valor, verificacao, versoes
 from .avisos import AvisosService
 from .configs import ConfigsService
 
@@ -36,6 +36,17 @@ TABLE = "jobs_conciliacao"
 _MEDIA = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".zip": "application/zip",
+}
+
+
+# Campo do pedido → coluna do job.
+_CAMPOS_DO_JOB = {
+    "configConciliacaoId": "config_conciliacao_id",
+    "configEstornoId": "config_estorno_id",
+    "configCancelamentoId": "config_cancelamento_id",
+    "configMapeamentoId": "config_mapeamento_id",
+    "baseContabilId": "base_contabil_id_override",
+    "baseFiscalId": "base_fiscal_id_override",
 }
 
 
@@ -54,34 +65,64 @@ class ConciliacaoService:
 
     # ------------------------------------------------------------------ create
     def create_job(self, body: dict[str, Any]) -> dict[str, Any]:
-        config_id = body.get("configConciliacaoId")
-        if not config_id or self._configs.get_conciliacao(int(config_id)) is None:
+        job = {coluna: _int_or_none(body.get(campo)) for campo, coluna in _CAMPOS_DO_JOB.items()}
+        if not job["config_conciliacao_id"] or self._configs.get_conciliacao(
+                job["config_conciliacao_id"]) is None:
             raise ValueError("configConciliacaoId inválido")
+        self._conferir_regras(job)
+        _config, *bases = self._config_e_bases(job)
+        if all(self._importada(b) for b in bases):
+            self._conferir_colunas(self._fotografar(job))
         with self._store.tx() as con:
             cur = con.execute(
-                f"INSERT INTO {TABLE} (nome, status, config_conciliacao_id, config_estorno_id, "
-                "config_cancelamento_id, config_mapeamento_id, base_contabil_id_override, "
-                "base_fiscal_id_override, pipeline_stage, pipeline_progress) "
-                "VALUES (?, 'PENDING', ?, ?, ?, ?, ?, ?, 'queued', 0)",
-                (body.get("nome"), int(config_id),
-                 _int_or_none(body.get("configEstornoId")),
-                 _int_or_none(body.get("configCancelamentoId")),
-                 _int_or_none(body.get("configMapeamentoId")),
-                 _int_or_none(body.get("baseContabilId")),
-                 _int_or_none(body.get("baseFiscalId"))),
+                f"INSERT INTO {TABLE} (nome, status, {', '.join(job)}, pipeline_stage, "
+                f"pipeline_progress) VALUES (?, 'PENDING', {'?, ' * len(job)}'queued', 0)",
+                (body.get("nome"), *job.values()),
             )
             jid = int(cur.lastrowid or 0)
         return _publico(self._job(jid) or {})
 
+    def _conferir_regras(self, job: Any) -> None:
+        """Uma regra escolhida e excluída depois não pode ser ignorada em silêncio."""
+        for coluna, obter, nome in (
+            ("config_estorno_id", self._configs.get_estorno, "estorno"),
+            ("config_cancelamento_id", self._configs.get_cancelamento, "cancelamento"),
+            ("config_mapeamento_id", self._configs.get_mapeamento, "mapeamento"),
+        ):
+            if job[coluna] and obter(int(job[coluna])) is None:
+                raise ValueError(f"A configuração de {nome} escolhida não existe mais.")
+
+    def _conferir_colunas(self, foto: dict[str, Any]) -> None:
+        """Levanta `ColunasAusentes` se a configuração usa coluna que a base não tem."""
+        def faltas(tambem: Callable[[dict[str, Any]], set[str]]) -> list[str]:
+            return verificacao.verificar_colunas(foto, *(
+                {c["nome"] for c in foto[lado]["colunas"]} | tambem(foto[lado])
+                | colunas_valor.previstas(self._store, foto[lado]["id"], foto[valor])
+                for lado, valor in (("base_a", "valor_a"), ("base_b", "valor_b"))))
+
+        def na_tabela(base: dict[str, Any]) -> set[str]:
+            with self._data.use() as con:
+                return {d[0] for d in con.execute(
+                    f'SELECT * FROM "{base["tabela"]}" LIMIT 0').description}
+
+        # A tabela pode ter colunas fora da lista (ABS de uma escolha anterior). Só a consulta em
+        # caso de falta: o banco pode estar ocupado com outro trabalho.
+        if faltas(lambda _b: set()) and (certas := faltas(na_tabela)):
+            raise verificacao.ColunasAusentes(certas)
+
     # ------------------------------------------------------------------ process
     def process(self, job: Any) -> None:
         job_id = int(job["id"])
-        # Antes da fotografia, para que ABS e Inverter façam parte dela.
+        self._conferir_regras(job)
+        self._conferir_colunas(self._fotografar(job))
+        # Antes da fotografia definitiva, para que ABS e Inverter façam parte dela.
         config, base_a_id, base_b_id = self._config_e_bases(job)
         for base_id, coluna in ((base_a_id, config["coluna_conciliacao_contabil"]),
                                 (base_b_id, config["coluna_conciliacao_fiscal"])):
             colunas_valor.garantir(self._store, self._data, base_id, coluna)
         foto = self._fotografar(job)
+        avisos = [*verificacao.aviso_mapeamento(foto.pop("mapeamentos_ignorados")),
+                  *verificacao.aviso_inversao_dupla(foto)]
         with self._store.tx() as con:
             con.execute(f"UPDATE {TABLE} SET fotografia=? WHERE id=?",
                         (json.dumps(foto, ensure_ascii=False), job_id))
@@ -99,7 +140,7 @@ class ConciliacaoService:
                 table_a=foto["base_a"]["tabela"], table_b=foto["base_b"]["tabela"],
                 result=result_table,
             )
-        self._avisos.registrar("conciliacao", job_id, feito.avisos)
+        self._avisos.registrar("conciliacao", job_id, [*feito.avisos, *avisos])
         with self._store.tx() as con:
             con.execute(
                 f"UPDATE {TABLE} SET pipeline_stage='done', pipeline_progress=100, "
@@ -111,8 +152,11 @@ class ConciliacaoService:
         config = self._configs.get_conciliacao(int(job["config_conciliacao_id"]))
         if config is None:
             raise ValueError("config de conciliação não encontrada")
-        return (config, int(job["base_contabil_id_override"] or config["base_contabil_id"]),
-                int(job["base_fiscal_id_override"] or config["base_fiscal_id"]))
+        a = job["base_contabil_id_override"] or config["base_contabil_id"]
+        b = job["base_fiscal_id_override"] or config["base_fiscal_id"]
+        if not a or not b:
+            raise ValueError("Escolha a base contábil e a base fiscal.")
+        return config, int(a), int(b)
 
     def _fotografar(self, job: Any) -> dict[str, Any]:
         """Tudo o que a conciliação usa. O export lê daqui: mudar a base ou a configuração
@@ -127,6 +171,9 @@ class ConciliacaoService:
              if job["config_estorno_id"] else None)
         c = (self._configs.get_cancelamento(int(job["config_cancelamento_id"]))
              if job["config_cancelamento_id"] else None)
+        mapeamentos, ignorados = verificacao.separar_mapeamento(
+            self._mapping_pairs(job["config_mapeamento_id"]),
+            *({c["nome"] for c in b["colunas"]} for b in (base_a, base_b)))
         return {
             "base_a": base_a, "base_b": base_b, "chaves": chaves,
             "valor_a": config["coluna_conciliacao_contabil"],
@@ -139,8 +186,7 @@ class ConciliacaoService:
             "cancelamento": c and {
                 "coluna": c["coluna_indicador"], "valor_cancelado": c["valor_cancelado"],
                 "valor_nao_cancelado": c["valor_nao_cancelado"]},
-            "mapeamentos": self._mapping_pairs(
-                job["config_mapeamento_id"], base_a_id, base_b_id),
+            "mapeamentos": mapeamentos, "mapeamentos_ignorados": ignorados,
         }
 
     # ------------------------------------------------------------------ read
@@ -316,13 +362,9 @@ class ConciliacaoService:
         row = self._store.query_one(f"SELECT * FROM {TABLE} WHERE id = ?", (job_id,))
         return dict(row) if row else None
 
-    def _base_table(self, base_id: object) -> str:
-        row = self._store.query_one(
-            "SELECT tabela_sqlite FROM bases WHERE id = ?", (base_id,)
-        )
-        if row is None or not row["tabela_sqlite"]:
-            raise ValueError(f"base {base_id} não ingerida")
-        return str(row["tabela_sqlite"])
+    def _importada(self, base_id: int) -> bool:
+        return self._store.query_one(
+            "SELECT 1 FROM bases WHERE id=? AND tabela_sqlite <> ''", (base_id,)) is not None
 
     def _colunas(self, base_id: object) -> list[dict[str, Any]]:
         rows = self._store.query_all(
@@ -337,10 +379,14 @@ class ConciliacaoService:
         ]
 
     def _foto_base(self, base_id: Any) -> dict[str, Any]:
-        tabela, colunas = self._base_table(base_id), self._colunas(base_id)
-        if not colunas:
-            raise ValueError(f"base {base_id} sem metadados de colunas")
-        return {"id": int(base_id), "tabela": tabela, "colunas": colunas}
+        row = self._store.query_one("SELECT nome, tabela_sqlite FROM bases WHERE id=?", (base_id,))
+        if row is None:
+            raise ValueError("Uma das bases da configuração foi excluída. Escolha outra.")
+        nome, colunas = str(row["nome"] or f"Base {base_id}"), self._colunas(base_id)
+        if not row["tabela_sqlite"] or not colunas:
+            raise ValueError(f'A base "{nome}" ainda não foi importada.')
+        return {"id": int(base_id), "nome": nome, "tabela": str(row["tabela_sqlite"]),
+                "colunas": colunas}
 
     def _sheet_meta(self, base: dict[str, Any], coluna_valor: str) -> BaseSheetMeta:
         """Colunas da fotografia. O formato monetário é o atual, para o usuário poder corrigir."""
@@ -351,16 +397,12 @@ class ConciliacaoService:
             for c in base["colunas"]
         ])
 
-    def _mapping_pairs(
-        self, config_mapeamento_id: Any, base_a_id: Any, base_b_id: Any
-    ) -> list[tuple[str, str]]:
-        """Pares (coluna_contabil, coluna_fiscal) do mapeamento, se casar com as bases do job."""
+    def _mapping_pairs(self, config_mapeamento_id: Any) -> list[tuple[str, str]]:
+        """Pares (coluna_contabil, coluna_fiscal) do mapeamento."""
         if not config_mapeamento_id:
             return []
         m = self._configs.get_mapeamento(int(config_mapeamento_id))
         if m is None:
-            return []
-        if m.get("base_contabil_id") != base_a_id or m.get("base_fiscal_id") != base_b_id:
             return []
         pairs: list[tuple[str, str]] = []
         for item in m.get("mapeamentos") or []:

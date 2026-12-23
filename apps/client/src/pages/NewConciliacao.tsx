@@ -5,9 +5,10 @@ import { z } from 'zod';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from "sonner";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Loader2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import PageSkeletonWrapper from '@/components/PageSkeletonWrapper';
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -22,6 +23,8 @@ const MESSAGES = {
     CREATE_SUCCESS: 'Conciliação criada com sucesso!',
     CREATE_FAIL: 'Falha ao criar conciliação',
 } as const;
+
+type ApiError = { response?: { data?: { error?: string; faltas?: string[] } }; message?: string };
 
 const NewConciliacao: FC = () => {
     const navigate = useNavigate();
@@ -134,12 +137,13 @@ const NewConciliacao: FC = () => {
             navigate('/conciliacoes');
         },
         onError: (err: unknown) => {
-            const e = err as { response?: { data?: { error?: string } }; message?: string };
+            const e = err as ApiError;
             console.error('create conciliacao failed', err);
             toast.error(e?.response?.data?.error || MESSAGES.CREATE_FAIL);
         },
     });
     const submitting = createMutation.isPending;
+    const faltas = (createMutation.error as ApiError | null)?.response?.data?.faltas ?? [];
 
     const onSubmit = (data: FormValues) => {
         createMutation.mutate({
@@ -335,6 +339,18 @@ const NewConciliacao: FC = () => {
                                         </FormItem>
                                     )}
                                 />
+
+                                {faltas.length > 0 && (
+                                    <Alert variant="destructive">
+                                        <AlertTriangle className="h-4 w-4" />
+                                        <AlertTitle>A configuração não serve para estas bases</AlertTitle>
+                                        <AlertDescription>
+                                            <ul className="list-disc pl-4">
+                                                {faltas.map((f) => <li key={f}>{f}</li>)}
+                                            </ul>
+                                        </AlertDescription>
+                                    </Alert>
+                                )}
 
                                 <div className="flex gap-3 justify-end pt-4">
                                     <Button type="button" variant="outline" onClick={() => navigate("/conciliacoes")}>

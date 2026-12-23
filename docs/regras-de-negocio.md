@@ -6,7 +6,7 @@
 
 > **Atenção.** O documento nasceu do código da v1 (Node). A referência hoje é a **conciliação
 > feita pelo contador**; onde ela diverge da v1, vale o que está aqui. As seções 1.5, 1.6, 1.6.1, 2.4 a
-> 2.8, 3.4, 3.5, 3.10, 4, 5 e 7 descrevem o app atual (Python). As demais ainda descrevem a v1.
+> 2.8.1, 3.4, 3.5, 3.10, 4, 5 e 7 descrevem o app atual (Python). As demais ainda descrevem a v1.
 
 Este documento consolida todas as regras de negócio extraídas do código-fonte da API do AL-Tool, organizadas por domínio funcional.
 
@@ -248,6 +248,21 @@ Se falta outra parte da chave, a linha não usa essa chave.
 O job grava uma **fotografia** de bases, colunas, chaves e regras. O export lê só dela: mudar a
 base ou a configuração depois não altera uma conciliação já feita. A exceção é o formato
 monetário das colunas, que segue o atual.
+
+### 2.8.1 Conferência da configuração (`services/verificacao.py`)
+
+- **Chaves:** a configuração guarda quais chaves usa e lê as colunas delas na hora de rodar. Editar
+  uma chave vale na próxima conciliação. Uma chave ou par em uso não pode ser excluído.
+- **Colunas ausentes:** ao criar a conciliação, e de novo ao iniciar, o app confere chaves, valor,
+  estorno e cancelamento. Se falta alguma coluna, não roda e diz qual e em que base.
+- **Regra excluída:** se a configuração de estorno, cancelamento ou mapeamento escolhida não existe
+  mais, o job falha, em vez de rodar sem ela.
+- **Mapeamento:** vale para qualquer base que tenha as colunas. Par sem coluna gera o aviso
+  `MAPEAMENTO_PARCIAL`.
+- **`SINAL_SUSPEITO`:** mais da metade dos grupos com par zeraria com "Inverter Sinal" na posição
+  contrária. Grupos zero × zero não contam.
+- **`INVERSAO_DUPLA`:** a coluna de valor da Base B é a `Inverter`, e "Inverter Sinal" está ligado.
+- **Diferença imaterial:** uma configuração nova começa em R$ 1,00; vazio vale zero.
 
 ### 2.9 Uso de Workers
 

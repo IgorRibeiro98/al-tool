@@ -50,8 +50,8 @@ def test_keys_crud_envelope_e_delete_bloqueante() -> None:
 def test_key_em_uso_nao_deleta() -> None:
     client = _client()
     ck, _fk, _pair = _mk_pair(client)
-    # ck está referenciada pelo pair → 400
-    assert client.delete(f"/api/keys/{ck['id']}").status_code == 400
+    # ck está em uso pelo par → 409
+    assert client.delete(f"/api/keys/{ck['id']}").status_code == 409
 
 
 # ------------------------------------------------------------------ keys-pairs

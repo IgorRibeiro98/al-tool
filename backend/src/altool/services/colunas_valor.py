@@ -169,6 +169,19 @@ def garantir(
         definir(store, data, base_id, coluna)
 
 
+def previstas(store: MetadataStore, base_id: int, coluna: str | None) -> set[str]:
+    """As colunas que `garantir` ainda vai criar, com os nomes que terão."""
+    listadas = _listadas(store, base_id)
+    if not coluna or atual(store, base_id) is not None:
+        return set()
+    fonte = _fonte(coluna, listadas)
+    if fonte not in listadas:
+        return set()
+    base = store.query_one("SELECT tipo FROM bases WHERE id=?", (base_id,))
+    prefixo = _PREFIXO_INVERTER.get(str(base["tipo"]) if base else "", "inverter_")
+    return {f"abs_{fonte}", f"{prefixo}{fonte}"}
+
+
 def recalcular(
     store: MetadataStore, data: DuckDBStore, base_id: int, alteradas: list[str]
 ) -> None:
