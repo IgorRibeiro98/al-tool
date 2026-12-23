@@ -282,8 +282,8 @@ const NewAtribuicao: FC = () => {
                                     <p className="font-medium">Somente se vazio</p>
                                     <p className="text-sm text-muted-foreground">
                                         {modeWrite === 'ONLY_EMPTY'
-                                            ? 'Importa apenas para células vazias no destino'
-                                            : 'Sobrescreve todos os valores no destino'}
+                                            ? 'Importa apenas para células vazias no destino. Zero conta como vazio.'
+                                            : 'Sobrescreve os valores no destino. Se a origem não tem valor, o destino é mantido.'}
                                     </p>
                                 </div>
                                 <Switch

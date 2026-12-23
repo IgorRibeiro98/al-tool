@@ -24,12 +24,22 @@ def test_atribuicao_real(real_con) -> None:  # type: ignore[no-untyped-def]
 
     assert r.linhas == 42718
     assert r.por_chave == {"CHAVE_1": 42718}
-    # toda linha resolvida pela CHAVE_1 e com valores copiados da origem.
-    distintas = real_con.execute(
-        "SELECT count(DISTINCT matched_key) FROM atribuicao_result"
-    ).fetchone()[0]
-    assert distintas == 1
-    com_conta = real_con.execute(
-        "SELECT count(*) FROM atribuicao_result WHERE conta IS NOT NULL AND conta <> 'NULL'"
-    ).fetchone()[0]
-    assert com_conta > 0
+    assert (r.ambiguas, r.origem_vazia) == ({}, {})
+    # toda linha resolvida pela CHAVE_1, com valor copiado e nunca o texto 'NULL'.
+    assert real_con.execute(
+        "SELECT count(DISTINCT matched_key), count(*) FILTER (conta IS NULL OR conta = 'NULL') "
+        "FROM atribuicao_result"
+    ).fetchone() == (1, 0)
+
+
+def test_origem_repetida_nao_adivinha(real_con) -> None:  # type: ignore[no-untyped-def]
+    """Livro → Razão: a nota tem várias linhas no Livro, com valores diferentes."""
+    r = atribuir(
+        real_con,
+        AtribuicaoConfig([AtribKey("CHAVE_1", ["nota_fiscal"], ["nota_fiscal"])], ["valor_do_icms"]),
+        table_origem="base_b", table_destino="base_a",
+    )
+    assert r.ambiguas["valor_do_icms"] > 0
+    assert real_con.execute(
+        "SELECT count(*) FROM atribuicao_result WHERE valor_do_icms IS NULL"
+    ).fetchone()[0] == r.ambiguas["valor_do_icms"] + r.origem_vazia.get("valor_do_icms", 0)

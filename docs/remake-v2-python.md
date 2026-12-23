@@ -295,7 +295,7 @@ Manter uma tabela `regras-de-negocio.md §X → test_*` para verificar **mecanic
 
 **✅ Atribuição** (`backend/engine/atribuicao.py`, `domain/atribuicao.py`, `tests/test_atribuicao.py`, `tests/integration/test_atribuicao_real.py`) — **substitui `atribuicaoRunner.ts` (558 l)**:
 - Cópia de colunas origem→destino por **chaves priorizadas** (INNER JOIN exato; cada linha do destino atribuída por no máx. uma chave; `MIN(orig)` vence) + modos **OVERWRITE** / **ONLY_EMPTY**.
-- Regras puras portadas fiéis (`is_empty_value` incl. `0`/`0.00`/`null`, `normalize_import_value`, `normalize_key_value`) e traduzidas para SQL.
+- Regras puras portadas fiéis (`is_empty_value` incl. `0`/`0.00`/`null`, `normalize_import_value`, `normalize_key_value`) e traduzidas para SQL. **Atualização:** `normalize_key_value` saiu; a chave, o vazio e a origem repetida seguem [regras-de-negocio.md](regras-de-negocio.md) §3.4 e §3.5.
 - **Escala real**: Razão→Livro por nota_fiscal, **42.718 linhas atribuídas em ~0,1s**.
 
 **✅ ZIP Base_A/B/Comparativo** (`backend/engine/export_combined.py`, `tests/test_export_combined.py`) — **recupera a principal entrega da v1** (`ConciliacaoExportService.ts`), que o dump cru da Fase 3 havia perdido e que o **frontend congelado já espera** (códigos `EXPORT_BUILDING_A/B/COMBINED/ZIPPED`):

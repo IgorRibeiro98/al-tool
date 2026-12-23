@@ -105,13 +105,16 @@ class AtribuicaoService:
             "SELECT * FROM atribuicao_run_keys WHERE atribuicao_run_id = ? ORDER BY ordem, id",
             (run_id,),
         )
+        monetarias = self._monetarias(origem_id), self._monetarias(destino_id)
         keys: list[AtribKey] = []
         for i, rk in enumerate(run_keys):
             cols = self._keys.pair_columns(int(rk["keys_pair_id"]))
+            cols_o, cols_d = _cols_for(cols, origem_tipo), _cols_for(cols, destino_tipo)
             keys.append(AtribKey(
                 key_id=rk["key_identifier"] or f"CHAVE_{i + 1}",
-                origem_cols=_cols_for(cols, origem_tipo),
-                destino_cols=_cols_for(cols, destino_tipo),
+                origem_cols=cols_o, destino_cols=cols_d,
+                valores=[o in monetarias[0] or d in monetarias[1]
+                         for o, d in zip(cols_o, cols_d)],
             ))
         if not keys:
             raise ValueError("run sem chaves")
@@ -120,13 +123,14 @@ class AtribuicaoService:
         config = AtribuicaoConfig(keys=keys, selected_columns=selected, mode=run["mode_write"])
         result_table = f"atribuicao_result_{run_id}"
         with self._data.use() as con:
-            atribuir(con, config, table_origem=origem_table, table_destino=destino_table,
-                     result=result_table)
+            feito = atribuir(con, config, table_origem=origem_table,
+                             table_destino=destino_table, result=result_table)
             if run["update_original_base"]:
                 destino_table = versoes.tabela_para_alterar(self._store, con, int(destino_id))
                 aplicar_no_destino(con, selected, table_destino=destino_table, result=result_table)
         if run["update_original_base"]:
             self._register_columns(int(destino_id), selected)
+        self._avisos.registrar("atribuicao", run_id, feito.avisos)
         with self._store.tx() as con:
             con.execute(
                 f"UPDATE {RUNS} SET pipeline_stage='done', pipeline_progress=100, "
@@ -269,6 +273,11 @@ class AtribuicaoService:
                     "(SELECT 1 FROM base_columns WHERE base_id = ? AND sqlite_name = ?)",
                     (base_id, base_id, col, col, base_id, col),
                 )
+
+    def _monetarias(self, base_id: object) -> set[str]:
+        return {str(r["sqlite_name"]) for r in self._store.query_all(
+            "SELECT sqlite_name FROM base_columns WHERE base_id = ? AND is_monetary = 1",
+            (base_id,))}
 
     def _run(self, run_id: int) -> dict[str, Any] | None:
         row = self._store.query_one(f"SELECT * FROM {RUNS} WHERE id = ?", (run_id,))

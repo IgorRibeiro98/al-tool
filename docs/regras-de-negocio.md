@@ -6,7 +6,7 @@
 
 > **Atenção.** O documento nasceu do código da v1 (Node). A referência hoje é a **conciliação
 > feita pelo contador**; onde ela diverge da v1, vale o que está aqui. As seções 1.5, 1.6, 2.4 a
-> 2.8, 4 e 5 descrevem o app atual (Python). As demais ainda descrevem a v1.
+> 2.8, 3.4, 3.5, 3.10, 4 e 5 descrevem o app atual (Python). As demais ainda descrevem a v1.
 
 Este documento consolida todas as regras de negócio extraídas do código-fonte da API do AL-Tool, organizadas por domínio funcional.
 
@@ -268,29 +268,21 @@ tipoDestino ∈ ['FISCAL', 'CONTABIL']               // Tipos válidos
 | `OVERWRITE` | Sobrescreve valores existentes |
 | `ONLY_EMPTY` | Apenas preenche células vazias |
 
-### 3.4 Definição de Valor Vazio
+### 3.4 O que é copiado (`engine/atribuicao.py`)
 
-```typescript
-function isEmptyValue(val: unknown): boolean {
-  if (val === null || val === undefined) return true;
-  const str = String(val).trim();
-  return str === '' || 
-         str.toLowerCase() === 'null' || 
-         str === '0' || 
-         str === '0.00';
-}
-```
+- **Origem sem valor** (em branco ou `NULL`): o destino fica como estava. Zero é um valor e é copiado.
+- **Chave repetida na origem:** se todas as linhas com valor concordam, a coluna é copiada. Se
+  discordam, o destino fica como estava. A decisão é por coluna, e o app não soma nem junta valores.
+- **`ONLY_EMPTY`:** o destino conta como vazio se está em branco, `NULL`, `0` ou `0.00`.
+- **Coluna nova no destino:** sem valor a copiar, fica vazia.
 
-### 3.5 Normalização de Valores para Chave
+Avisos: `ATRIBUICAO_AMBIGUA`, `ORIGEM_VAZIA` e `SEM_CORRESPONDENCIA`.
 
-```typescript
-function normalizeKeyValue(val: unknown): string {
-  if (val === null || val === undefined) return '';
-  const str = String(val).trim();
-  if (str.toLowerCase() === 'null') return '';
-  return str;
-}
-```
+### 3.5 Chave
+
+É a chave normalizada da conciliação (seção 2.7): `000123` casa com `123`, e uma parte vazia não
+casa com nada. Com várias chaves, cada linha do destino usa só a primeira que casa. As duas pontas
+da chave precisam ter o mesmo número de colunas.
 
 ### 3.6 Seleção de Colunas
 
@@ -320,7 +312,7 @@ Colunas que **NÃO** são sobrescritas durante atribuição:
 
 ### 3.10 Colunas CHAVE_n
 
-Para cada chave configurada, uma coluna `CHAVE_n` é criada contendo a concatenação dos valores das colunas da chave.
+Para cada chave configurada, uma coluna `CHAVE_n` é criada contendo a chave normalizada da linha do destino.
 
 ### 3.11 Uso de Workers
 
