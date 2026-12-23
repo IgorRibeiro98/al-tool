@@ -1,16 +1,14 @@
 import { Toaster as AppToaster } from "@/components/ui/toaster";
 import { Toaster as SonnerToaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, useLocation, useNavigate, Navigate } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { BrowserRouter, Routes, Route, Outlet, useLocation, useNavigate, Navigate } from "react-router-dom";
 import { lazy, Suspense, useEffect } from 'react';
-import { Loader2 } from 'lucide-react';
-import { fetchLicenseStatus } from '@/services/licenseService';
-import { Layout } from "@/components/Layout";
+import { CarregandoPagina, Layout } from "@/components/Layout";
+import { useLicenca } from "@/hooks/useLicenca";
 import { ThemeProvider } from "next-themes";
 
 // Code-splitting: cada página vira um chunk carregado sob demanda.
-const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Bases = lazy(() => import("./pages/Bases"));
 const NewBase = lazy(() => import("./pages/NewBase"));
 const BaseDetails = lazy(() => import("./pages/BaseDetails"));
@@ -35,6 +33,7 @@ const ConciliacaoDetails = lazy(() => import("./pages/ConciliacaoDetails"));
 const Atribuicoes = lazy(() => import("./pages/Atribuicoes"));
 const NewAtribuicao = lazy(() => import("./pages/NewAtribuicao"));
 const AtribuicaoDetails = lazy(() => import("./pages/AtribuicaoDetails"));
+const IndiceProvisorio = lazy(() => import("./pages/regras/IndiceProvisorio"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const LicenseActivate = lazy(() => import("./pages/LicenseActivate"));
 const LicenseBlocked = lazy(() => import("./pages/LicenseBlocked"));
@@ -51,29 +50,18 @@ const queryClient = new QueryClient({
     },
 });
 
-const RouteFallback = () => (
-    <div className="flex items-center justify-center py-24 text-muted-foreground" role="status" aria-label="Carregando página">
-        <Loader2 className="h-6 w-6 animate-spin" />
+/** A margem que as telas de antes do redesign esperam. Cada rota sai daqui quando a tela dela for reescrita. */
+const MargemDasTelasAntigas = () => (
+    <div className="p-6">
+        <Outlet />
     </div>
 );
-
-interface LicenseStatusResponse {
-    status?: string;
-}
 
 function LicenseGate(): null {
     const { pathname } = useLocation();
     const navigate = useNavigate();
 
-    const { data, isLoading, isError } = useQuery<LicenseStatusResponse>({
-        queryKey: ['licenseStatus'],
-        queryFn: () => {
-            return fetchLicenseStatus().then((res) => res.data);
-        },
-        staleTime: 10_000,
-        retry: false,
-        refetchOnWindowFocus: false,
-    });
+    const { data, isLoading, isError } = useLicenca();
 
     useEffect(() => {
         if (isLoading) return;
@@ -113,34 +101,37 @@ const App = () => (
                 <SonnerToaster />
                 <BrowserRouter>
                     <LicenseGate />
-                    <Suspense fallback={<RouteFallback />}>
+                    <Suspense fallback={<CarregandoPagina />}>
                         <Routes>
                             <Route path="/" element={<Layout />}>
-                                <Route index element={<Dashboard />} />
-                                <Route path="bases" element={<Bases />} />
-                                <Route path="bases/new" element={<NewBase />} />
-                                <Route path="bases/:id" element={<BaseDetails />} />
-                                <Route path="configs/cancelamento" element={<ConfigCancelamento />} />
-                                <Route path="configs/cancelamento/:id" element={<EditConfigCancelamento />} />
-                                <Route path="configs/cancelamento/new" element={<NewConfigCancelamento />} />
-                                <Route path="configs/estorno" element={<ConfigEstorno />} />
-                                <Route path="configs/estorno/new" element={<NewConfigEstorno />} />
-                                <Route path="configs/estorno/:id" element={<EditConfigEstorno />} />
-                                <Route path="configs/conciliacao" element={<ConfigConciliacao />} />
-                                <Route path="configs/conciliacao/new" element={<NewConfigConciliacao />} />
-                                <Route path="configs/conciliacao/:id" element={<EditConfigConciliacao />} />
-                                <Route path="configs/mapeamento" element={<ConfigMapeamento />} />
-                                <Route path="configs/keys" element={<ConfigKeys />} />
-                                <Route path="configs/key-pairs" element={<KeysPairs />} />
-                                <Route path="configs/subtypes" element={<ConfigSubtypes />} />
-                                <Route path="configs/mapeamento/new" element={<NewConfigMapeamento />} />
-                                <Route path="configs/mapeamento/:id" element={<EditConfigMapeamento />} />
-                                <Route path="conciliacoes" element={<Conciliacoes />} />
-                                <Route path="conciliacoes/new" element={<NewConciliacao />} />
-                                <Route path="conciliacoes/:id" element={<ConciliacaoDetails />} />
-                                <Route path="atribuicoes" element={<Atribuicoes />} />
-                                <Route path="atribuicoes/new" element={<NewAtribuicao />} />
-                                <Route path="atribuicoes/:id" element={<AtribuicaoDetails />} />
+                                <Route path="conciliacoes" element={<Navigate to="/" replace />} />
+                                <Route path="regras" element={<IndiceProvisorio />} />
+                                <Route element={<MargemDasTelasAntigas />}>
+                                    <Route index element={<Conciliacoes />} />
+                                    <Route path="bases" element={<Bases />} />
+                                    <Route path="bases/new" element={<NewBase />} />
+                                    <Route path="bases/:id" element={<BaseDetails />} />
+                                    <Route path="configs/cancelamento" element={<ConfigCancelamento />} />
+                                    <Route path="configs/cancelamento/:id" element={<EditConfigCancelamento />} />
+                                    <Route path="configs/cancelamento/new" element={<NewConfigCancelamento />} />
+                                    <Route path="configs/estorno" element={<ConfigEstorno />} />
+                                    <Route path="configs/estorno/new" element={<NewConfigEstorno />} />
+                                    <Route path="configs/estorno/:id" element={<EditConfigEstorno />} />
+                                    <Route path="configs/conciliacao" element={<ConfigConciliacao />} />
+                                    <Route path="configs/conciliacao/new" element={<NewConfigConciliacao />} />
+                                    <Route path="configs/conciliacao/:id" element={<EditConfigConciliacao />} />
+                                    <Route path="configs/mapeamento" element={<ConfigMapeamento />} />
+                                    <Route path="configs/keys" element={<ConfigKeys />} />
+                                    <Route path="configs/key-pairs" element={<KeysPairs />} />
+                                    <Route path="configs/subtypes" element={<ConfigSubtypes />} />
+                                    <Route path="configs/mapeamento/new" element={<NewConfigMapeamento />} />
+                                    <Route path="configs/mapeamento/:id" element={<EditConfigMapeamento />} />
+                                    <Route path="conciliacoes/new" element={<NewConciliacao />} />
+                                    <Route path="conciliacoes/:id" element={<ConciliacaoDetails />} />
+                                    <Route path="atribuicoes" element={<Atribuicoes />} />
+                                    <Route path="atribuicoes/new" element={<NewAtribuicao />} />
+                                    <Route path="atribuicoes/:id" element={<AtribuicaoDetails />} />
+                                </Route>
                             </Route>
                             <Route path="license/activate" element={<LicenseActivate />} />
                             <Route path="license/blocked" element={<LicenseBlocked />} />

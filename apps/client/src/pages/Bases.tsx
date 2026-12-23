@@ -10,13 +10,13 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import PageSkeletonWrapper from '@/components/PageSkeletonWrapper';
 import { ingestBase, deleteBase, createDerivedColumn, getDerivedColumnJobStatus } from '@/services/baseService';
 import { useBasesQuery, useBaseColumnsQuery, basesQueryKey } from '@/hooks/useBases';
+import { useLeituraAutomatica } from '@/hooks/usePreferencias';
 import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
 import { toast } from 'sonner';
 import { StatusChip } from '@/components/StatusChip';
 import { getConversionStatusMeta, getIngestStatusMeta, isConversionStatusActive, isIngestStatusActive } from '@/lib/baseStatus';
-import { Switch } from "@/components/ui/switch";
 import {
     AlertDialog,
     AlertDialogContent,
@@ -128,12 +128,7 @@ const Bases = () => {
         totalRows: number;
         error?: string;
     }>>({});
-    const [autoIngestEnabled, setAutoIngestEnabled] = useState<boolean>(() => {
-        if (typeof window === 'undefined') return true;
-        const stored = window.localStorage.getItem('autoIngestEnabled');
-        if (stored === 'false') return false;
-        return true;
-    });
+    const [autoIngestEnabled, setAutoIngestEnabled] = useLeituraAutomatica();
     const statusSnapshotRef = useRef<Record<number, { conversion: string | null; ingest: JobStatus | null }>>({});
     const snapshotBootstrappedRef = useRef(false);
     const autoIngestTriggeredRef = useRef<Record<number, boolean>>({});
@@ -159,11 +154,6 @@ const Bases = () => {
         }, delay);
         pollTimeoutsRef.current.add(t);
     }, []);
-
-    useEffect(() => {
-        if (typeof window === 'undefined') return;
-        window.localStorage.setItem('autoIngestEnabled', String(autoIngestEnabled));
-    }, [autoIngestEnabled]);
 
     // Lista de bases com polling condicional: só refaz a cada 5s enquanto houver conversão/ingestão ativa.
     const basesQuery = useBasesQuery({
@@ -250,7 +240,7 @@ const Bases = () => {
             if (auto && !autoIngestDisabledByErrorRef.current) {
                 autoIngestDisabledByErrorRef.current = true;
                 setAutoIngestEnabled(false);
-                toast.error('Ingestão automática desativada após falha. Habilite novamente se desejar continuar.');
+                toast.error('Ingestão automática desativada após falha. Para ligar de novo, vá em Preferências.');
             }
         },
         onSettled: (_data, _error, { id }) => {
@@ -475,16 +465,10 @@ const Bases = () => {
                         <h1 className="text-3xl font-bold">Bases</h1>
                         <p className="text-muted-foreground">Gerencie as bases contábeis e fiscais</p>
                     </div>
-                    <div className="flex items-center gap-4">
-                        <div className="flex items-center gap-2">
-                            <Switch id="auto-ingest-toggle" checked={autoIngestEnabled} onCheckedChange={setAutoIngestEnabled} />
-                            <label htmlFor="auto-ingest-toggle" className="text-sm text-muted-foreground">Ingestão automática</label>
-                        </div>
-                        <Button onClick={() => navigate("/bases/new")}>
-                            <Plus className="mr-2 h-4 w-4" />
-                            Nova Base
-                        </Button>
-                    </div>
+                    <Button onClick={() => navigate("/bases/new")}>
+                        <Plus className="mr-2 h-4 w-4" />
+                        Nova Base
+                    </Button>
                 </div>
 
                 <Card>

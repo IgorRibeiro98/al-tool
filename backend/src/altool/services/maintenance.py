@@ -44,12 +44,16 @@ class MaintenanceService:
         self._data = data
 
     def cleanup_storage(self) -> dict[str, Any]:
-        return {
+        deleted = {
             "deletedUploads": _clear_dir("UPLOAD_DIR"),
             "deletedIngests": _clear_dir("INGESTS_DIR"),
             "deletedExports": _clear_dir("EXPORT_DIR"),
-            "message": "storage cleanup finished",
         }
+        # Os exportados foram junto: sem isto, a tela ofereceria baixar um arquivo que não existe mais.
+        with self._store.tx() as con:
+            for table in ("jobs_conciliacao", "atribuicao_runs"):
+                con.execute(f"UPDATE {table} SET arquivo_exportado=NULL, export_status=NULL")
+        return {**deleted, "message": "storage cleanup finished"}
 
     def _drop_tables(self, prefixes: tuple[str, ...]) -> list[str]:
         with self._data.use() as con:

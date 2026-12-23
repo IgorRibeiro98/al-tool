@@ -3,8 +3,7 @@ import path from "node:path";
 import { expect, it } from "vitest";
 
 const pasta = path.resolve(__dirname, "../components/ui");
-// sidebar.tsx sai do app junto com a barra lateral.
-const arquivos = readdirSync(pasta).filter((nome) => nome.endsWith(".tsx") && nome !== "sidebar.tsx");
+const arquivos = readdirSync(pasta).filter((nome) => nome.endsWith(".tsx"));
 
 // Recebem o foco ao abrir e não são controles: quem mostra o foco é o que está dentro.
 const CONTEINERES = ["alert-dialog.tsx", "dialog.tsx", "hover-card.tsx", "popover.tsx", "sheet.tsx"];

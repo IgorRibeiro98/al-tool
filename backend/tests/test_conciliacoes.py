@@ -283,3 +283,41 @@ def test_limpeza_completa_remove_bases_conciliacoes_e_atribuicoes(tmp_path, monk
     # Configurações e chaves são preservadas, como na v1.
     assert configs.get_conciliacao(config["id"]) is not None
     assert keys.get_key(ck["id"]) is not None
+
+
+def test_apagar_so_os_arquivos_libera_nova_exportacao(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from altool.services.atribuicoes import AtribuicaoService
+    from altool.services.keys import KeysService
+    from altool.services.maintenance import MaintenanceService
+
+    for var in ("UPLOAD_DIR", "EXPORT_DIR", "INGESTS_DIR"):
+        monkeypatch.setenv(var, str(tmp_path / var))
+    store, data, bases, _configs, concil, config = _setup(tmp_path)
+    job = concil.create_job({"configConciliacaoId": config["id"]})
+    process_pending_once(store, "jobs_conciliacao", concil.process)
+    concil.exportar(job["id"])
+    process_pending_once(store, "export_jobs", concil.process_export)
+    zip_antigo = Path(concil.export_status(job["id"])["arquivo_exportado"])
+    keys = KeysService(store)
+    ck = keys.create_key(nome="c", base_tipo="CONTABIL", base_subtipo=None, columns=["nota"])
+    fk = keys.create_key(nome="f", base_tipo="FISCAL", base_subtipo=None, columns=["nota"])
+    pair = keys.create_pair(nome="p", contabil_key_id=ck["id"], fiscal_key_id=fk["id"])
+    atrib = AtribuicaoService(store, data, keys)
+    run = atrib.create_run({"baseOrigemId": config["base_contabil_id"],
+                            "baseDestinoId": config["base_fiscal_id"], "selectedColumns": ["valor"],
+                            "keysPairs": [{"keysPairId": pair["id"]}]})
+    with store.tx() as con:
+        con.execute("UPDATE atribuicao_runs SET arquivo_exportado='x.xlsx', export_status='READY'")
+
+    MaintenanceService(store, data).cleanup_storage()
+
+    assert not zip_antigo.exists()
+    for tabela, id_ in (("jobs_conciliacao", job["id"]), ("atribuicao_runs", run["id"])):
+        linha = store.query_one(f"SELECT arquivo_exportado, export_status FROM {tabela} WHERE id = ?", (id_,))
+        assert (linha["arquivo_exportado"], linha["export_status"]) == (None, None), tabela
+    # O resultado continua, e dá para exportar de novo.
+    assert bases.list_bases()["total"] == 2
+    assert concil.resultado(job["id"])["data"]
+    assert concil.exportar(job["id"])[0] == 202
+    assert process_pending_once(store, "export_jobs", concil.process_export) is True
+    assert Path(concil.export_status(job["id"])["arquivo_exportado"]).exists()

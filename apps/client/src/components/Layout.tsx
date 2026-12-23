@@ -1,35 +1,33 @@
-import React, { FC } from 'react';
-import { SidebarProvider } from '@/components/ui/sidebar';
-import { AppSidebar } from '@/components/AppSidebar';
-import { AppHeader } from '@/components/AppHeader';
-import { Outlet } from 'react-router-dom';
+import { Loader2 } from "lucide-react";
+import { Suspense, useLayoutEffect, useRef } from "react";
+import { Outlet, useLocation } from "react-router-dom";
+import { BarraSuperior } from "@/components/BarraSuperior";
 
-type LayoutProps = {
-    children?: React.ReactNode;
-    className?: string;
-};
+export const CarregandoPagina = () => (
+    <div className="flex items-center justify-center py-24 text-muted-foreground" role="status" aria-label="Carregando página">
+        <Loader2 className="h-6 w-6 animate-spin" />
+    </div>
+);
 
-const LAYOUT_WRAPPER = 'min-h-screen flex w-full';
-// `min-w-0`: sem isso o flex item tem `min-width:auto` (baseado no conteúdo) e uma tabela
-// larga faz a coluna crescer além da viewport, gerando scroll horizontal na página inteira.
-// Com min-w-0 a coluna encolhe e o scroll fica contido no container `overflow-x-auto` interno.
-const CONTENT_COLUMN = 'flex-1 flex flex-col min-w-0';
-const MAIN_CLASS = 'flex-1 p-6 min-w-0 outline-none';
+/** A barra fixa em cima e, embaixo, a página. Quem rola é o `main`; a janela não rola nunca. */
+export function Layout() {
+    const { pathname } = useLocation();
+    const main = useRef<HTMLElement>(null);
 
-export const Layout: FC<LayoutProps> = ({ children, className }) => {
-    const content = (
-        <div className={LAYOUT_WRAPPER + (className ? ` ${className}` : '')}>
-            <AppSidebar />
-            <div className={CONTENT_COLUMN}>
-                <AppHeader />
-                <main className={MAIN_CLASS} role="main" tabIndex={-1}>
-                    {children ?? <Outlet />}
-                </main>
-            </div>
+    // O `main` é o mesmo em todas as páginas e guardaria a rolagem da anterior.
+    useLayoutEffect(() => {
+        if (main.current) main.current.scrollTop = 0;
+    }, [pathname]);
+
+    return (
+        <div className="flex h-screen flex-col">
+            <BarraSuperior />
+            {/* `relative` prende aqui os campos escondidos do Radix, que são absolutos e esticariam a janela. */}
+            <main ref={main} tabIndex={-1} className="relative min-h-0 min-w-0 flex-1 overflow-auto outline-none">
+                <Suspense fallback={<CarregandoPagina />}>
+                    <Outlet />
+                </Suspense>
+            </main>
         </div>
     );
-
-    return <SidebarProvider>{content}</SidebarProvider>;
-};
-
-export default Layout;
+}
