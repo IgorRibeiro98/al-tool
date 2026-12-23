@@ -45,7 +45,7 @@ const schema = z.object({
 
 type FormValues = z.infer<typeof schema>;
 
-const ACCEPTED_FORMATS = ['.xlsx', '.xls', '.csv', '.xlsb'] as const;
+const ACCEPTED_FORMATS = ['.xlsx', '.xls', '.xlsb', '.csv', '.txt'] as const;
 
 type ReferenceBase = {
     id: number;
@@ -93,7 +93,7 @@ const NewBase: FC = () => {
         return (
             <>
                 <p className="text-sm font-medium">Clique ou arraste um arquivo</p>
-                <p className="text-xs text-muted-foreground mt-1">Formatos aceitos: .xlsx, .xls, .csv, .xlsb</p>
+                <p className="text-xs text-muted-foreground mt-1">Formatos aceitos: {ACCEPTED_FORMATS.join(', ')}</p>
             </>
         );
     };
@@ -386,7 +386,9 @@ const NewBase: FC = () => {
                                                             const fileName = f.name.toLowerCase();
                                                             const isAccepted = ACCEPTED_FORMATS.some((ext) => fileName.endsWith(ext));
                                                             if (!isAccepted) {
-                                                                toast.error(`Formato de arquivo não suportado. Formatos aceitos: ${ACCEPTED_FORMATS.join(', ')}`);
+                                                                toast.error(fileName.endsWith('.pdf')
+                                                                    ? 'PDF não é aceito. Exporte o relatório em Excel ou TXT.'
+                                                                    : `Formato de arquivo não suportado. Formatos aceitos: ${ACCEPTED_FORMATS.join(', ')}`);
                                                                 return;
                                                             }
                                                             field.onChange(f);
@@ -408,7 +410,7 @@ const NewBase: FC = () => {
                                                         </label>
                                                     </div>
                                                 </FormControl>
-                                                <FormDescription>Formate o arquivo em Excel ou CSV</FormDescription>
+                                                <FormDescription>Use um arquivo Excel, CSV ou TXT</FormDescription>
                                                 <FormMessage />
                                             </FormItem>
                                         )}

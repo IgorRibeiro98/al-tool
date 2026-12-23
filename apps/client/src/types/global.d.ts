@@ -18,6 +18,7 @@ declare global {
         conversion_error?: string | null;
         subtype?: string | null;
         reference_base_id?: number | null;
+        coluna_valor?: string | null;
         // ingest job info (added to support background ingestion status)
         ingest_in_progress?: boolean;
         ingest_status?: JobStatus | null;
@@ -38,6 +39,7 @@ declare global {
         excel_name?: string | null;
         sqlite_name: string;
         is_monetary?: number | boolean | null;
+        derivada?: 'ABS' | 'INVERTER' | null; // criada pelo app a partir da coluna de valor
         created_at?: string | null;
     }
 
@@ -126,10 +128,16 @@ declare global {
 
     type JobStatus = 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED';
 
+    type EtapaConciliacao = 'estorno' | 'cancelamento' | 'conciliacao';
+    type BaseDoJob = { nome: string; periodo?: string | null };
+
     interface JobConciliacao {
         id: number;
         nome?: string | null;
-        config_conciliacao_id: number;
+        config_conciliacao_id?: number | null;
+        etapas: EtapaConciliacao[];
+        // bases usadas de cada lado (só nos detalhes, depois que o job roda)
+        bases?: { a: BaseDoJob[]; b: BaseDoJob[] };
         config_estorno_id?: number | null;
         config_cancelamento_id?: number | null;
         config_mapeamento_id?: number | null;
@@ -152,8 +160,9 @@ declare global {
     }
 
     interface ConciliacaoResultRow {
-        id: number;
-        job_id: number;
+        origem: 'A' | 'B';
+        row_id: number;
+        chave_valor?: string | null; // preenchida quando a linha tem par
         chave?: string | null;
         status?: string | null;
         grupo?: string | null;
@@ -164,6 +173,8 @@ declare global {
         value_a?: number | null;
         value_b?: number | null;
         difference?: number | null;
+        base_de_origem?: string | null; // com mais de uma base no lado
+        periodo?: string | null;
         created_at?: string | null;
     }
 
@@ -173,6 +184,12 @@ declare global {
         total: number;
         totalPages: number;
         data: T[];
+    }
+
+    interface ConciliacaoResultado extends PaginatedResult<ConciliacaoResultRow> {
+        keys: string[];
+        searchColumns: Array<{ id: string; label: string }>;
+        rowColumns: Array<{ id: string; label: string }>; // sem conciliar: o que identifica a linha
     }
 
     interface ExportInfo {

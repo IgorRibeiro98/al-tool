@@ -25,7 +25,7 @@ const NewConfigEstorno: FC = () => {
                 coluna_a: values.colunaA,
                 coluna_b: values.colunaB,
                 coluna_soma: values.colunaSoma,
-                limite_zero: values.limiteZero ? 1 : 0,
+                limite_zero: 0,
                 base_id: Number(values.baseId),
                 ativa: !!values.ativa,
             }),

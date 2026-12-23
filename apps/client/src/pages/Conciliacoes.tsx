@@ -25,6 +25,7 @@ import {
     fetchConciliacoes,
     downloadConciliacaoFile,
 } from "@/services/conciliacaoService";
+import { etapasLabel } from '@/lib/etapas';
 
 const POLL_INTERVAL_MS = 5000;
 
@@ -69,7 +70,13 @@ const JobRow: FC<JobRowProps> = ({ job, onExport, onDownload, onView, onRequestD
             <div className="flex-1 space-y-1">
                 <p className="font-medium">{job.nome ?? `Job ${job.id}`}</p>
                 <div className="text-sm text-muted-foreground flex flex-wrap gap-x-2 gap-y-1">
-                    <span>Config: #{job.config_conciliacao_id}</span>
+                    <span>Etapas: {etapasLabel(job.etapas)}</span>
+                    {job.config_conciliacao_id && (
+                        <>
+                            <span>•</span>
+                            <span>Config: #{job.config_conciliacao_id}</span>
+                        </>
+                    )}
                     <span>•</span>
                     <span>Estorno: {job.config_estorno_nome ?? (job.config_estorno_id ? `#${job.config_estorno_id}` : 'Nenhum')}</span>
                     <span>•</span>

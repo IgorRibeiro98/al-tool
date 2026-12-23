@@ -1,8 +1,8 @@
 """ConfigsService — CRUD de configs de conciliação/estorno/cancelamento/mapeamento.
 
-Conciliação: as `keys` do contrato (keys_pair_id ou contabil/fiscal_key_id) são resolvidas
-para colunas e guardadas denormalizadas (`chaves_contabil`/`chaves_fiscal`) — o que o engine
-consome — e também em `configs_conciliacao_keys` para a response expandida do contrato.
+Conciliação: a configuração guarda quais chaves usa (`configs_conciliacao_keys`) e lê as colunas
+delas a cada consulta (`chaves_atuais`), para que editar uma chave valha na próxima conciliação.
+As colunas gravadas (`chaves_contabil`/`chaves_fiscal`) servem às configurações antigas.
 Convenções: GET lista = array puro; create = 201; delete = 204 sem corpo.
 """
 
@@ -34,11 +34,28 @@ class ConfigsService:
         if row is None:
             return None
         d = dict(row)
-        d["chaves_contabil"] = json.loads(d["chaves_contabil"] or "{}")
-        d["chaves_fiscal"] = json.loads(d["chaves_fiscal"] or "{}")
+        d["chaves_contabil"], d["chaves_fiscal"] = self.chaves_atuais(config_id)
         d["inverter_sinal_fiscal"] = bool(d["inverter_sinal_fiscal"])
         d["keys"] = self._expanded_keys(config_id)
         return d
+
+    def chaves_atuais(self, config_id: int) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+        """({chave: colunas de A}, {chave: colunas de B}), na ordem de prioridade."""
+        row = self._store.query_one(
+            "SELECT chaves_contabil, chaves_fiscal FROM configs_conciliacao WHERE id=?", (config_id,))
+        gravadas_a = json.loads((row and row["chaves_contabil"]) or "{}")
+        gravadas_b = json.loads((row and row["chaves_fiscal"]) or "{}")
+        usadas = self._expanded_keys(config_id)
+        if not usadas:
+            return gravadas_a, gravadas_b
+        a: dict[str, list[str]] = {}
+        b: dict[str, list[str]] = {}
+        for k in usadas:
+            par, kid = k["keys_pair"] or k, k["key_identifier"]
+            # Chave excluída por uma versão anterior do app: valem as colunas gravadas.
+            a[kid] = (par["contabil_key"] or {}).get("columns") or gravadas_a.get(kid, [])
+            b[kid] = (par["fiscal_key"] or {}).get("columns") or gravadas_b.get(kid, [])
+        return a, b
 
     def create_conciliacao_from_body(self, body: dict[str, Any]) -> dict[str, Any]:
         chaves_c, chaves_f, key_rows = self._resolve_keys(body.get("keys") or [])

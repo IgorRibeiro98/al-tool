@@ -210,3 +210,20 @@ def test_nao_altera_a_base_de_destino_quando_a_opcao_esta_desligada(tmp_path) ->
     bases, destino, rodar = _setup_destino(tmp_path, "nota,conta\nK1,999\n")
     rodar(updateOriginalBase=False)
     assert bases.preview(destino)["rows"] == [{"nota": "K1", "conta": "999"}]
+
+
+def test_avisos_e_chave_monetaria(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """A coluna monetária da chave compara como número, e o que não casou vira aviso."""
+    store, data, _bases, _keys, atrib, bo, bd, pair = _setup(tmp_path)
+    with store.tx() as con:
+        con.execute("UPDATE base_columns SET is_monetary=1 WHERE sqlite_name='nota'")
+    with data.use() as con:
+        con.execute(f"UPDATE \"{atrib._base_table(bo['id'])}\" SET nota='10,50' WHERE nota='K1'")
+        con.execute(f"UPDATE \"{atrib._base_table(bd['id'])}\" SET nota='10.5' WHERE nota='K1'")
+    run = atrib.create_run(_body(bo, bd, pair))
+    atrib.start_run(run["id"])
+    process_pending_once(store, "atribuicao_runs", atrib.process)
+
+    assert atrib.results(run["id"])["data"][0]["conta"] == "111"
+    [aviso] = atrib._avisos.listar("atribuicao", run["id"])
+    assert (aviso["codigo"], aviso["quantidade"]) == ("SEM_CORRESPONDENCIA", 1)

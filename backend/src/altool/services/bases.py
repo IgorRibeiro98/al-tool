@@ -14,13 +14,16 @@ from pathlib import Path
 from typing import Any
 
 from ..engine.data_store import DuckDBStore
-from ..engine.ingest import IngestSpec, column_mapping, ingest, numeric_sql
+from ..domain.avisos import ALERTA, INFO, Aviso, numero
+from ..engine.ingest import IngestSpec, ResultadoIngestao, ingest
 from ..metadata.store import MetadataStore
+from . import colunas_valor, versoes
+from .avisos import AvisosService
 from .jobs import enqueue_ingest, latest_ingest_job_for_base
 
 _ACTIVE = ("PENDING", "RUNNING")
 _DERIVED_SYNC_MAX = 10_000  # acima disso, derivação vira job assíncrono (igual à v1)
-_DERIVED_OPS = {"ABS": "abs", "INVERTER": "-1 *"}
+_DERIVED_OPS = ("ABS", "INVERTER")
 
 
 def upload_dir() -> Path:
@@ -40,10 +43,29 @@ def _delete_upload(path: str | None) -> None:
             pass  # arquivo em uso (Windows): a base sai mesmo assim, como na v1
 
 
+def _avisos_da_leitura(lido: ResultadoIngestao) -> list[Aviso]:
+    """O que entrou e o que ficou de fora, para conferir com o Excel."""
+    n = lido.linhas
+    avisos = [Aviso("LINHAS_LIDAS", INFO, f"{numero(n)} linha(s) importada(s).", n)]
+    if lido.vazias:
+        avisos.append(Aviso(
+            "LINHAS_EM_BRANCO", INFO,
+            f"{numero(lido.vazias)} linha(s) em branco no meio da planilha foram ignoradas.",
+            lido.vazias, [{"linha": x} for x in lido.linhas_vazias]))
+    sem_nome = sum(1 for titulo, _ in lido.colunas if not titulo.strip())
+    if sem_nome > 0.3 * len(lido.colunas):
+        avisos.append(Aviso(
+            "CABECALHO_SUSPEITO", ALERTA,
+            f"{sem_nome} de {len(lido.colunas)} colunas estão sem nome. Confira se a linha do "
+            "cabeçalho está certa.", sem_nome))
+    return avisos
+
+
 class BasesService:
     def __init__(self, store: MetadataStore, data: DuckDBStore) -> None:
         self._store = store
         self._data = data
+        self._avisos = AvisosService(store)
 
     # ------------------------------------------------------------------ create
     def create_bases(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -138,23 +160,30 @@ class BasesService:
             header_row=int(base["header_linha_inicial"] or 1),
             start_col=int(base["header_coluna_inicial"] or 1),
         )
-        table = f"base_{base_id}"
+        # Tabela nova a cada importação: a anterior pode ser de uma conciliação já feita.
         with self._data.use() as con:
-            mapping = column_mapping(con, path, spec)
-            ingest(con, path, table, spec)
+            table = versoes.proxima_tabela(con, base_id)
+            lido = ingest(con, path, table, spec)
         with self._store.tx() as con:
             con.execute("DELETE FROM base_columns WHERE base_id = ?", (base_id,))
-            for idx, (excel, sqlite_name) in enumerate(mapping):
+            for idx, (excel, sqlite_name) in enumerate(lido.colunas):
                 con.execute(
                     "INSERT INTO base_columns (base_id, col_index, excel_name, sqlite_name, "
                     "is_monetary) VALUES (?,?,?,?,0)",
                     (base_id, idx, excel, sqlite_name),
                 )
             con.execute(
-                "UPDATE bases SET tabela_sqlite=?, conversion_status='READY', "
+                "UPDATE bases SET tabela_sqlite=?, coluna_valor=NULL, conversion_status='READY', "
                 "updated_at=datetime('now') WHERE id=?",
                 (table, base_id),
             )
+        versoes.limpar(self._store, self._data, base_id)
+        avisos = _avisos_da_leitura(lido)
+        # Reimportação mantém a escolha; base nova herda a do modelo de referência.
+        avisos += self._herdar_coluna_valor(base_id, base["coluna_valor"] or (
+            colunas_valor.atual(self._store, int(base["reference_base_id"]))
+            if base["reference_base_id"] else None))
+        self._avisos.registrar("base", base_id, avisos)
 
     # ------------------------------------------------------------------ patch
     def patch_base(self, base_id: int, body: dict[str, Any]) -> dict[str, Any] | None:
@@ -235,36 +264,43 @@ class BasesService:
                 job_id = int(cur.lastrowid or 0)
             return {"success": True, "background": True, "jobId": job_id, "rowCount": rows,
                     "message": "Derivação enfileirada"}
-        target = self._apply_derived(base_id, base["tabela_sqlite"], source_column, op)
+        target = colunas_valor.criar_manual(self._store, self._data, base_id, source_column, op)
         return {"success": True, "background": False, "column": target, "rowsUpdated": rows}
 
     def process_derived(self, base_id: int, source_column: str, op: str) -> None:
         base = self._store.query_one("SELECT tabela_sqlite FROM bases WHERE id=?", (base_id,))
         if base and base["tabela_sqlite"]:
-            self._apply_derived(base_id, base["tabela_sqlite"], source_column, op)
+            colunas_valor.criar_manual(self._store, self._data, base_id, source_column, op)
 
-    def _apply_derived(self, base_id: int, table: str, source: str, op: str) -> str:
-        target = f"{op.lower()}_{source}"
-        expr = _DERIVED_OPS[op]
-        val = f"abs({numeric_sql(source)})" if op == "ABS" else f"-1 * {numeric_sql(source)}"
-        with self._data.use() as con:
-            cols = [d[0] for d in con.execute(f'SELECT * FROM "{table}" LIMIT 0').description]
-            if target not in cols:
-                con.execute(f'ALTER TABLE "{table}" ADD COLUMN "{target}" VARCHAR')
-            con.execute(f'UPDATE "{table}" SET "{target}" = CAST({val} AS VARCHAR)')
-        with self._store.tx() as con:
-            exists = con.execute(
-                "SELECT 1 FROM base_columns WHERE base_id=? AND sqlite_name=?", (base_id, target)
-            ).fetchone()
-            if not exists:
-                idx = con.execute(
-                    "SELECT coalesce(max(col_index),0)+1 FROM base_columns WHERE base_id=?", (base_id,)
-                ).fetchone()[0]
-                con.execute(
-                    "INSERT INTO base_columns (base_id, col_index, excel_name, sqlite_name, "
-                    "is_monetary) VALUES (?,?,?,?,1)", (base_id, idx, target, target),
-                )
-        return target
+    # ------------------------------------------------------------------ coluna de valor
+    def definir_coluna_valor(self, base_id: int, coluna: str) -> dict[str, Any] | None:
+        """Define a coluna de valor e cria `ABS` e `Inverter`. None se a base não existe."""
+        if self._store.query_one("SELECT 1 FROM bases WHERE id=?", (base_id,)) is None:
+            return None
+        colunas_valor.definir(self._store, self._data, base_id, coluna)
+        return self.get_base(base_id)
+
+    def sugerir_colunas_valor(self, base_id: int) -> list[str]:
+        return colunas_valor.sugerir(self._store, self._data, base_id)
+
+    def coluna_valor(self, base_id: int) -> dict[str, Any] | None:
+        row = self._store.query_one(
+            "SELECT coluna_valor, tabela_sqlite FROM bases WHERE id=?", (base_id,))
+        if row is None:
+            return None
+        return {"coluna": row["coluna_valor"],
+                "sugestoes": self.sugerir_colunas_valor(base_id) if row["tabela_sqlite"] else []}
+
+    def _herdar_coluna_valor(self, base_id: int, coluna: str | None) -> list[Aviso]:
+        if not coluna:
+            return []
+        if all(c["sqlite_name"] != coluna for c in self.get_columns(base_id)):
+            return [Aviso(
+                "COLUNA_VALOR_AUSENTE", ALERTA,
+                f"A coluna de valor esperada ({coluna}) não existe nesta planilha. Escolha a "
+                "coluna de valor para criar ABS e Inverter.", 1)]
+        colunas_valor.definir(self._store, self._data, base_id, coluna)
+        return []
 
     def list_derived_jobs(self, base_id: int) -> list[dict[str, Any]]:
         return [dict(r) for r in self._store.query_all(
@@ -308,18 +344,16 @@ class BasesService:
     # ------------------------------------------------------------------ delete
     def delete_base(self, base_id: int) -> dict[str, Any]:
         row = self._store.query_one(
-            "SELECT tabela_sqlite, arquivo_caminho FROM bases WHERE id = ?", (base_id,)
+            "SELECT arquivo_caminho FROM bases WHERE id = ?", (base_id,)
         )
-        table = row["tabela_sqlite"] if row else None
-        if table:
-            with self._data.use() as con:
-                con.execute(f'DROP TABLE IF EXISTS "{table}"')
         with self._store.tx() as con:
             con.execute("DELETE FROM base_columns WHERE base_id = ?", (base_id,))
             con.execute("DELETE FROM ingest_jobs WHERE base_id = ?", (base_id,))
             con.execute("DELETE FROM bases WHERE id = ?", (base_id,))
+        versoes.limpar(self._store, self._data, base_id)
         if row:
             _delete_upload(row["arquivo_caminho"])
+        self._avisos.apagar("base", base_id)
         return {"success": True}
 
     # ------------------------------------------------------------------ helpers

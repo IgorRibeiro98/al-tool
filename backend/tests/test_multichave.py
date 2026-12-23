@@ -7,6 +7,7 @@ Cobre: prioridade (casa na CHAVE_1 mesmo com CHAVE_2 diferente), carry-forward
 from __future__ import annotations
 
 import duckdb
+import pytest
 
 from altool.domain.constants import (
     STATUS_CONCILIADO,
@@ -111,3 +112,43 @@ def test_marcas_precasadas() -> None:
     # B0 fica sem par (A0 excluído) → 03.
     b = con.execute("SELECT status FROM conciliacao_result WHERE origem='B'").fetchone()
     assert b[0] == STATUS_NOT_FOUND
+
+
+# ------------------------------------------------------------------- três passadas
+
+NOTA = KeyDef("NOTA", ["k1"], ["k1"])
+NOTA_VALOR = KeyDef("NOTA_VALOR", ["k1", "valor"], ["k1", "valor"], [False, True])
+
+
+def _status(con, keys, **kw):  # type: ignore[no-untyped-def]
+    conciliar_multichave(con, keys, value_col_a="valor", value_col_b="valor", **kw)
+    return con.execute(
+        "SELECT origem, row_id, key_id, status, grupo FROM conciliacao_result ORDER BY 1, 2"
+    ).fetchall()
+
+
+@pytest.mark.parametrize("keys", [[NOTA, NOTA_VALOR], [NOTA_VALOR, NOTA]])
+def test_ordem_das_chaves_nao_muda_o_que_concilia(keys) -> None:  # type: ignore[no-untyped-def]
+    con = _con([("N", "", "60"), ("N", "", "40")], [("N", "", "60"), ("N", "", "40"), ("N", "", "25")])
+    assert [(r[0], r[3]) for r in _status(con, keys)] == [
+        ("A", STATUS_CONCILIADO), ("A", STATUS_CONCILIADO),
+        ("B", STATUS_CONCILIADO), ("B", STATUS_CONCILIADO), ("B", STATUS_NOT_FOUND)]
+
+
+def test_zera_antes_de_imaterial() -> None:
+    con = _con([("X", "P", "100")], [("X", "Q", "99.5"), ("Y", "P", "100")])
+    r = _status(con, KEYS, limite=1.0)
+    assert [(x[2], x[3]) for x in r] == [
+        ("CHAVE_2", STATUS_CONCILIADO), (None, STATUS_NOT_FOUND), ("CHAVE_2", STATUS_CONCILIADO)]
+
+
+def test_limite_zero_pula_imaterial() -> None:
+    r = _status(_con([("X", "", "100")], [("X", "", "99.99")]), KEYS)
+    assert {x[4] for x in r} == {"Encontrado com diferença, BASE A MAIOR"}
+
+
+def test_cada_linha_uma_vez() -> None:
+    a = [(f"N{i % 7}", f"D{i % 5}", str(i % 4)) for i in range(400)]
+    b = [(f"N{i % 6}", f"D{i % 9}", str(i % 3)) for i in range(300)]
+    r = _status(_con(a, b), KEYS, limite=1.0)
+    assert len(r) == len({x[:2] for x in r}) == 700

@@ -438,11 +438,11 @@ const ConciliacaoConfigForm: FC<ConciliacaoConfigFormProps> = ({
                             name="diferencaImaterial"
                             render={({ field }) => (
                                 <FormItem>
-                                    <FormLabel>Diferença Imaterial (opcional)</FormLabel>
+                                    <FormLabel>Diferença Imaterial (R$)</FormLabel>
                                     <FormControl>
-                                        <Input type="number" step="0.01" placeholder="Ex: 0.01" value={field.value === null || field.value === undefined ? '' : String(field.value)} onChange={(e) => field.onChange(e.target.value === '' ? null : Number(e.target.value))} />
+                                        <Input type="number" step="0.01" min={0} placeholder="0" value={field.value === null || field.value === undefined ? '' : String(field.value)} onChange={(e) => field.onChange(e.target.value === '' ? null : Number(e.target.value))} />
                                     </FormControl>
-                                    <FormDescription>Diferenças abaixo deste valor serão consideradas imateriais</FormDescription>
+                                    <FormDescription>Diferenças até este valor saem como Diferença Imaterial. Use 0 para não aceitar nenhuma.</FormDescription>
                                     <FormMessage />
                                 </FormItem>
                             )}
@@ -455,7 +455,7 @@ const ConciliacaoConfigForm: FC<ConciliacaoConfigFormProps> = ({
                                 <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
                                     <div className="space-y-0.5">
                                         <FormLabel className="text-base">Inverter Sinal</FormLabel>
-                                        <FormDescription>Inverter o sinal dos valores da base fiscal durante a conciliação</FormDescription>
+                                        <FormDescription>Ligue quando a Base B traz os valores com sinal contrário ao da Base A.</FormDescription>
                                     </div>
                                     <FormControl>
                                         <Switch checked={!!field.value} onCheckedChange={field.onChange} />

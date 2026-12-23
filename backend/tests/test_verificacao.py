@@ -1,0 +1,183 @@
+"""Erros de configuração aparecem antes de rodar, e o motor usa o que a tela mostra."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from cenario import Cenario
+from fastapi.testclient import TestClient
+
+from altool.api.app import create_app
+from altool.services.verificacao import verificar_colunas
+
+CAB = ["Nota", "Valor", "Serie"]
+
+
+@pytest.fixture
+def c(tmp_path, monkeypatch) -> Cenario:  # type: ignore[no-untyped-def]
+    monkeypatch.setenv("EXPORT_DIR", str(tmp_path / "exports"))
+    return Cenario(tmp_path)
+
+
+def _codigos(c: Cenario, job: int) -> dict[str, dict[str, Any]]:
+    return {a["codigo"]: a for a in c.avisos(job)}
+
+
+# ------------------------------------------------------------- colunas ausentes
+def test_coluna_ausente() -> None:
+    foto = {
+        "base_a": {"nome": "Razão"}, "base_b": {"nome": "Livro 11/2025"},
+        "chaves": [{"id": "CHAVE_1", "a": ["nota"], "b": ["nota_fiscal_aa"]},
+                   {"id": "CHAVE_2", "a": ["nota", "x"], "b": ["nota_fiscal_aa"]}],
+        "valor_a": "valor", "valor_b": "icms",
+        "estorno": {"col_a": "est", "col_b": "nota", "col_soma": "valor"},
+        "cancelamento": {"coluna": "canc", "valor_cancelado": "S", "valor_nao_cancelado": "N"},
+    }
+    assert verificar_colunas(foto, {"nota", "valor"}, set()) == [
+        'A coluna "x" (Chave_02) não existe na base "Razão".',
+        'A coluna "est" (estorno) não existe na base "Razão".',
+        'A coluna "nota_fiscal_aa" (Chave_01, Chave_02) não existe na base "Livro 11/2025".',
+        'A coluna "icms" (valor) não existe na base "Livro 11/2025".',
+        'A coluna "canc" (cancelamento) não existe na base "Livro 11/2025".',
+    ]
+
+
+def _config(c: Cenario, a: int, b: int, **k: Any) -> dict[str, Any]:
+    return c.configs.create_conciliacao(**{
+        "nome": "cfg", "base_contabil_id": a, "base_fiscal_id": b,
+        "chaves_contabil": {"CHAVE_1": ["nota"]}, "chaves_fiscal": {"CHAVE_1": ["nota"]},
+        "coluna_conciliacao_contabil": "valor", "coluna_conciliacao_fiscal": "valor", **k})
+
+
+def test_api_recusa_antes_de_criar_o_job(c: Cenario) -> None:
+    a = c.base("CONTABIL", [CAB, [1, 10, "x"]])
+    b = c.base("FISCAL", [CAB, [1, 10, "x"]])
+    outra = c.base("FISCAL", [["NF", "Valor"], [1, 10]])
+    cfg = _config(c, a, b)
+    cliente = TestClient(create_app(store=c.store, data=c.data))
+    r = cliente.post("/api/conciliacoes", json={"configConciliacaoId": cfg["id"], "baseFiscalId": outra})
+    assert r.status_code == 400
+    assert r.json()["faltas"] == ['A coluna "nota" (Chave_01) não existe na base "FISCAL 3".']
+    assert c.concil.list_jobs()["total"] == 0
+
+
+def test_job_confere_de_novo_ao_iniciar(c: Cenario) -> None:
+    a, b = c.base("CONTABIL", [CAB, [1, 10, "x"]]), c.base("FISCAL", [CAB, [1, 10, "x"]])
+    cfg = _config(c, a, b)
+    c.concil.create_job({"configConciliacaoId": cfg["id"]})
+    with c.store.tx() as con:
+        con.execute("UPDATE bases SET arquivo_caminho=? WHERE id=?", (str(c.arquivo([["NF", "Valor"], [1, 1]])), b))
+    c.ingerir(b)
+    with pytest.raises(AssertionError, match=r'A coluna "nota" \(Chave_01\) não existe'):
+        c._rodar("jobs_conciliacao", c.concil.process)
+
+
+def test_coluna_abs_que_o_app_ainda_vai_criar_nao_e_ausente(c: Cenario) -> None:
+    """Configuração feita com a ABS de janeiro, rodada com a base de março recém-importada."""
+    a, b = c.base("CONTABIL", [CAB, [1, 10, "x"]]), c.base("FISCAL", [CAB, [1, -10, "x"]])
+    c.bases.definir_coluna_valor(a, "valor")
+    c.bases.definir_coluna_valor(b, "valor")
+    marco = c.base("FISCAL", [CAB, [1, -10, "x"]])
+    cfg = _config(c, a, b, coluna_conciliacao_contabil="abs_valor", coluna_conciliacao_fiscal="abs_valor")
+    job = c.rodar({"configConciliacaoId": cfg["id"], "baseFiscalId": marco})
+    assert c.situacao(job)["B"][0][0] == "01_Conciliado"
+
+
+def test_regra_excluida_nao_e_ignorada(c: Cenario) -> None:
+    a, b = c.base("CONTABIL", [CAB, [1, 10, "x"]]), c.base("FISCAL", [CAB, [1, 10, "x"]])
+    corpo = {"configConciliacaoId": _config(c, a, b)["id"], "configEstornoId": 99}
+    with pytest.raises(ValueError, match="configuração de estorno"):
+        c.concil.create_job(corpo)
+
+
+# ----------------------------------------------------------------- mapeamento
+def test_mapeamento_com_base_trocada(c: Cenario) -> None:
+    a = c.base("CONTABIL", [["Nota", "Valor", "Texto"], [1, 10, "x"]])
+    b = c.base("FISCAL", [["Nota", "Valor", "Obs"], [1, 10, "jan"]])
+    marco = c.base("FISCAL", [["Nota", "Valor", "Obs"], [1, 10, "mar"]])
+    sem_obs = c.base("FISCAL", [["Nota", "Valor"], [1, 10]])
+    chave, mapa = [(["nota"], ["nota"])], [{"coluna_contabil": "texto", "coluna_fiscal": "obs"}]
+    job = c.conciliar(a, b, chaves=chave, valor=("valor", "valor"), mapeamento=mapa, baseFiscalId=marco)
+    comp = c.exportar(job)["Base_Comparativo.xlsx"]
+    assert comp[2][comp[0].index("Texto")] == "mar"
+    assert "MAPEAMENTO_PARCIAL" not in _codigos(c, job)
+    job = c.conciliar(a, b, chaves=chave, valor=("valor", "valor"), mapeamento=mapa, baseFiscalId=sem_obs)
+    aviso = _codigos(c, job)["MAPEAMENTO_PARCIAL"]
+    assert (aviso["severidade"], aviso["quantidade"]) == ("alerta", 1)
+    assert aviso["exemplos"] == [{"Base A": "texto", "Base B": "obs"}]
+
+
+# ---------------------------------------------------------------------- sinal
+def _sinal(c: Cenario, a: list, b: list, **k: Any) -> dict[str, dict[str, Any]]:
+    ia = c.base("CONTABIL", [["Nota", "Valor"], *a])
+    ib = c.base("FISCAL", [["Nota", "Valor"], *b])
+    return _codigos(c, c.conciliar(ia, ib, chaves=[(["nota"], ["nota"])],
+                                   **{"valor": ("valor", "valor"), **k}))
+
+
+@pytest.mark.parametrize("inverter,b,texto", [(False, -100, "ligado"), (True, 100, "desligado")])
+def test_aviso_sinal_trocado(c: Cenario, inverter: bool, b: float, texto: str) -> None:
+    aviso = _sinal(c, [[1, 100], [2, 0], [3, 0], [4, 5]], [[1, b], [2, 0], [3, 0]], inverter=inverter)["SINAL_SUSPEITO"]
+    assert aviso["severidade"] == "alerta"
+    assert aviso["mensagem"] == f"A maioria dos pares zeraria com Inverter Sinal {texto}. Confira a configuração."
+
+
+def test_sinal_certo_nao_avisa(c: Cenario) -> None:
+    assert "SINAL_SUSPEITO" not in _sinal(c, [[1, 100], [2, 5]], [[1, 100], [2, -5]])  # metade
+    assert "SINAL_SUSPEITO" not in _sinal(c, [[1, 0]], [[1, 0]])
+
+
+def test_aviso_inversao_dupla(c: Cenario) -> None:
+    a, b = c.base("CONTABIL", [CAB, [1, 10, "x"]]), c.base("FISCAL", [CAB, [1, 10, "x"]])
+    c.bases.definir_coluna_valor(b, "valor")
+    k: dict[str, Any] = {"chaves": [(["nota"], ["nota"])], "valor": ("valor", "inverter_valor")}
+    assert _codigos(c, c.conciliar(a, b, **k, inverter=True))["INVERSAO_DUPLA"]["severidade"] == "alerta"
+    assert "INVERSAO_DUPLA" not in _codigos(c, c.conciliar(a, b, **k))
+
+
+# --------------------------------------------------------------- chaves atuais
+def _com_par(c: Cenario) -> tuple[int, int, dict[str, Any], dict[str, Any], dict[str, Any]]:
+    a = c.base("CONTABIL", [CAB, [1, 10, "x"]])
+    b = c.base("FISCAL", [CAB, [1, 10, "y"]])
+    ka = c.configs._keys.create_key(nome="nota A", base_tipo="CONTABIL", base_subtipo="x", columns=["nota"])
+    kb = c.configs._keys.create_key(nome="nota B", base_tipo="FISCAL", base_subtipo="x", columns=["nota"])
+    par = c.configs._keys.create_pair(nome="por nota", contabil_key_id=ka["id"], fiscal_key_id=kb["id"])
+    cfg = c.configs.create_conciliacao_from_body({
+        "nome": "Entradas", "base_contabil_id": a, "base_fiscal_id": b,
+        "keys": [{"key_identifier": "CHAVE_1", "keys_pair_id": par["id"]}],
+        "coluna_conciliacao_contabil": "valor", "coluna_conciliacao_fiscal": "valor"})
+    return a, b, ka, kb, cfg
+
+
+def test_editar_chave_muda_proxima_conciliacao_e_nao_o_job_antigo(c: Cenario) -> None:
+    _a, _b, ka, kb, cfg = _com_par(c)
+    antigo = c.rodar({"configConciliacaoId": cfg["id"], "nome": "antigo"})
+    antes = c.exportar(antigo)
+    for k in (ka, kb):
+        c.configs._keys.update_key(k["id"], {"columns": ["nota", "serie"]})
+    novo = c.rodar({"configConciliacaoId": cfg["id"], "nome": "novo"})
+    assert c.situacao(novo)["A"][0][0] == "03_Não Encontrado"
+    assert c.linhas(novo)[0]["CHAVE_1"] == "1_X"
+    assert c.exportar(antigo) == antes
+    assert c.configs.get_conciliacao(cfg["id"])["chaves_contabil"] == {"CHAVE_1": ["nota", "serie"]}  # type: ignore[index]
+
+
+def test_ordem_da_tela_e_a_do_motor(c: Cenario) -> None:
+    *_x, ka, kb, _cfg = _com_par(c)
+    chave = {"contabil_key_id": ka["id"], "fiscal_key_id": kb["id"]}
+    cfg = c.configs.create_conciliacao_from_body({"nome": "o", "keys": [
+        {"key_identifier": "CHAVE_1", "ordem": 2, **chave}, {"key_identifier": "CHAVE_2", "ordem": 1, **chave}]})
+    assert list(cfg["chaves_contabil"]) == ["CHAVE_2", "CHAVE_1"]
+
+
+def test_excluir_chave_em_uso_e_recusado(c: Cenario) -> None:
+    _a, _b, ka, _kb, cfg = _com_par(c)
+    cliente = TestClient(create_app(store=c.store, data=c.data))
+    par = cfg["keys"][0]["keys_pair_id"]
+    for url in (f"/api/keys/{ka['id']}", f"/api/keys-pairs/{par}"):
+        r = cliente.delete(url)
+        assert r.status_code == 409
+        assert 'configuração "Entradas"' in r.json()["error"]
+    c.configs.delete_conciliacao(cfg["id"])
+    assert cliente.delete(f"/api/keys-pairs/{par}").status_code == 204

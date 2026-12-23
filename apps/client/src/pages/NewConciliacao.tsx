@@ -1,27 +1,33 @@
-import { useEffect, useMemo, useCallback } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { FC } from 'react';
 import { useNavigate } from "react-router-dom";
 import { z } from 'zod';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from "sonner";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Loader2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import PageSkeletonWrapper from '@/components/PageSkeletonWrapper';
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fetchBases } from '@/services/baseService';
 import { fetchConfigsConciliacao, fetchConfigsEstorno, fetchConfigsCancelamento, fetchConfigsMapeamento } from '@/services/configsService';
 import { createConciliacao } from '@/services/conciliacaoService';
+import SeletorDeBases from '@/components/SeletorDeBases';
+import { ETAPAS, usaBaseContabil, usaBaseFiscal } from '@/lib/etapas';
 
 const MESSAGES = {
     LOAD_FAIL: 'Falha ao carregar dados iniciais',
     CREATE_SUCCESS: 'Conciliação criada com sucesso!',
     CREATE_FAIL: 'Falha ao criar conciliação',
 } as const;
+
+type ApiError = { response?: { data?: { error?: string; faltas?: string[] } }; message?: string };
 
 const NewConciliacao: FC = () => {
     const navigate = useNavigate();
@@ -64,20 +70,25 @@ const NewConciliacao: FC = () => {
         if (loadError) toast.error(MESSAGES.LOAD_FAIL);
     }, [loadError]);
 
+    const idOpcional = z.number().int().positive().nullable();
     const schema = z.object({
         nome: z.string().min(1, { message: 'Nome é obrigatório' }),
-        configConciliacaoId: z.number({ message: 'Configuração é obrigatória', invalid_type_error: 'Configuração é obrigatória' }).int().positive(),
-        configEstornoId: z.number().int().positive().nullable().optional(),
-        configCancelamentoId: z.number().int().positive().nullable().optional(),
-        configMapeamentoId: z.number().int().positive().nullable().optional(),
-        baseContabilId: z.number().int().positive().nullable().optional(),
-        baseFiscalId: z.number().int().positive().nullable().optional(),
-    }).refine((data) => {
-        if (!data.baseContabilId || !data.baseFiscalId) return true;
-        return data.baseContabilId !== data.baseFiscalId;
-    }, {
-        message: 'Bases contábil e fiscal devem ser diferentes',
-        path: ['baseFiscalId'],
+        etapas: z.array(z.enum(['estorno', 'cancelamento', 'conciliacao'])),
+        configConciliacaoId: idOpcional,
+        configEstornoId: idOpcional,
+        configCancelamentoId: idOpcional,
+        configMapeamentoId: idOpcional,
+        basesContabeis: z.array(z.number()),
+        basesFiscais: z.array(z.number()),
+    }).superRefine((data, ctx) => {
+        const exigir = (etapa: EtapaConciliacao, campo: 'configConciliacaoId' | 'configEstornoId' | 'configCancelamentoId', nome: string) => {
+            if (data.etapas.includes(etapa) && !data[campo]) {
+                ctx.addIssue({ code: 'custom', path: [campo], message: `Escolha a configuração de ${nome} ou desmarque a etapa.` });
+            }
+        };
+        exigir('conciliacao', 'configConciliacaoId', 'conciliação');
+        exigir('estorno', 'configEstornoId', 'estorno');
+        exigir('cancelamento', 'configCancelamentoId', 'cancelamento');
     });
 
     type FormValues = z.infer<typeof schema>;
@@ -86,45 +97,44 @@ const NewConciliacao: FC = () => {
         resolver: zodResolver(schema),
         defaultValues: {
             nome: '',
-            configConciliacaoId: undefined,
+            etapas: ['estorno', 'cancelamento', 'conciliacao'],
+            configConciliacaoId: null,
             configEstornoId: null,
             configCancelamentoId: null,
             configMapeamentoId: null,
-            baseContabilId: null,
-            baseFiscalId: null,
+            basesContabeis: [],
+            basesFiscais: [],
         },
     });
 
     const { control, watch } = form;
-    const watchConciliacaoId = watch('configConciliacaoId');
+    const etapas = watch('etapas');
+    const configConciliacaoId = watch('configConciliacaoId');
+    const configEstornoId = watch('configEstornoId');
+    const configCancelamentoId = watch('configCancelamentoId');
+    const concilia = etapas.includes('conciliacao');
 
-    const selectedConciliacao = useMemo(() => configs.find((cfg) => cfg.id === watchConciliacaoId), [configs, watchConciliacaoId]);
     const contabilBases = useMemo(() => bases.filter((b) => b.tipo === 'CONTABIL'), [bases]);
     const fiscalBases = useMemo(() => bases.filter((b) => b.tipo === 'FISCAL'), [bases]);
 
-    const configBaseContabil = useMemo(() => {
-        if (!selectedConciliacao) return null;
-        return bases.find((b) => b.id === selectedConciliacao.base_contabil_id) || null;
-    }, [bases, selectedConciliacao]);
-
-    const configBaseFiscal = useMemo(() => {
-        if (!selectedConciliacao) return null;
-        return bases.find((b) => b.id === selectedConciliacao.base_fiscal_id) || null;
-    }, [bases, selectedConciliacao]);
+    // Sem base marcada, vale a da configuração: a de conciliação ou, sem ela, a da regra.
+    const daConfiguracao = (id?: number | null) => {
+        const base = bases.find((b) => b.id === id);
+        if (!base) return null;
+        const nome = base.nome?.trim() || `Base ${base.id}`;
+        return base.periodo ? `${nome} (${base.periodo})` : nome;
+    };
+    const conciliacao = concilia ? configs.find((c) => c.id === configConciliacaoId) : undefined;
+    const contabilPadrao = daConfiguracao(concilia
+        ? conciliacao?.base_contabil_id : estornos.find((e) => e.id === configEstornoId)?.base_id);
+    const fiscalPadrao = daConfiguracao(concilia
+        ? conciliacao?.base_fiscal_id : cancelamentos.find((c) => c.id === configCancelamentoId)?.base_id);
 
     useEffect(() => {
-        form.setValue('baseContabilId', null);
-        form.setValue('baseFiscalId', null);
+        form.setValue('basesContabeis', []);
+        form.setValue('basesFiscais', []);
         form.setValue('configMapeamentoId', null);
-    }, [watchConciliacaoId, form]);
-
-    // NOTE: We intentionally allow selecting any mapping config regardless of currently selected bases.
-
-    const formatBaseLabel = useCallback((base?: Base | null) => {
-        if (!base) return '';
-        const nome = base.nome && base.nome.trim().length > 0 ? base.nome.trim() : `Base ${base.id}`;
-        return base.periodo ? `${nome} (${base.periodo})` : nome;
-    }, []);
+    }, [configConciliacaoId, form]);
 
     const createMutation = useMutation({
         mutationFn: (payload: Parameters<typeof createConciliacao>[0]) => createConciliacao(payload),
@@ -134,22 +144,26 @@ const NewConciliacao: FC = () => {
             navigate('/conciliacoes');
         },
         onError: (err: unknown) => {
-            const e = err as { response?: { data?: { error?: string } }; message?: string };
+            const e = err as ApiError;
             console.error('create conciliacao failed', err);
-            toast.error(e?.response?.data?.error || MESSAGES.CREATE_FAIL);
+            // As colunas que faltam aparecem no próprio formulário.
+            if (!e?.response?.data?.faltas) toast.error(e?.response?.data?.error || MESSAGES.CREATE_FAIL);
         },
     });
     const submitting = createMutation.isPending;
+    const faltas = (createMutation.error as ApiError | null)?.response?.data?.faltas ?? [];
 
     const onSubmit = (data: FormValues) => {
+        const da = (etapa: EtapaConciliacao, id: number | null) => (data.etapas.includes(etapa) ? id : null);
         createMutation.mutate({
             nome: data.nome,
-            configConciliacaoId: Number(data.configConciliacaoId),
-            configEstornoId: data.configEstornoId ? Number(data.configEstornoId) : null,
-            configCancelamentoId: data.configCancelamentoId ? Number(data.configCancelamentoId) : null,
-            configMapeamentoId: data.configMapeamentoId ? Number(data.configMapeamentoId) : null,
-            baseContabilId: data.baseContabilId ? Number(data.baseContabilId) : null,
-            baseFiscalId: data.baseFiscalId ? Number(data.baseFiscalId) : null,
+            etapas: data.etapas,
+            configConciliacaoId: da('conciliacao', data.configConciliacaoId),
+            configEstornoId: da('estorno', data.configEstornoId),
+            configCancelamentoId: da('cancelamento', data.configCancelamentoId),
+            configMapeamentoId: da('conciliacao', data.configMapeamentoId),
+            basesContabeis: usaBaseContabil(data.etapas) ? data.basesContabeis : [],
+            basesFiscais: usaBaseFiscal(data.etapas) ? data.basesFiscais : [],
         });
     };
 
@@ -189,158 +203,192 @@ const NewConciliacao: FC = () => {
 
                                 <FormField
                                     control={control}
-                                    name="configConciliacaoId"
+                                    name="etapas"
                                     render={({ field }) => (
                                         <FormItem>
-                                            <FormLabel>Configuração de Conciliação *</FormLabel>
-                                            <FormControl>
-                                                <Select value={field.value ? String(field.value) : ''} onValueChange={(v) => field.onChange(v ? Number(v) : undefined)}>
-                                                    <SelectTrigger>
-                                                        <SelectValue placeholder="Selecione a configuração" />
-                                                    </SelectTrigger>
+                                            <FormLabel>O que rodar?</FormLabel>
+                                            <div className="grid gap-3 md:grid-cols-3">
+                                                {ETAPAS.map((etapa) => (
+                                                    <label key={etapa.id} className="flex cursor-pointer items-start gap-3 rounded-md border p-3">
+                                                        <Checkbox
+                                                            className="mt-0.5"
+                                                            checked={field.value.includes(etapa.id)}
+                                                            onCheckedChange={() => field.onChange(field.value.includes(etapa.id)
+                                                                ? field.value.filter((e) => e !== etapa.id)
+                                                                : [...field.value, etapa.id])}
+                                                        />
+                                                        <span className="flex flex-col gap-1">
+                                                            <span className="text-sm font-medium leading-none">{etapa.label}</span>
+                                                            <span className="text-xs text-muted-foreground">{etapa.hint}</span>
+                                                        </span>
+                                                    </label>
+                                                ))}
+                                            </div>
+                                        </FormItem>
+                                    )}
+                                />
+
+                                {concilia && (
+                                    <FormField
+                                        control={control}
+                                        name="configConciliacaoId"
+                                        render={({ field }) => (
+                                            <FormItem>
+                                                <FormLabel>Configuração de Conciliação *</FormLabel>
+                                                <Select value={field.value ? String(field.value) : ''} onValueChange={(v) => field.onChange(Number(v))}>
+                                                    <FormControl>
+                                                        <SelectTrigger>
+                                                            <SelectValue placeholder="Selecione a configuração" />
+                                                        </SelectTrigger>
+                                                    </FormControl>
                                                     <SelectContent>
                                                         {configs.map((c) => (
                                                             <SelectItem key={c.id} value={String(c.id)}>{c.nome}</SelectItem>
                                                         ))}
                                                     </SelectContent>
                                                 </Select>
-                                            </FormControl>
-                                            <FormMessage />
-                                        </FormItem>
-                                    )}
-                                />
+                                                <FormMessage />
+                                            </FormItem>
+                                        )}
+                                    />
+                                )}
 
-                                <FormField
-                                    control={control}
-                                    name="configEstornoId"
-                                    render={({ field }) => (
-                                        <FormItem>
-                                            <FormLabel>Configuração de Estorno (Opcional)</FormLabel>
-                                            <FormControl>
-                                                <Select value={field.value != null ? String(field.value) : 'none'} onValueChange={(v) => field.onChange(v === 'none' ? null : Number(v))}>
-                                                    <SelectTrigger>
-                                                        <SelectValue placeholder="Nenhuma" />
-                                                    </SelectTrigger>
+                                {etapas.includes('estorno') && (
+                                    <FormField
+                                        control={control}
+                                        name="configEstornoId"
+                                        render={({ field }) => (
+                                            <FormItem>
+                                                <FormLabel>Configuração de Estorno *</FormLabel>
+                                                <Select value={field.value ? String(field.value) : ''} onValueChange={(v) => field.onChange(Number(v))}>
+                                                    <FormControl>
+                                                        <SelectTrigger>
+                                                            <SelectValue placeholder="Selecione a configuração" />
+                                                        </SelectTrigger>
+                                                    </FormControl>
                                                     <SelectContent>
-                                                        <SelectItem value="none">Nenhuma</SelectItem>
-                                                        {estornos.map((e) => (
-                                                            <SelectItem key={e.id} value={String(e.id)}>{e.nome}</SelectItem>
+                                                        {estornos.map((c) => (
+                                                            <SelectItem key={c.id} value={String(c.id)}>{c.nome}</SelectItem>
                                                         ))}
                                                     </SelectContent>
                                                 </Select>
-                                            </FormControl>
-                                            <FormMessage />
-                                        </FormItem>
-                                    )}
-                                />
+                                                <FormMessage />
+                                            </FormItem>
+                                        )}
+                                    />
+                                )}
 
-                                <FormField
-                                    control={control}
-                                    name="configCancelamentoId"
-                                    render={({ field }) => (
-                                        <FormItem>
-                                            <FormLabel>Configuração de Cancelamento (Opcional)</FormLabel>
-                                            <FormControl>
-                                                <Select value={field.value != null ? String(field.value) : 'none'} onValueChange={(v) => field.onChange(v === 'none' ? null : Number(v))}>
-                                                    <SelectTrigger>
-                                                        <SelectValue placeholder="Nenhuma" />
-                                                    </SelectTrigger>
+                                {etapas.includes('cancelamento') && (
+                                    <FormField
+                                        control={control}
+                                        name="configCancelamentoId"
+                                        render={({ field }) => (
+                                            <FormItem>
+                                                <FormLabel>Configuração de Cancelamento *</FormLabel>
+                                                <Select value={field.value ? String(field.value) : ''} onValueChange={(v) => field.onChange(Number(v))}>
+                                                    <FormControl>
+                                                        <SelectTrigger>
+                                                            <SelectValue placeholder="Selecione a configuração" />
+                                                        </SelectTrigger>
+                                                    </FormControl>
                                                     <SelectContent>
-                                                        <SelectItem value="none">Nenhuma</SelectItem>
                                                         {cancelamentos.map((c) => (
                                                             <SelectItem key={c.id} value={String(c.id)}>{c.nome}</SelectItem>
                                                         ))}
                                                     </SelectContent>
                                                 </Select>
-                                            </FormControl>
-                                            <FormMessage />
-                                        </FormItem>
-                                    )}
-                                />
+                                                <FormMessage />
+                                            </FormItem>
+                                        )}
+                                    />
+                                )}
 
-                                <FormField
-                                    control={control}
-                                    name="configMapeamentoId"
-                                    render={({ field }) => (
-                                        <FormItem>
-                                            <FormLabel>Configuração de Mapeamento (Opcional)</FormLabel>
-                                            <FormControl>
-                                                <Select value={field.value != null ? String(field.value) : 'none'} onValueChange={(v) => field.onChange(v === 'none' ? null : Number(v))}>
-                                                    <SelectTrigger>
-                                                        <SelectValue placeholder="Selecione o mapeamento" />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value="none">Nenhuma</SelectItem>
-                                                        {mapConfigs.map((cfg) => (
-                                                            <SelectItem key={cfg.id} value={String(cfg.id)}>{cfg.nome}</SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                            </FormControl>
-                                            <FormMessage />
-                                        </FormItem>
-                                    )}
-                                />
+                                {concilia && (
+                                    <FormField
+                                        control={control}
+                                        name="configMapeamentoId"
+                                        render={({ field }) => (
+                                            <FormItem>
+                                                <FormLabel>Configuração de Mapeamento (Opcional)</FormLabel>
+                                                <FormControl>
+                                                    <Select value={field.value != null ? String(field.value) : 'none'} onValueChange={(v) => field.onChange(v === 'none' ? null : Number(v))}>
+                                                        <SelectTrigger>
+                                                            <SelectValue placeholder="Selecione o mapeamento" />
+                                                        </SelectTrigger>
+                                                        <SelectContent>
+                                                            <SelectItem value="none">Nenhuma</SelectItem>
+                                                            {mapConfigs.map((cfg) => (
+                                                                <SelectItem key={cfg.id} value={String(cfg.id)}>{cfg.nome}</SelectItem>
+                                                            ))}
+                                                        </SelectContent>
+                                                    </Select>
+                                                </FormControl>
+                                                <FormMessage />
+                                            </FormItem>
+                                        )}
+                                    />
+                                )}
 
-                                <FormField
-                                    control={control}
-                                    name="baseContabilId"
-                                    render={({ field }) => (
-                                        <FormItem>
-                                            <FormLabel>Base Contábil (opcional)</FormLabel>
-                                            <FormDescription>Selecione outra base contábil para reaproveitar esta configuração.</FormDescription>
-                                            <FormControl>
-                                                <Select value={field.value != null ? String(field.value) : 'config'} onValueChange={(v) => field.onChange(v === 'config' ? null : Number(v))} disabled={!selectedConciliacao}>
-                                                    <SelectTrigger>
-                                                        <SelectValue placeholder="Selecione uma base contábil" />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value="config" disabled={!selectedConciliacao}>
-                                                            {configBaseContabil ? `Usar ${formatBaseLabel(configBaseContabil)} (configuração)` : 'Selecione uma configuração primeiro'}
-                                                        </SelectItem>
-                                                        {contabilBases.map((base) => (
-                                                            <SelectItem key={base.id} value={String(base.id)}>{formatBaseLabel(base)}</SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                            </FormControl>
-                                            <FormMessage />
-                                        </FormItem>
-                                    )}
-                                />
+                                {usaBaseContabil(etapas) && (
+                                    <FormField
+                                        control={control}
+                                        name="basesContabeis"
+                                        render={({ field }) => (
+                                            <FormItem>
+                                                <FormLabel>Bases Contábeis</FormLabel>
+                                                <FormDescription>
+                                                    {field.value.length > 1
+                                                        ? `${field.value.length} bases marcadas: serão conciliadas juntas, como uma só.`
+                                                        : 'Marque mais de uma para juntar vários períodos.'}
+                                                    {field.value.length === 0 && contabilPadrao && ` Sem marcar, usa ${contabilPadrao}, da configuração.`}
+                                                </FormDescription>
+                                                <SeletorDeBases bases={contabilBases} value={field.value} onChange={field.onChange} />
+                                                <FormMessage />
+                                            </FormItem>
+                                        )}
+                                    />
+                                )}
 
-                                <FormField
-                                    control={control}
-                                    name="baseFiscalId"
-                                    render={({ field }) => (
-                                        <FormItem>
-                                            <FormLabel>Base Fiscal (opcional)</FormLabel>
-                                            <FormDescription>Troque a base fiscal utilizada neste job se necessário.</FormDescription>
-                                            <FormControl>
-                                                <Select value={field.value != null ? String(field.value) : 'config'} onValueChange={(v) => field.onChange(v === 'config' ? null : Number(v))} disabled={!selectedConciliacao}>
-                                                    <SelectTrigger>
-                                                        <SelectValue placeholder="Selecione uma base fiscal" />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value="config" disabled={!selectedConciliacao}>
-                                                            {configBaseFiscal ? `Usar ${formatBaseLabel(configBaseFiscal)} (configuração)` : 'Selecione uma configuração primeiro'}
-                                                        </SelectItem>
-                                                        {fiscalBases.map((base) => (
-                                                            <SelectItem key={base.id} value={String(base.id)}>{formatBaseLabel(base)}</SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                            </FormControl>
-                                            <FormMessage />
-                                        </FormItem>
-                                    )}
-                                />
+                                {usaBaseFiscal(etapas) && (
+                                    <FormField
+                                        control={control}
+                                        name="basesFiscais"
+                                        render={({ field }) => (
+                                            <FormItem>
+                                                <FormLabel>Bases Fiscais</FormLabel>
+                                                <FormDescription>
+                                                    {field.value.length > 1
+                                                        ? `${field.value.length} bases marcadas: serão conciliadas juntas, como uma só.`
+                                                        : 'Marque mais de uma para juntar vários períodos.'}
+                                                    {field.value.length === 0 && fiscalPadrao && ` Sem marcar, usa ${fiscalPadrao}, da configuração.`}
+                                                </FormDescription>
+                                                <SeletorDeBases bases={fiscalBases} value={field.value} onChange={field.onChange} />
+                                                <FormMessage />
+                                            </FormItem>
+                                        )}
+                                    />
+                                )}
 
-                                <div className="flex gap-3 justify-end pt-4">
+                                {faltas.length > 0 && (
+                                    <Alert variant="destructive">
+                                        <AlertTriangle className="h-4 w-4" />
+                                        <AlertTitle>A configuração não serve para estas bases</AlertTitle>
+                                        <AlertDescription>
+                                            <ul className="list-disc pl-4">
+                                                {faltas.map((f) => <li key={f}>{f}</li>)}
+                                            </ul>
+                                        </AlertDescription>
+                                    </Alert>
+                                )}
+
+                                <div className="flex flex-wrap items-center gap-3 justify-end pt-4">
+                                    {etapas.length === 0 && (
+                                        <p className="text-sm text-muted-foreground">Marque ao menos uma etapa em "O que rodar?".</p>
+                                    )}
                                     <Button type="button" variant="outline" onClick={() => navigate("/conciliacoes")}>
                                         Cancelar
                                     </Button>
-                                    <Button type="submit" disabled={submitting}>
+                                    <Button type="submit" disabled={submitting || etapas.length === 0}>
                                         {submitting ? (
                                             <>
                                                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />

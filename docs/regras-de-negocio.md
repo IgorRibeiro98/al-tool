@@ -4,6 +4,10 @@
 **Versão:** 1.0  
 **Escopo:** Módulo API (`apps/api`)
 
+> **Atenção.** O documento nasceu do código da v1 (Node). A referência hoje é a **conciliação
+> feita pelo contador**; onde ela diverge da v1, vale o que está aqui. As seções 1.1, 1.5, 1.6, 1.6.1, 2.4 a
+> 2.8.1, 2.11 a 2.13, 3.4, 3.5, 3.10, 4, 5 e 7 descrevem o app atual (Python). As demais ainda descrevem a v1.
+
 Este documento consolida todas as regras de negócio extraídas do código-fonte da API do AL-Tool, organizadas por domínio funcional.
 
 ---
@@ -27,15 +31,24 @@ Este documento consolida todas as regras de negócio extraídas do código-fonte
 
 ### 1.1 Formatos de Arquivo Suportados
 
-| Formato | Extensão | Observação |
-|---------|----------|------------|
-| Excel | `.xlsx` | Usa ExcelJS streaming |
-| Apache Arrow IPC | `.arrow` | 10-100x mais rápido que JSONL |
-| Excel Binário | `.xlsb` | Python (pyxlsb) |
+| Formato | Extensão | Leitura |
+|---------|----------|---------|
+| Excel | `.xlsx` | DuckDB (`engine/ingest.py`) |
+| Excel binário e antigo | `.xlsb`, `.xls` | `python_calamine` |
+| Texto | `.txt`, `.csv` | DuckDB, depois de convertido para UTF-8 (`engine/texto.py`) |
 
-> **IDEIA 1 Implementada:** Formato binário colunar Apache Arrow substitui JSONL para performance 10-100x melhor.
+**Texto:**
 
-**Regra:** Arquivos Arrow IPC são **priorizados** quando disponíveis (`arquivo_arrow_path` tem precedência sobre `arquivo_caminho`).
+- **Codificação:** pela marca no início do arquivo (UTF-8 ou UTF-16); sem marca, UTF-8 se o arquivo
+  inteiro for válido; senão, cp1252, o padrão do Windows.
+- **Separador:** `;`, tabulação, `|` ou `,`, o que mais aparece na linha do cabeçalho, fora de aspas.
+- Nenhum tipo é adivinhado: zeros à esquerda ficam.
+- Aspas soltas (`"ABC" LTDA`) fazem parte do texto.
+- **Falha em vez de importar errado:** cabeçalho com uma coluna só, linha com mais colunas do que o
+  cabeçalho (a mensagem diz o número da linha) e arquivo SPED, que não é uma tabela.
+
+**PDF não é aceito.** Ele guarda texto posicionado, e não uma tabela: uma coluna deslocada trocaria
+valores sem erro aparente.
 
 ### 1.2 Configuração de Header
 
@@ -68,21 +81,45 @@ nome.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_')
 | 1000 primeiras linhas | `real` | Todos os valores são numéricos |
 | 1000 primeiras linhas | `text` | Pelo menos um valor não é numérico |
 
-### 1.5 Conversão de Valores Numéricos
+### 1.5 Leitura de valores
 
-```typescript
-// Normalização de strings numéricas
-valor.trim().replace(',', '.')  // Converte formato brasileiro para decimal
-parseFloat(normalized)          // Converte para número
-```
+Tudo é importado como texto; o valor é lido pelo conteúdo na hora de conciliar
+(`domain/valores.py`, espelhado em SQL por `engine/sql_valores.py`).
 
-**Regra:** Valores `NaN` ou não-finitos são convertidos para `NULL`.
+- Aceita formato brasileiro (`1.234,56`) e com ponto decimal (`1234.56`).
+- Um texto como `1.234` só é lido como mil e tantos se a coluna usa vírgula decimal e nunca
+  ponto decimal.
+- Vazio, `-` e `NULL` contam como vazio, com valor 0.
+- Um valor que não é número **não vira zero**: a linha sai como `04_Não Avaliado` /
+  `Valor ilegível` e gera aviso.
 
-### 1.6 Tabela de Destino
+### 1.6 Tabela de destino e linhas
 
-- Nome da tabela: `base_{baseId}`
-- Coluna `id` é criada automaticamente como `PRIMARY KEY`
-- Índices são criados automaticamente para colunas de chave configuradas
+- Cada importação cria uma versão: `base_{id}_v1`, `base_{id}_v2`… Uma versão usada por alguma
+  conciliação é preservada; sem uso, é apagada.
+- A leitura vai até a última linha do arquivo, mesmo com linhas em branco no meio ou com a
+  planilha declarando menos linhas. A tela mostra quantas entraram e quais em branco ficaram fora.
+
+### 1.6.1 Coluna de valor, `ABS` e `Inverter`
+
+Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/colunas_valor.py`):
+
+| Coluna | Base A (contábil) | Base B (fiscal) |
+|--------|-------------------|-----------------|
+| `ABS` | valor sem sinal | valor sem sinal |
+| `Inverter` | valor original | valor × −1 |
+
+- **Quem define:** a base de referência na importação, a tela da base, ou a primeira conciliação
+  que usar a base. Vale o que vier primeiro, e a tela pode trocar depois.
+- As três colunas ficam monetárias.
+- Se a planilha já tem uma coluna com esse nome, a do app se chama `ABS (AL-Tool)`; a original não
+  muda.
+- Um valor ilegível é copiado como está. Vazio contaria como zero ao conciliar pela `ABS`.
+- Trocar a coluna de valor tira as anteriores da lista, mas não da tabela: uma chave ou uma
+  conciliação antiga pode usá-las.
+- Uma atribuição que altera a coluna de valor recalcula as duas.
+- Os botões "Adicionar novas colunas" criam `abs_x` e `inverter_x` para outras colunas. Ali, o
+  `INVERTER` troca o sinal nos dois tipos de base.
 
 ### 1.7 Limpeza Pós-Ingestão
 
@@ -171,53 +208,70 @@ limite_diferenca_imaterial: number   // Tolerância para diferenças
 
 ### 2.4 Status de Conciliação
 
-| Status | Código | Descrição |
-|--------|--------|-----------|
-| Conciliado | `01_Conciliado` | Match perfeito |
-| Encontrado c/Diferença | `02_Encontrado c/Diferença` | Match com diferença dentro do limite |
-| Não Encontrado | `03_Não Encontrado` | Sem correspondência |
-| Não Avaliado | `04_Não Avaliado` | Cancelado ou estornado |
+| Status | Código | Quando |
+|--------|--------|--------|
+| Conciliado | `01_Conciliado` | Os valores do grupo zeram, ou a linha é estorno com par |
+| Encontrado c/Diferença | `02_Encontrado c/Diferença` | A chave existe dos dois lados e sobra diferença, **de qualquer tamanho** |
+| Não Encontrado | `03_Não Encontrado` | A chave só existe de um lado, ou a linha não tem chave |
+| Não Avaliado | `04_Não Avaliado` | Nota cancelada, estorno sem par ou valor ilegível |
 
-### 2.5 Grupos Especiais
+### 2.5 Grupos
 
-| Grupo | Descrição | Origem |
-|-------|-----------|--------|
-| `Conciliado_Estorno` | Par de documentos estornados | EstornoBaseAStep |
-| `NF Cancelada` | Nota fiscal cancelada | CancelamentoBaseBStep |
-| `Documentos estornados` | Documentos identificados como estorno | EstornoBaseAStep |
+| Grupo | Status | Descrição |
+|-------|--------|-----------|
+| `Conciliado_Estorno` | 01 | Documentos que se estornam |
+| `Diferença Imaterial` | 02 | Diferença até o limite configurado |
+| `Sem chave` | 03 | Nenhuma chave preenchida |
+| `NF Cancelada` | 04 | Nota cancelada na Base B |
+| `Documentos estornados` | 04 | "Estorno c/" preenchido, sem par que zere |
+| `Valor ilegível` | 04 | O valor não é um número |
 
 ### 2.6 Regras de Matching
 
-```typescript
-const EPSILON = 1e-6;  // Tolerância para comparação de valores float
+Com várias chaves, o app faz três passadas, cada uma na ordem de prioridade das chaves:
 
-// Cálculo de diferença
-difference = value_a - value_b;
+1. grupos cuja diferença zera → `01_Conciliado`;
+2. grupos com diferença até o limite → `02`, `Diferença Imaterial`;
+3. grupos com diferença maior → `02`.
 
-// Classificação
-if (Math.abs(difference) < EPSILON) → STATUS_CONCILIADO
-else if (Math.abs(difference) <= limite_diferenca_imaterial) → STATUS_FOUND_DIFF
-else → STATUS_NOT_FOUND
-```
+A linha sai na primeira passada que a resolve e não volta às seguintes. O que sobra é
+`03_Não Encontrado`. Assim uma chave ampla não prende uma linha que outra chave conciliaria.
 
-### 2.7 Construção de Chave Composta
+**Limite conhecido:** na Base B, as linhas que sobram de uma nota já conciliada ainda podem variar
+com a ordem das chaves (20 de 429 mil na base real de teste).
 
-```typescript
-// Concatenação de valores das colunas de chave
-chave = colunas.map(c => String(row[c] ?? '')).join('_');
-```
+### 2.7 Construção da chave
 
-### 2.8 Pipeline de Conciliação
+As colunas são unidas por `_` depois de normalizadas (`domain/chaves.py`):
 
-**Ordem de execução dos steps:**
+- sem espaços nas pontas e em maiúsculas; só dígitos perde os zeros à esquerda;
+- datas em qualquer formato aceito viram a mesma data;
+- colunas monetárias comparam pelo valor (`10,5` = `10.50`), e vazio vale zero.
 
-1. `NullsBaseAStep` - Normalização de nulos na Base A
-2. `EstornoBaseAStep` - Identificação de estornos na Base A
-3. `NullsBaseBStep` - Normalização de nulos na Base B
-4. `CancelamentoBaseBStep` - Identificação de cancelamentos na Base B
-5. `CreateLightTableStep` - Criação de tabelas leves otimizadas
-6. `ConciliacaoABStep` - Matching principal A × B
-7. `CleanupLightTableStep` - Limpeza de tabelas temporárias
+Se falta outra parte da chave, a linha não usa essa chave.
+
+### 2.8 Ordem da conciliação
+
+1. Estorno na Base A → 2. Cancelamento na Base B → 3. Conciliação A × B → 4. Avisos.
+
+O job grava uma **fotografia** de bases, colunas, chaves e regras. O export lê só dela: mudar a
+base ou a configuração depois não altera uma conciliação já feita. A exceção é o formato
+monetário das colunas, que segue o atual.
+
+### 2.8.1 Conferência da configuração (`services/verificacao.py`)
+
+- **Chaves:** a configuração guarda quais chaves usa e lê as colunas delas na hora de rodar. Editar
+  uma chave vale na próxima conciliação. Uma chave ou par em uso não pode ser excluído.
+- **Colunas ausentes:** ao criar a conciliação, e de novo ao iniciar, o app confere chaves, valor,
+  estorno e cancelamento. Se falta alguma coluna, não roda e diz qual e em que base.
+- **Regra excluída:** se a configuração de estorno, cancelamento ou mapeamento escolhida não existe
+  mais, o job falha, em vez de rodar sem ela.
+- **Mapeamento:** vale para qualquer base que tenha as colunas. Par sem coluna gera o aviso
+  `MAPEAMENTO_PARCIAL`.
+- **`SINAL_SUSPEITO`:** mais da metade dos grupos com par zeraria com "Inverter Sinal" na posição
+  contrária. Grupos zero × zero não contam.
+- **`INVERSAO_DUPLA`:** a coluna de valor da Base B é a `Inverter`, e "Inverter Sinal" está ligado.
+- **Diferença imaterial:** uma configuração nova começa em R$ 1,00; vazio vale zero.
 
 ### 2.9 Uso de Workers
 
@@ -233,6 +287,44 @@ chave = colunas.map(c => String(row[c] ?? '')).join('_');
 - Nome: `conciliacao_result_{jobId}`
 - Colunas fixas: `id`, `job_id`, `chave`, `status`, `grupo`, `a_row_id`, `b_row_id`, `value_a`, `value_b`, `difference`, `a_values`, `b_values`, `created_at`
 - Colunas dinâmicas: Uma coluna para cada `key_identifier` (ex: `CHAVE_1`, `CHAVE_2`)
+
+### 2.11 Busca nos resultados (`services/busca.py`)
+
+- **Onde:** todas as chaves (padrão), uma chave ou qualquer coluna das bases. As de nota vêm
+  primeiro na lista.
+- Uma coluna é procurada nas duas bases quando tem o mesmo título ou quando uma chave ou o mapeamento
+  liga as duas: "Nota Fiscal AA" também procura em "NotaFiscalAA".
+- O termo vale como digitado ou normalizado: `000123` acha `123`. Numa coluna monetária, `1.234,50`
+  acha o valor.
+- A chave exata vem primeiro, e as linhas de A e B do mesmo grupo ficam juntas.
+- Numa conciliação feita antes da fotografia existir, só as chaves.
+
+### 2.12 Etapas isoladas
+
+O usuário escolhe o que rodar: estorno, cancelamento e conciliação, juntos ou separados.
+
+- **Só estorno** usa apenas a base contábil; **só cancelamento**, apenas a fiscal. Sem base
+  escolhida, vale a da configuração da regra.
+- Etapa marcada sem configuração não roda: o app pede para escolher. Etapa desmarcada não roda,
+  mesmo que a configuração tenha sido informada.
+- Linha que nenhuma etapa avaliou fica **sem status**. Não é `03_Não Encontrado`: ninguém procurou.
+- O export traz só as bases usadas. O Comparativo só existe quando houve conciliação.
+
+### 2.13 Vários períodos (`engine/uniao.py`)
+
+Cada lado aceita mais de uma base. Uma nota de janeiro na contábil acha a de março na fiscal
+quando as duas estão na mesma rodada.
+
+- Com mais de uma base, o app junta as linhas numa tabela da conciliação
+  (`conciliacao_{id}_a` e `_b`), casando as colunas pelo nome. Ela some quando a conciliação é excluída.
+- O export ganha `Base de origem` e `Período da base`; a tela, a coluna "Período".
+- A mesma base duas vezes no mesmo lado é recusada.
+- Coluna usada em chave, valor ou regra tem de existir em **todas** as bases do lado. As demais
+  ficam vazias onde faltam, com aviso.
+- Cada base mantém a sua leitura de números: `1.234` pode ser mil em uma e um e pouco em outra.
+- **Avisos:** duas bases do mesmo período (`PERIODO_REPETIDO`); chave com data ou período, que impede
+  o encontro entre meses (`CHAVE_COM_PERIODO`); coluna que falta em alguma base
+  (`COLUNA_FORA_DE_UMA_BASE`); estorno com bases de anos diferentes (`ESTORNO_ENTRE_ANOS`).
 
 ---
 
@@ -259,29 +351,21 @@ tipoDestino ∈ ['FISCAL', 'CONTABIL']               // Tipos válidos
 | `OVERWRITE` | Sobrescreve valores existentes |
 | `ONLY_EMPTY` | Apenas preenche células vazias |
 
-### 3.4 Definição de Valor Vazio
+### 3.4 O que é copiado (`engine/atribuicao.py`)
 
-```typescript
-function isEmptyValue(val: unknown): boolean {
-  if (val === null || val === undefined) return true;
-  const str = String(val).trim();
-  return str === '' || 
-         str.toLowerCase() === 'null' || 
-         str === '0' || 
-         str === '0.00';
-}
-```
+- **Origem sem valor** (em branco ou `NULL`): o destino fica como estava. Zero é um valor e é copiado.
+- **Chave repetida na origem:** se todas as linhas com valor concordam, a coluna é copiada. Se
+  discordam, o destino fica como estava. A decisão é por coluna, e o app não soma nem junta valores.
+- **`ONLY_EMPTY`:** o destino conta como vazio se está em branco, `NULL`, `0` ou `0.00`.
+- **Coluna nova no destino:** sem valor a copiar, fica vazia.
 
-### 3.5 Normalização de Valores para Chave
+Avisos: `ATRIBUICAO_AMBIGUA`, `ORIGEM_VAZIA` e `SEM_CORRESPONDENCIA`.
 
-```typescript
-function normalizeKeyValue(val: unknown): string {
-  if (val === null || val === undefined) return '';
-  const str = String(val).trim();
-  if (str.toLowerCase() === 'null') return '';
-  return str;
-}
-```
+### 3.5 Chave
+
+É a chave normalizada da conciliação (seção 2.7): `000123` casa com `123`, e uma parte vazia não
+casa com nada. Com várias chaves, cada linha do destino usa só a primeira que casa. As duas pontas
+da chave precisam ter o mesmo número de colunas.
 
 ### 3.6 Seleção de Colunas
 
@@ -311,7 +395,7 @@ Colunas que **NÃO** são sobrescritas durante atribuição:
 
 ### 3.10 Colunas CHAVE_n
 
-Para cada chave configurada, uma coluna `CHAVE_n` é criada contendo a concatenação dos valores das colunas da chave.
+Para cada chave configurada, uma coluna `CHAVE_n` é criada contendo a chave normalizada da linha do destino.
 
 ### 3.11 Uso de Workers
 
@@ -335,48 +419,32 @@ Para cada chave configurada, uma coluna `CHAVE_n` é criada contendo a concatena
 
 ### 4.1 Conceito
 
-Identificar pares de documentos na **mesma base** (contábil) onde a soma de valores é aproximadamente zero, indicando operação de estorno.
+Na Base A, "Estorno c/" cita o número do documento que a linha estorna.
 
 ### 4.2 Configuração
 
-```typescript
-{
-  coluna_a: string,      // Coluna de identificação A (ex: doc_origem)
-  coluna_b: string,      // Coluna de identificação B (ex: doc_referencia)
-  coluna_soma: string,   // Coluna de valor para soma
-  limite_zero: number    // Tolerância para considerar soma = 0
-}
-```
+| Campo | Exemplo |
+|-------|---------|
+| `coluna_a` e `coluna_b` | "Estorno c/" e "Nº doc.", em qualquer ordem: a menos preenchida é a de estorno |
+| `coluna_soma` | "Montante" |
 
-### 4.3 Algoritmo de Matching
+`limite_zero` não é mais usado: o estorno precisa zerar no centavo.
 
-```typescript
-const SOMA_PRECISION = 100;  // 2 casas decimais
+### 4.3 Regra (`domain/estorno.py`)
 
-// Indexação por valor de soma
-somaKey = Math.round(soma * SOMA_PRECISION);
+Documentos ligados por citação formam um grupo. Em cada grupo:
 
-// Para cada item A, busca item B onde:
-// |soma_A + soma_B| <= limite_zero
-```
-
-**Complexidade:** O(n) usando lookup indexado, ao invés de O(n²) com nested loops.
+1. se a soma inteira zera, todas as linhas são estorno;
+2. senão, os pares que se citam e se anulam são estorno;
+3. do que sobra, quem tem "Estorno c/" preenchido vira `Documentos estornados`; quem só foi
+   citado segue para a conciliação.
 
 ### 4.4 Resultado
 
-- Pares encontrados recebem:
-  - `status = '01_Conciliado'`
-  - `grupo = 'Conciliado_Estorno'`
-- Documentos não pareados recebem:
-  - `status = '04_Não Avaliado'`
-  - `grupo = 'Documentos estornados'`
-
-### 4.5 Uso de Workers
-
-| Volume de Entries | Estratégia |
-|-------------------|------------|
-| < 5.000 entries | Processamento síncrono |
-| ≥ 5.000 entries | Worker único (algoritmo depende de estado global) |
+| Caso | Status | Grupo |
+|------|--------|-------|
+| Zerou | `01_Conciliado` | `Conciliado_Estorno` |
+| Não zerou | `04_Não Avaliado` | `Documentos estornados`, com aviso |
 
 ---
 
@@ -398,31 +466,15 @@ Identificar registros na **Base B (fiscal)** marcados como cancelados, para excl
 
 ### 5.3 Regra de Identificação
 
-```typescript
-// Comparação case-insensitive com trim
-lower(trim(ifnull(coluna_indicador, ''))) === lower(trim(valor_cancelado))
-```
+Espaços e maiúsculas não importam, e `valor_cancelado` aceita vários valores separados por vírgula
+(`S, Sim`). O app avisa quando aparece um indicador que não está na configuração, quando nenhuma
+cancelada é encontrada e quando a conciliação roda sem essa regra.
 
 ### 5.4 Resultado
 
 Registros cancelados recebem:
 - `status = '04_Não Avaliado'`
 - `grupo = 'NF Cancelada'`
-
-### 5.5 Estratégia por Volume
-
-| Volume da Tabela | Estratégia |
-|------------------|------------|
-| ≤ 500.000 rows | INSERT direto |
-| > 500.000 rows | INSERT em batches por faixa de ID |
-
-### 5.6 Batch Size Dinâmico
-
-| RAM Disponível | Batch Size |
-|----------------|------------|
-| < 6GB | 5.000 |
-| 6-10GB | 10.000 |
-| > 10GB | 20.000 |
 
 ---
 
@@ -476,45 +528,36 @@ const DEFAULT_VALIDATION_DAYS = 30;  // intervalo entre validações online
 
 ## 7. Exportação
 
-### 7.1 Formatos de Exportação
+### 7.1 Arquivos (`engine/export_combined.py`)
 
-| Formato | Conteúdo |
-|---------|----------|
-| `.xlsx` | Planilha única com resultados |
-| `.zip` | `Base_A.xlsx`, `Base_B.xlsx`, `Base_Comparativo.xlsx` |
+Um ZIP com as planilhas escolhidas pelo usuário:
 
-### 7.2 Estrutura do ZIP
+| Arquivo | Conteúdo | Cabeçalho | Linhas |
+|---------|----------|-----------|--------|
+| `Base_A.xlsx` | Base contábil | azul `#3C78D8` | `#E8F0FE` |
+| `Base_B.xlsx` | Base fiscal | cinza `#78909C` | brancas |
+| `Base_Comparativo.xlsx` | Base A sobre a Base B, com as colunas da A | azul | como na base de cada linha |
 
-```
-{nome_job}.zip
-├── Base_A.xlsx    # Base contábil com colunas status, chave, grupo
-├── Base_B.xlsx    # Base fiscal com colunas status, chave, grupo
-└── Base_Comparativo.xlsx  # Comparativo lado a lado
-```
+Depois das colunas da base vêm `Chave_01`, `Chave_02`…, `status`, `chave` e `grupo`. `chave` diz
+qual chave casou a linha, `Estorno c/` ou `NULL`.
 
-### 7.3 Formatação Monetária
+O Excel aceita 1.048.576 linhas por aba. Acima disso, o arquivo continua em `Resultado (2)`.
 
-```typescript
-// Colunas identificadas como monetárias
-numFmt = '#,##0.00'
+### 7.2 Valores
 
-// Normalização de valores string
-'12.345,67' → 12345.67  // Remove separador de milhar, troca vírgula por ponto
-```
+- A coluna de valor, `ABS`, `Inverter` e as marcadas como monetárias são números, `#,##0.00`.
+  Vazio vira 0,00; o que não é número sai com o texto original.
+- **Sinal da coluna de valor da Base B:** × −1 com "Inverter Sinal" desligado, original com ele
+  ligado. Assim **a soma do Comparativo é a diferença A − B**, e é zero no que conciliou. Uma
+  devolução continua com o sinal contrário ao das outras notas.
+- As demais colunas saem como texto, com datas em `dd/mm/aaaa` e `NULL` nos vazios. Nota e documento
+  não perdem zeros, e um texto iniciado por `=` não vira fórmula.
 
-### 7.4 Cores de Header
+### 7.3 Colunas do Comparativo
 
-| Base | Cor do Header | Formato ARGB |
-|------|---------------|--------------|
-| Base A (Contábil) | Azul | `FF3C78D8` |
-| Base B (Fiscal) | Cinza | `FF78909C` |
-
-### 7.5 Processamento de Exportação
-
-```typescript
-PARALLEL_BASE_EXPORT = true   // Exporta Base A e B em paralelo (se RAM > 2GB)
-ZIP_COMPRESSION_LEVEL = 6     // Nível de compressão (1-9)
-```
+Cada coluna da Base A recebe a correspondente da B, nesta ordem de prioridade: a de valor; as das
+chaves; `ABS` e `Inverter`; o mapeamento do usuário; as de mesmo nome. Sem correspondência, sai
+`NULL`, ou 0,00 nas numéricas.
 
 ---
 
@@ -624,6 +667,24 @@ Define correspondência entre colunas de bases diferentes:
 
 ## 9. Performance e Limites
 
+### 9.0 Tempos medidos (app atual)
+
+`python -m altool.tools.medir storage/ref` repete a medição. Máquina de desenvolvimento, 12 núcleos:
+
+| Etapa | Antes | Agora |
+|---|---|---|
+| Importar 429 mil linhas × 73 colunas (`.xlsx`) | 44 s | 18 s |
+| Conciliar 200 mil linhas | — | 1,6 s |
+| Exportar o Comparativo (200 mil × 48) | 37 s | 5 s |
+| Exportar as três planilhas (a Base B tem 160 colunas) | 176 s | 23 s |
+| Conciliar 1,2 milhão de linhas (seis períodos por lado) | — | 32 s |
+| Exportar 1,2 milhão de linhas, em duas abas | — | 24 s |
+
+O `.xlsx` é escrito por `engine/xlsx_escrita.py`: o DuckDB monta o XML das linhas em lotes, e o
+Python compacta e grava. O DuckDB trabalha com até 1 GB de memória e usa o disco além disso.
+
+As seções 9.1 em diante descrevem a v1.
+
 ### 9.1 Perfis de Hardware
 
 | Perfil | RAM | CPUs | Características |
@@ -699,14 +760,6 @@ DEFAULT_RESULT_PAGE_SIZE = 50
 ```typescript
 FAST_MODE_THRESHOLD = 500000   // Usa UPDATE único abaixo deste limite
 BATCH_SIZE = 50000             // Tamanho do batch para tabelas grandes
-```
-
-### 9.6 Exportação
-
-```typescript
-EXPORT_CHUNK_SIZE = dinâmico   // Baseado em RAM disponível
-TEMP_INDEX_THRESHOLD = dinâmico // Cria índice temp acima deste limite
-ZIP_COMPRESSION_LEVEL = 6      // Pode ser configurado via ENV
 ```
 
 ### 9.7 Light Tables (Otimização)
@@ -837,11 +890,7 @@ const EXCLUDE_COLS = ['dest_row_id', 'orig_row_id', 'created_at', 'updated_at'];
 
 ## Formatos de Arquivo Suportados
 
-| Extensão | MIME Type | Processador |
-|----------|-----------|-------------|
-| `.xlsx` | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` | ExcelJS |
-| `.xlsb` | `application/vnd.ms-excel.sheet.binary.macroEnabled.12` | Python (pyxlsb) |
-| `.arrow` | `application/vnd.apache.arrow.file` | Apache Arrow |
+Ver a seção 1.1.
 
 ---
 
@@ -850,6 +899,8 @@ const EXCLUDE_COLS = ['dest_row_id', 'orig_row_id', 'created_at', 'updated_at'];
 | Data | Versão | Descrição |
 |------|--------|-----------|
 | 01/02/2026 | 1.0 | Versão inicial extraída do código-fonte |
+| 23/12/2026 | 1.1 | Valores, chaves, três passadas, estorno e cancelamento conforme o contador |
+| 23/12/2026 | 1.2 | Exportação: números, sinal da Base B, coluna chave e limite de linhas |
 
 ---
 

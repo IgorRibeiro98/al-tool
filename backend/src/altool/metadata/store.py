@@ -263,6 +263,21 @@ _SCHEMA: tuple[str, ...] = (
         updated_at TEXT DEFAULT (datetime('now'))
     )
     """,
+    # Avisos de qualidade: tudo que o app descartou, zerou ou não entendeu.
+    """
+    CREATE TABLE IF NOT EXISTS avisos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        escopo TEXT NOT NULL,
+        escopo_id INTEGER NOT NULL,
+        codigo TEXT NOT NULL,
+        severidade TEXT NOT NULL,
+        mensagem TEXT NOT NULL,
+        quantidade INTEGER NOT NULL DEFAULT 0,
+        exemplos TEXT,
+        created_at TEXT DEFAULT (datetime('now'))
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_avisos_escopo ON avisos (escopo, escopo_id)",
 )
 
 
@@ -270,6 +285,13 @@ _SCHEMA: tuple[str, ...] = (
 # altera tabela existente. Cada uma roda em try/except (ignora "duplicate column").
 _MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE export_jobs ADD COLUMN sheets TEXT",
+    "ALTER TABLE jobs_conciliacao ADD COLUMN fotografia TEXT",
+    "ALTER TABLE bases ADD COLUMN coluna_valor TEXT",
+    "ALTER TABLE base_columns ADD COLUMN derivada TEXT",  # "ABS"/"INVERTER" criadas pelo app
+    # Listas JSON: etapas a rodar, e as bases de cada lado quando há mais de uma.
+    "ALTER TABLE jobs_conciliacao ADD COLUMN etapas TEXT",
+    "ALTER TABLE jobs_conciliacao ADD COLUMN bases_a TEXT",
+    "ALTER TABLE jobs_conciliacao ADD COLUMN bases_b TEXT",
 )
 
 

@@ -27,7 +27,6 @@ type EstornoConfig = {
     coluna_a?: string | null;
     coluna_b?: string | null;
     coluna_soma?: string | null;
-    limite_zero?: boolean | null;
     ativa?: boolean;
 };
 
@@ -49,15 +48,14 @@ const EstornoRow: FC<{
                 <p className="font-medium">{config.nome}</p>
                 <div className="flex gap-4 text-sm text-muted-foreground">
                     <span>
-                        Coluna A: <span className="font-mono">{colA}</span>
+                        Estorno: <span className="font-mono">{colA}</span>
                     </span>
                     <span>
-                        Coluna B: <span className="font-mono">{colB}</span>
+                        Documento: <span className="font-mono">{colB}</span>
                     </span>
                     <span>
-                        Soma: <span className="font-mono">{colSum}</span>
+                        Valor: <span className="font-mono">{colSum}</span>
                     </span>
-                    <span>Limite Zero: {config.limite_zero ? "Sim" : "Não"}</span>
                 </div>
                 <p className="text-sm text-muted-foreground">{baseLabel ?? String(config.base_id ?? "-")}</p>
             </div>

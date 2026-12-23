@@ -145,7 +145,7 @@ const ConfigKeys: FC = () => {
         },
         onError: (err) => {
             console.error(`${SCOPE} - delete failed`, err);
-            toast.error('Falha ao remover chave');
+            toast.error((err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Falha ao remover chave');
         },
         onSettled: () => {
             setDeletePending(null);

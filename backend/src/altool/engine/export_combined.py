@@ -13,15 +13,20 @@ no dump cru da v2 (`export.py`). São três planilhas estilizadas, empacotadas n
 Fidelidade à v1:
   - header estilizado (fundo azul p/ A `#3C78D8`, cinza p/ B `#78909C`, fonte branca bold);
   - zebra por base (A em `#E8F0FE`, B em branco) — no comparativo, A e B mantêm sua cor;
-  - colunas monetárias (flag `is_monetary`) escritas como número com formato BR `#,##0.00`;
   - datas ISO/BR reformatadas para `dd/mm/aaaa`; vazios de coluna não-monetária → `"NULL"`.
+
+Valores (requisito da ata):
+  - a coluna de valor e as monetárias são números, `#,##0.00`; o que não é número sai como veio;
+  - a coluna de valor da Base B sai com o sinal que faz a soma do Comparativo ser a diferença
+    A − B: × −1 com "Inverter" desligado, original com ele ligado.
+
+O Excel aceita 1.048.576 linhas por aba: acima disso, o arquivo continua em outra.
 
 Reconstrução do dado (v2): cada linha do `conciliacao_result` é nível-linha com `origem`
 A/B e `row_id` = `rowid` da tabela base — o mesmo join que o engine usa para enriquecer o
 resultado. Aqui juntamos de volta a linha base completa (todas as colunas originais).
 
-Streaming: xlsxwriter em `constant_memory` + `fetchmany` — escreve centenas de milhares de
-linhas sem estourar RAM (mesma estratégia do `export_resultado_xlsx`).
+A escrita é em lotes, com o XML montado pelo DuckDB (`xlsx_escrita.py`).
 """
 
 from __future__ import annotations
@@ -34,14 +39,16 @@ from typing import Callable, Sequence
 
 import duckdb
 
+from ..domain.chaves import rotulo_chave
+from ..domain.constants import CHAVE_ESTORNO
+from .sql_valores import ilegivel_sql, usa_ponto_milhar, valor_sql
+from .xlsx_escrita import Bloco, Celula, gravar_xlsx
+
 # Cores (v1 ConciliacaoExportService.ts:55-65), sem o alfa ARGB.
 HEADER_A = "#3C78D8"
 HEADER_B = "#78909C"
 ROW_A = "#E8F0FE"
 ROW_B = "#FFFFFF"
-MONEY_FMT = "#,##0.00"
-
-_FETCH_CHUNK = 20_000
 
 # Coerção de data em SQL (port das regex de ConciliacaoExportService.ts): datas ISO
 # (YYYY-MM-DD[T…]) viram dd/mm/aaaa. Empurrada para o DuckDB (vetorizado, em C++) em vez de
@@ -84,6 +91,7 @@ class BaseSheetMeta:
 
     table: str
     columns: Sequence[SheetColumn]
+    coluna_valor: str | None = None  # sempre número; na Base B, com o sinal da diferença
 
 
 def export_zip(
@@ -91,11 +99,12 @@ def export_zip(
     out_path: str,
     *,
     result_table: str,
-    meta_a: BaseSheetMeta,
-    meta_b: BaseSheetMeta,
+    meta_a: BaseSheetMeta | None,
+    meta_b: BaseSheetMeta | None,
     key_ids: Sequence[str],
     mapping_pairs: Sequence[tuple[str, str]] = (),
     sheets: Sequence[str] | None = None,
+    inverter: bool = False,
     progress: ProgressCb | None = None,
 ) -> str:
     """Gera o ZIP com as planilhas selecionadas em `out_path`. Retorna `out_path`.
@@ -103,8 +112,8 @@ def export_zip(
     `sheets`: quais planilhas gerar (subconjunto de `ALL_SHEETS`); None/vazio → todas.
     Gerar só o Comparativo é ~3x mais rápido numa base fiscal grande (evita reescrever a
     Base_B inteira). `key_ids`: nomes das colunas CHAVE_n no `result_table`. `mapping_pairs`:
-    [(coluna_A, coluna_B)] extras do mapeamento (além das colunas de mesmo nome), para
-    posicionar B sob o esquema de A no comparativo.
+    [(coluna_A, coluna_B)] além das colunas de mesmo nome, para posicionar B sob o esquema de A
+    no comparativo; numa coluna de A repetida, vale o primeiro par.
     """
     sel = normalize_sheets(sheets)
 
@@ -112,160 +121,123 @@ def export_zip(
         if progress:
             progress(code, pct)
 
-    # (chave de seleção, nome no ZIP, código de progresso, builder) na ordem canônica.
-    plan: list[tuple[str, str, str, Callable[[str], None]]] = [
-        (SHEET_A, "Base_A.xlsx", "A", lambda p: _build_base_sheet(
-            con, p, meta=meta_a, result_table=result_table, side="A",
-            key_ids=key_ids, header_color=HEADER_A, row_color=ROW_A)),
-        (SHEET_B, "Base_B.xlsx", "B", lambda p: _build_base_sheet(
-            con, p, meta=meta_b, result_table=result_table, side="B",
-            key_ids=key_ids, header_color=HEADER_B, row_color=ROW_B)),
-        (SHEET_COMBINED, "Base_Comparativo.xlsx", "COMBINED", lambda p: _build_combined_sheet(
-            con, p, meta_a=meta_a, meta_b=meta_b, result_table=result_table,
-            key_ids=key_ids, mapping_pairs=mapping_pairs)),
-    ]
+    neg_b = not inverter
+    # (seleção, nome no ZIP, código de progresso, aba, cor do cabeçalho, títulos de, blocos) na ordem canônica.
+    plan: list[tuple[str, str, str, str, str, BaseSheetMeta, list[Bloco]]] = []
+    if meta_a:
+        a = _base_select(con, meta_a, "A", key_ids, result_table, cor=ROW_A)
+        plan.append((SHEET_A, "Base_A.xlsx", "A", "Base_A", HEADER_A, meta_a, [a]))
+    if meta_b:
+        b = _base_select(con, meta_b, "B", key_ids, result_table, cor=ROW_B, negar=neg_b)
+        plan.append((SHEET_B, "Base_B.xlsx", "B", "Base_B", HEADER_B, meta_b, [b]))
+    if meta_a and meta_b:
+        b_em_a = _combined_b_select(
+            con, meta_a, meta_b, _build_mapping(meta_a, meta_b, mapping_pairs), key_ids,
+            result_table, cor=ROW_B, negar=neg_b)
+        plan.append((SHEET_COMBINED, "Base_Comparativo.xlsx", "COMBINED", "Resultado", HEADER_A,
+                     meta_a, [a, b_em_a]))
     steps = [item for item in plan if item[0] in sel]
 
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="altool_export_") as tmp:
         built: list[tuple[str, str]] = []
-        for i, (_key, arcname, code, build) in enumerate(steps):
+        for i, (_key, arcname, code, aba, cor, meta, blocos) in enumerate(steps):
             # Progresso proporcional ao nº de planilhas selecionadas (0→90% construindo).
             report(f"EXPORT_BUILDING_{code}", round(5 + 85 * i / len(steps)))
             path = str(Path(tmp) / arcname)
-            build(path)
+            gravar_xlsx(
+                con, path, aba=aba, cor_cabecalho=cor, blocos=blocos,
+                titulos=[*(c.header for c in meta.columns), *map(rotulo_chave, key_ids),
+                         *_EXTRA_HEADERS])
             built.append((arcname, path))
             report(f"EXPORT_BUILT_{code}", round(5 + 85 * (i + 1) / len(steps)))
 
-        with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        # O XML repete tanto que compactar o .xlsx de novo, no nível mais rápido, corta o tamanho.
+        with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
             for arcname, path in built:
                 zf.write(path, arcname)
         report("EXPORT_ZIPPED", 95)
     return out_path
 
 
-# ---------------------------------------------------------------- planilha base
-def _build_base_sheet(
-    con: duckdb.DuckDBPyConnection, out_path: str, *, meta: BaseSheetMeta,
-    result_table: str, side: str, key_ids: Sequence[str],
-    header_color: str, row_color: str,
-) -> int:
-    """Escreve Base_A.xlsx ou Base_B.xlsx (uma linha por linha da base, com resultado)."""
-    import xlsxwriter
-
-    headers = [c.header for c in meta.columns] + _key_headers(key_ids) + list(_EXTRA_HEADERS)
-    money_idx = {i for i, c in enumerate(meta.columns) if c.is_monetary}
-
-    wb = xlsxwriter.Workbook(out_path, {"constant_memory": True})
-    wb.use_zip64()  # bases fiscais (100k+ linhas) estouram o zip padrão do .xlsx
-    try:
-        ws = wb.add_worksheet(f"Base_{side}")
-        fmts = _make_formats(wb, header_color, row_color)
-        for col, name in enumerate(headers):
-            ws.write(0, col, name, fmts["header"])
-
-        sql = _base_select_sql(meta, result_table, side, key_ids)
-        return _stream_rows(con, sql, ws, money_idx=money_idx,
-                            row_fmt=fmts["text"], money_fmt=fmts["money"])
-    finally:
-        wb.close()
+# ------------------------------------------------------------------ SQL
+def _base_select(
+    con: duckdb.DuckDBPyConnection, meta: BaseSheetMeta, side: str, key_ids: Sequence[str],
+    result_table: str, *, cor: str, negar: bool = False,
+) -> Bloco:
+    """As colunas da base + CHAVE_n/status/chave/grupo."""
+    cols = [(c.sqlite_name, _numerica(meta, c), negar and c.sqlite_name == meta.coluna_valor)
+            for c in meta.columns]
+    return _montar(con, meta.table, cols, side, key_ids, result_table, cor)
 
 
-# ------------------------------------------------------------- planilha comparativa
-def _build_combined_sheet(
-    con: duckdb.DuckDBPyConnection, out_path: str, *, meta_a: BaseSheetMeta,
-    meta_b: BaseSheetMeta, result_table: str, key_ids: Sequence[str],
-    mapping_pairs: Sequence[tuple[str, str]],
-) -> int:
-    """Comparativo: linhas de A (colunas de A) empilhadas sobre linhas de B (mapeadas em A).
-
-    O esquema de colunas é o da Base A; os índices monetários também (aplicados a ambos os
-    lados). A cada linha de B, cada coluna de A é preenchida com a coluna de B mapeada (mesmo
-    nome ou par do mapeamento), ou vazio quando não há correspondência.
-    """
-    import xlsxwriter
-
-    headers = [c.header for c in meta_a.columns] + _key_headers(key_ids) + list(_EXTRA_HEADERS)
-    money_idx = {i for i, c in enumerate(meta_a.columns) if c.is_monetary}
-    mapping = _build_mapping(meta_a, meta_b, mapping_pairs)
-
-    wb = xlsxwriter.Workbook(out_path, {"constant_memory": True})
-    wb.use_zip64()  # comparativo (A+B) estoura o zip padrão do .xlsx em escala real
-    try:
-        ws = wb.add_worksheet("Resultado")
-        fmts_a = _make_formats(wb, HEADER_A, ROW_A)
-        fmts_b = _make_formats(wb, HEADER_A, ROW_B)  # header sempre azul (esquema de A)
-        for col, name in enumerate(headers):
-            ws.write(0, col, name, fmts_a["header"])
-
-        # Linhas de A primeiro (colunas próprias), depois linhas de B (mapeadas em A).
-        sql_a = _base_select_sql(meta_a, result_table, "A", key_ids)
-        written = _stream_rows(con, sql_a, ws, money_idx=money_idx,
-                               row_fmt=fmts_a["text"], money_fmt=fmts_a["money"], start_row=1)
-
-        sql_b = _combined_b_select_sql(meta_a, meta_b, mapping, result_table, key_ids)
-        written += _stream_rows(con, sql_b, ws, money_idx=money_idx,
-                                row_fmt=fmts_b["text"], money_fmt=fmts_b["money"],
-                                start_row=written + 1)
-        return written
-    finally:
-        wb.close()
+def _combined_b_select(
+    con: duckdb.DuckDBPyConnection, meta_a: BaseSheetMeta, meta_b: BaseSheetMeta,
+    mapping: dict[str, str], key_ids: Sequence[str], result_table: str, *, cor: str, negar: bool,
+) -> Bloco:
+    """As linhas de B sob o esquema de A; o formato de cada coluna é o de A."""
+    cols: list[tuple[str | None, bool, bool]] = [
+        (mapping.get(c.sqlite_name), _numerica(meta_a, c),
+         negar and c.sqlite_name == meta_a.coluna_valor)
+        for c in meta_a.columns
+    ]
+    return _montar(con, meta_b.table, cols, "B", key_ids, result_table, cor)
 
 
-# ------------------------------------------------------------------ SQL builders
-def _base_select_sql(
-    meta: BaseSheetMeta, result_table: str, side: str, key_ids: Sequence[str]
-) -> str:
-    """SELECT das colunas da base (monetárias já como número) + CHAVE_n/status/chave/grupo."""
-    base_cols = ", ".join(_col_expr("b", c) for c in meta.columns)
-    return _wrap_result_join(base_cols, meta.table, result_table, side, key_ids)
+def _numerica(meta: BaseSheetMeta, col: SheetColumn) -> bool:
+    return col.is_monetary or col.sqlite_name == meta.coluna_valor
 
 
-def _combined_b_select_sql(
-    meta_a: BaseSheetMeta, meta_b: BaseSheetMeta, mapping: dict[str, str],
-    result_table: str, key_ids: Sequence[str],
-) -> str:
-    """SELECT das linhas de B posicionadas sob o esquema de A (coluna a coluna)."""
-    b_types = {c.sqlite_name: c for c in meta_b.columns}
-    exprs: list[str] = []
-    for a_col in meta_a.columns:
-        mapped = mapping.get(a_col.sqlite_name)
-        if mapped and mapped in b_types:
-            # Usa o flag monetário de A (esquema do comparativo), mas a coluna de B.
-            exprs.append(_col_expr("b", SheetColumn(mapped, a_col.header, a_col.is_monetary)))
-        elif a_col.is_monetary:
-            exprs.append("0.0")
+def _montar(
+    con: duckdb.DuckDBPyConnection, table: str, cols: Sequence[tuple[str | None, bool, bool]],
+    side: str, key_ids: Sequence[str], result_table: str, cor: str,
+) -> Bloco:
+    """`cols`: (coluna da tabela ou None se não há, é número, troca o sinal)."""
+    milhar = {c: usa_ponto_milhar(con, table, c) for c, num, _ in cols if c and num}
+    ilegiveis = _com_ilegivel(con, table, milhar)
+    celulas: list[Celula] = []
+    for c, num, negar in cols:
+        if c is None:
+            celulas.append(Celula("0.0", True) if num else Celula("'NULL'"))
+        elif num:
+            v = f"COALESCE({valor_sql(_ref(c), ponto_milhar=milhar[c])}, 0.0)"
+            celulas.append(Celula(
+                f"(0.0 - {v})" if negar else v, True,
+                f"CASE WHEN {ilegivel_sql(_ref(c), ponto_milhar=milhar[c])} THEN {_ref(c)} END"
+                if c in ilegiveis else None))
         else:
-            exprs.append("'NULL'")  # coluna de A ausente em B → literal "NULL" (fiel à v1)
-    return _wrap_result_join(", ".join(exprs), meta_b.table, result_table, "B", key_ids)
+            celulas.append(Celula(_texto_sql(_ref(c))))
+    rotulos = "".join(f"WHEN '{k}' THEN '{rotulo_chave(k)}' " for k in key_ids)
+    celulas += [Celula(e) for e in (
+        *(f"COALESCE(r.\"{k}\", 'NULL')" for k in key_ids),
+        "COALESCE(r.status, 'NULL')",
+        f"CASE r.key_id {rotulos}WHEN '{CHAVE_ESTORNO}' THEN '{CHAVE_ESTORNO}' ELSE 'NULL' END",
+        "COALESCE(r.grupo, 'NULL')",
+    )]
+    return Bloco(table, celulas, cor, (
+        f"LEFT JOIN \"{result_table}\" r ON r.origem = '{side}' AND r.row_id = b.rowid"))
 
 
-def _wrap_result_join(
-    base_cols: str, base_table: str, result_table: str, side: str, key_ids: Sequence[str]
-) -> str:
-    """Junta as colunas base às do resultado (por rowid), ordenado por rowid da base."""
-    key_cols = "".join(f', r."{k}"' for k in key_ids)
-    return (
-        f"SELECT {base_cols}{key_cols}, r.status, r.key_id, r.grupo "
-        f'FROM "{base_table}" b '
-        f'LEFT JOIN "{result_table}" r ON r.origem = \'{side}\' AND r.row_id = b.rowid '
-        f"ORDER BY b.rowid"
-    )
+def _ref(coluna: str) -> str:
+    return f'b."{coluna}"'
 
 
-def _col_expr(alias: str, col: SheetColumn) -> str:
-    """Expressão SQL de uma coluna base, com a coerção feita no DuckDB (vetorizado).
+def _com_ilegivel(
+    con: duckdb.DuckDBPyConnection, table: str, milhar: dict[str, bool]
+) -> set[str]:
+    if not milhar:
+        return set()
+    row = con.execute("SELECT " + ", ".join(
+        f"bool_or({ilegivel_sql(_ref(c), ponto_milhar=pm)})" for c, pm in milhar.items()
+    ) + f' FROM "{table}" b').fetchone() or ()
+    return {c for c, tem in zip(milhar, row) if tem}
 
-    - Monetária → número (reproduz `ingest.numeric_sql`: trim → vírgula vira ponto → parse;
-      não-parseável/NULL → 0), garantindo o mesmo número que o engine usa no cálculo.
-    - Texto → vazio/NULL vira `'NULL'`; data ISO vira `dd/mm/aaaa`; senão o valor cru.
 
-    Fazer isso em SQL (em vez de regex por célula em Python) é o que destrava o export em
-    escala real — era o gargalo dominante nas bases fiscais.
+def _texto_sql(ref: str) -> str:
+    """Vazio vira "NULL"; data ISO vira dd/mm/aaaa; o resto sai como veio.
+
+    Em SQL, e não por célula em Python: era o gargalo do export nas bases fiscais.
     """
-    ref = f'{alias}."{col.sqlite_name}"'
-    if col.is_monetary:
-        return f"COALESCE(TRY_CAST(replace(trim({ref}), ',', '.') AS DOUBLE), 0.0)"
     return (
         f"CASE WHEN {ref} IS NULL OR {ref} = '' THEN 'NULL' "
         f"WHEN regexp_full_match(trim({ref}), '{_ISO_FULL}') "
@@ -274,65 +246,16 @@ def _col_expr(alias: str, col: SheetColumn) -> str:
     )
 
 
-# --------------------------------------------------------------------- streaming
-def _stream_rows(
-    con: duckdb.DuckDBPyConnection, sql: str, ws: object, *,
-    money_idx: set[int], row_fmt: object, money_fmt: object, start_row: int = 1,
-) -> int:
-    """Escreve o resultado de `sql` a partir de `start_row`. Retorna nº de linhas escritas.
-
-    A coerção (monetário/data/NULL) já vem pronta do SQL. A cor de fundo é aplicada UMA vez
-    por linha via `set_row` (herdada pelas células sem formato próprio) — bem mais barato que
-    carimbar um formato em cada célula; só as colunas monetárias levam formato explícito
-    (fundo + número BR). Nenhuma regex, nenhuma coerção em Python no caminho quente.
-    """
-    cur = con.execute(sql)
-    write = ws.write  # type: ignore[attr-defined]
-    set_row = ws.set_row  # type: ignore[attr-defined]
-    row = start_row
-    while True:
-        batch = cur.fetchmany(_FETCH_CHUNK)
-        if not batch:
-            break
-        for record in batch:
-            set_row(row, None, row_fmt)
-            col = 0
-            for value in record:
-                if col in money_idx:
-                    write(row, col, value, money_fmt)
-                else:
-                    write(row, col, value)
-                col += 1
-            row += 1
-    return row - start_row
-
-
 # ---------------------------------------------------------------------- helpers
-def _make_formats(wb: object, header_color: str, row_color: str) -> dict[str, object]:
-    """Formatos xlsxwriter: header estilizado + texto/monetário com a cor de zebra."""
-    return {
-        "header": wb.add_format({  # type: ignore[attr-defined]
-            "bold": True, "font_color": "#FFFFFF", "bg_color": header_color,
-            "align": "center", "valign": "vcenter",
-        }),
-        "text": wb.add_format({"bg_color": row_color}),  # type: ignore[attr-defined]
-        "money": wb.add_format({"bg_color": row_color, "num_format": MONEY_FMT}),  # type: ignore[attr-defined]
-    }
-
-
-def _key_headers(key_ids: Sequence[str]) -> list[str]:
-    """CHAVE_1 → 'CHAVE 1' (fiel a buildKeyHeaders da v1)."""
-    return [k.replace("_", " ") for k in key_ids]
-
-
 def _build_mapping(
     meta_a: BaseSheetMeta, meta_b: BaseSheetMeta, pairs: Sequence[tuple[str, str]]
 ) -> dict[str, str]:
-    """Mapeia coluna_A → coluna_B: mesmo nome por padrão + pares extras do mapeamento."""
+    """{coluna de A: coluna de B}. A de valor é sempre a conciliada; depois `pairs`; depois as
+    de mesmo nome."""
     b_cols = {c.sqlite_name for c in meta_b.columns}
-    a_cols = {c.sqlite_name for c in meta_a.columns}
     mapping = {c.sqlite_name: c.sqlite_name for c in meta_a.columns if c.sqlite_name in b_cols}
-    for col_a, col_b in pairs:
-        if col_a in a_cols and col_b in b_cols:
+    valor = [(meta_a.coluna_valor, meta_b.coluna_valor)]
+    for col_a, col_b in [*reversed(pairs), *valor]:
+        if col_a and col_b in b_cols:
             mapping[col_a] = col_b
     return mapping

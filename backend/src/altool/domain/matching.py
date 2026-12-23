@@ -7,8 +7,6 @@ Determinístico, sem I/O. É o núcleo auditável — qualquer divergência aqui
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Mapping, Sequence
-
 from .constants import (
     AMOUNT_DECIMALS,
     EPSILON,
@@ -37,30 +35,6 @@ def normalize_amount(value: float) -> float:
 
     quant = Decimal(1).scaleb(-AMOUNT_DECIMALS)  # 1e-6
     return float(Decimal(repr(value)).quantize(quant, rounding=ROUND_HALF_UP))
-
-
-def _to_number(value: Any) -> float:
-    """Equivalente a `Number(x) || 0` da v1 para colunas de valor."""
-    if value is None or value == "":
-        return 0.0
-    try:
-        n = float(value)
-    except (TypeError, ValueError):
-        return 0.0
-    if n != n:  # NaN
-        return 0.0
-    return n
-
-
-def compose_key(row: Mapping[str, Any] | None, cols: Sequence[str] | None) -> str | None:
-    """Chave composta: `cols.map(c => String(row[c] ?? '')).join('_')` (conciliacaoHelper.ts:163-166)."""
-    if not row or not cols:
-        return None
-    parts: list[str] = []
-    for c in cols:
-        v = row.get(c)
-        parts.append("" if v is None else str(v))
-    return "_".join(parts)
 
 
 @dataclass(frozen=True)
@@ -108,10 +82,3 @@ def classify_group(
         return GroupClassification(STATUS_FOUND_DIFF, LABEL_BASE_B_MAIOR, soma_a, soma_b, diff)
 
     return GroupClassification(STATUS_NOT_FOUND, LABEL_NOT_FOUND, soma_a, soma_b, diff)
-
-
-def sum_column(rows: Sequence[Mapping[str, Any]], col: str | None) -> float:
-    """Soma `Number(row[col]) || 0` sobre as linhas (conciliacaoHelper.ts:191-201)."""
-    if not col:
-        return 0.0
-    return sum(_to_number(row.get(col)) for row in rows)

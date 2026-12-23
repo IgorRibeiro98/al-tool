@@ -16,9 +16,7 @@ from altool.domain.constants import (
 )
 from altool.domain.matching import (
     classify_group,
-    compose_key,
     normalize_amount,
-    sum_column,
 )
 
 
@@ -104,33 +102,3 @@ def test_apenas_a() -> None:
 def test_apenas_b() -> None:
     r = classify_group(0.0, 1000.0, has_a=False, has_b=True, inverter=False, limite=0)
     assert (r.status, r.grupo) == (STATUS_NOT_FOUND, LABEL_NOT_FOUND)
-
-
-# --- compose_key ---
-
-
-@pytest.mark.parametrize(
-    "row,cols,expected",
-    [
-        ({"a": "001", "b": "X"}, ["a", "b"], "001_X"),
-        ({"a": None, "b": "X"}, ["a", "b"], "_X"),  # None → ''
-        ({"a": 1, "b": 2}, ["a", "b"], "1_2"),  # números viram string
-        ({"a": "x"}, [], None),  # sem colunas → None
-        ({"a": "x"}, None, None),
-        (None, ["a"], None),
-    ],
-)
-def test_compose_key(row: dict | None, cols: list | None, expected: str | None) -> None:
-    assert compose_key(row, cols) == expected
-
-
-# --- sum_column ---
-
-
-def test_sum_column_ignora_nao_numericos() -> None:
-    rows = [{"v": 100}, {"v": "50"}, {"v": None}, {"v": ""}, {"v": "abc"}]
-    assert sum_column(rows, "v") == 150.0
-
-
-def test_sum_column_sem_coluna() -> None:
-    assert sum_column([{"v": 1}], None) == 0.0

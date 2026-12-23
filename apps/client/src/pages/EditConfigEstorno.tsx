@@ -53,7 +53,7 @@ const EditConfigEstorno: FC = () => {
                 coluna_a: values.colunaA,
                 coluna_b: values.colunaB,
                 coluna_soma: values.colunaSoma,
-                limite_zero: values.limiteZero ? 1 : 0,
+                limite_zero: 0,
                 base_id: Number(values.baseId),
                 ativa: !!values.ativa,
             }),
@@ -91,7 +91,6 @@ const EditConfigEstorno: FC = () => {
             colunaA: cfg.coluna_a ?? "",
             colunaB: cfg.coluna_b ?? "",
             colunaSoma: cfg.coluna_soma ?? "",
-            limiteZero: !!cfg.limite_zero,
             baseId: cfg.base_id ? String(cfg.base_id) : "",
             ativa: !!cfg.ativa,
         }

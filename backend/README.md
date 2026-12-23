@@ -58,12 +58,14 @@ Para desktop com Electron, ver a raiz (`npm run desktop:dev`).
 
 ```
 src/altool/
-  domain/      regras PURAS (sem I/O) — fonte da verdade: a v1
+  domain/      regras PURAS (sem I/O) — referência: a conciliação do contador
     constants.py    EPSILON, status, labels (conciliacaoHelper.ts)
-    matching.py     classify_group, normalize_amount, compose_key, sum_column
-    nulls.py        parse_numeric, normalização monetária/texto (T52)
+    matching.py     classify_group, normalize_amount
+    valores.py      ler_valor: número pelo conteúdo (BR ou ponto decimal)
+    chaves.py       normalizar_parte: chave sem zeros, espaços ou formato de data
+    avisos.py       Aviso(codigo, severidade, mensagem, quantidade, exemplos)
     columns.py      sanitize_column_name (bit-idêntico à v1)
-    estorno.py      soma_to_key, is_estorno_pair
+    estorno.py      marcar_estornos (grupos ligados por "Estorno c/")
     fingerprint.py  hash puro (testado vs Node) + coleta best-effort
   metadata/    store.py — SQLite de metadados (license, bases, base_columns, ingest_jobs)
   services/    licensing.py — get_status (offline) + activate
@@ -76,8 +78,11 @@ src/altool/
                routers/ — license, bases, conciliacoes, atribuicoes, configs, keys
   engine/      db.py — bootstrap DuckDB + extensão excel
                data_store.py — DuckDB persistente (dados) + lock
-               ingest.py — read_xlsx dirigido por IngestSpec(header_row, start_col)
-               conciliacao.py — conciliação A×B + multi-chave nível-linha
+               ingest.py — leitura única do arquivo, sem perder linhas
+               xlsx_xml.py — última linha e colunas de data direto do XML
+               sql_valores.py, sql_chaves.py — as regras de domain/ em SQL
+               conciliacao.py — conciliação A×B em três passadas, nível-linha
+               qualidade.py — avisos do resultado
                pipeline.py — orquestra estorno → cancelamento → conciliação
                export.py — export XLSX (streaming, monetário BR)
                atribuicao.py — cópia de colunas por chave (OVERWRITE/ONLY_EMPTY)

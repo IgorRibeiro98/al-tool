@@ -170,9 +170,9 @@ export const CancelamentoForm: FC<CancelamentoFormProps> = ({ mode, defaultValue
                                     <FormItem>
                                         <FormLabel>Valor para Cancelado</FormLabel>
                                         <FormControl>
-                                            <Input placeholder="Ex: C ou CANCELADO" {...field} />
+                                            <Input placeholder="Ex: S, Sim" {...field} />
                                         </FormControl>
-                                        <FormDescription>Valor que indica registro cancelado</FormDescription>
+                                        <FormDescription>Nota cancelada. Separe vários por vírgula; maiúsculas e espaços não importam</FormDescription>
                                         <FormMessage />
                                     </FormItem>
                                 )}
@@ -185,9 +185,9 @@ export const CancelamentoForm: FC<CancelamentoFormProps> = ({ mode, defaultValue
                                     <FormItem>
                                         <FormLabel>Valor para Não Cancelado</FormLabel>
                                         <FormControl>
-                                            <Input placeholder="Ex: A ou ATIVO" {...field} />
+                                            <Input placeholder="Ex: N, Não" {...field} />
                                         </FormControl>
-                                        <FormDescription>Valor que indica registro ativo</FormDescription>
+                                        <FormDescription>Nota válida. Qualquer outro valor gera um aviso</FormDescription>
                                         <FormMessage />
                                     </FormItem>
                                 )}

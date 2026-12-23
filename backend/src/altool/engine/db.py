@@ -17,6 +17,9 @@ def connect(db_path: str | os.PathLike[str] | None = None) -> duckdb.DuckDBPyCon
     target = ":memory:" if db_path is None else str(Path(db_path))
     con = duckdb.connect(target)
     _apply_pragmas(con)
+    if db_path is None:
+        # Em memória, todos os processos usariam a mesma pasta `.tmp` e um corromperia o outro.
+        con.execute(f"SET temp_directory='.tmp-{os.getpid()}'")
     _ensure_excel_extension(con)
     return con
 

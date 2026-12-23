@@ -9,14 +9,16 @@ separada; aqui fica o suficiente para resolver as chaves.
 from __future__ import annotations
 
 import json
-from math import ceil
 from typing import Any
 
 from ..metadata.store import MetadataStore
 
 
 class KeyInUse(Exception):
-    """Key referenciada por keys_pairs ou configs — não pode ser removida."""
+    """Chave ou par em uso: não pode ser removido. A mensagem diz por quem."""
+
+    def __init__(self, usos: list[str]) -> None:
+        super().__init__(f"Não dá para excluir: em uso por {', '.join(usos)}.")
 
 
 class KeysService:
@@ -63,13 +65,14 @@ class KeysService:
         return self.get_key(key_id)
 
     def delete_key(self, key_id: int) -> None:
-        refs = self._store.query_one(
-            "SELECT (SELECT count(*) FROM keys_pairs WHERE contabil_key_id=? OR fiscal_key_id=?) "
-            "+ (SELECT count(*) FROM configs_conciliacao_keys WHERE contabil_key_id=? OR fiscal_key_id=?) c",
-            (key_id, key_id, key_id, key_id),
-        )["c"]  # type: ignore[index]
-        if refs:
-            raise KeyInUse()
+        pares = self._store.query_all(
+            "SELECT id, nome FROM keys_pairs WHERE contabil_key_id=? OR fiscal_key_id=? ORDER BY id",
+            (key_id, key_id))
+        usos = [f'par "{p["nome"]}"' for p in pares] + self._configs_que_usam(
+            "k.contabil_key_id=? OR k.fiscal_key_id=? OR k.keys_pair_id IN "
+            "(SELECT id FROM keys_pairs WHERE contabil_key_id=? OR fiscal_key_id=?)", (key_id,) * 4)
+        if usos:
+            raise KeyInUse(usos)
         with self._store.tx() as con:
             con.execute("DELETE FROM keys_definitions WHERE id = ?", (key_id,))
 
@@ -148,6 +151,13 @@ class KeysService:
             )
         return self.get_pair(pair_id)
 
+    def _configs_que_usam(self, onde: str, params: tuple[int, ...]) -> list[str]:
+        return [f'configuração "{r["nome"]}"' for r in self._store.query_all(
+            "SELECT DISTINCT c.id, c.nome FROM configs_conciliacao c JOIN configs_conciliacao_keys k "
+            f"ON k.config_conciliacao_id = c.id WHERE {onde} ORDER BY c.id", params)]
+
     def delete_pair(self, pair_id: int) -> None:
+        if usos := self._configs_que_usam("k.keys_pair_id=?", (pair_id,)):
+            raise KeyInUse(usos)
         with self._store.tx() as con:
             con.execute("DELETE FROM keys_pairs WHERE id = ?", (pair_id,))

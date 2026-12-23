@@ -10,7 +10,6 @@ import openpyxl
 from altool.engine.conciliacao import KeyDef, conciliar_multichave
 from altool.engine.export_combined import (
     ALL_SHEETS,
-    MONEY_FMT,
     BaseSheetMeta,
     SheetColumn,
     export_zip,
@@ -76,8 +75,8 @@ def test_base_a_headers_e_colunas_finais(tmp_path) -> None:  # type: ignore[no-u
                meta_a=meta_a, meta_b=meta_b, key_ids=["CHAVE_1"])
     ws = _load(out, "Base_A.xlsx")["Base_A"]
     headers = [c.value for c in ws[1]]
-    # Colunas originais de A + CHAVE (com espaço) + status/chave/grupo (fiel à v1).
-    assert headers == ["Conta", "Valor", "Data", "CHAVE 1", "status", "chave", "grupo"]
+    # Colunas originais de A + Chave_01 + status/chave/grupo (fiel à v1).
+    assert headers == ["Conta", "Valor", "Data", "Chave_01", "status", "chave", "grupo"]
     # 2 linhas de A + header.
     assert ws.max_row == 3
 
@@ -169,6 +168,6 @@ def test_coluna_monetaria_formatada_como_numero(tmp_path) -> None:  # type: igno
     headers = [c.value for c in ws[1]]
     vcol = headers.index("Valor") + 1
     cell = ws.cell(row=2, column=vcol)
-    assert cell.number_format == MONEY_FMT
+    assert cell.number_format == "#,##0.00"
     assert isinstance(cell.value, (int, float))
     assert cell.value == 1000.0

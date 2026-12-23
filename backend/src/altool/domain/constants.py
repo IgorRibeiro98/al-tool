@@ -30,4 +30,13 @@ LABEL_BASE_B_MAIOR: Final[str] = "Encontrado com diferença, BASE B MAIOR"
 
 # Estorno (EstornoBaseAStep.ts:19, 38)
 GROUP_ESTORNO: Final[str] = "Conciliado_Estorno"
-SOMA_PRECISION: Final[int] = 100  # 2 casas decimais para indexar soma
+GROUP_DOC_ESTORNADOS: Final[str] = "Documentos estornados"
+CHAVE_ESTORNO: Final[str] = "Estorno c/"  # vai na coluna `chave`
+
+# Cancelamento
+GROUP_NF_CANCELADA: Final[str] = "NF Cancelada"
+
+# Linhas que o app não consegue comparar (não existiam na v1)
+GROUP_VALOR_ILEGIVEL: Final[str] = "Valor ilegível"  # 04_Não Avaliado
+GROUP_SEM_CHAVE: Final[str] = "Sem chave"  # 03_Não Encontrado, como faz o contador
+

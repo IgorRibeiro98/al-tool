@@ -20,10 +20,9 @@ const MSG_LOAD_COLS_FAIL = "Falha ao carregar colunas da base";
 
 const estornoFormSchema = z.object({
     nome: z.string().min(1, "Nome é obrigatório"),
-    colunaA: z.string().min(1, "Coluna A é obrigatória"),
-    colunaB: z.string().min(1, "Coluna B é obrigatória"),
-    colunaSoma: z.string().min(1, "Coluna Soma é obrigatória"),
-    limiteZero: z.boolean().default(false),
+    colunaA: z.string().min(1, "Escolha a coluna de estorno"),
+    colunaB: z.string().min(1, "Escolha o número do documento"),
+    colunaSoma: z.string().min(1, "Escolha a coluna de valor"),
     baseId: z.string().min(1, "Base é obrigatória"),
     ativa: z.boolean().default(true),
 });
@@ -35,7 +34,6 @@ const estornoFormEmptyValues: EstornoFormValues = {
     colunaA: "",
     colunaB: "",
     colunaSoma: "",
-    limiteZero: false,
     baseId: "",
     ativa: true,
 };
@@ -60,7 +58,7 @@ const ColumnFieldRenderer: FC<ColumnFieldRendererProps> = ({ name, label, placeh
                     <FormControl>
                         <Select onValueChange={field.onChange} value={field.value}>
                             <SelectTrigger>
-                                <SelectValue placeholder={`Selecione a ${label}`} />
+                                <SelectValue placeholder="Selecione" />
                             </SelectTrigger>
                             <SelectContent>
                                 {columns.map((c) => (
@@ -177,28 +175,10 @@ export const EstornoForm: FC<EstornoFormProps> = ({ mode, defaultValues, onSubmi
                         />
 
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                            <ColumnFieldRenderer control={form.control} columns={columns} name="colunaA" label="Coluna A" placeholder="Ex: VALOR_A" description="Primeira coluna para soma" />
-                            <ColumnFieldRenderer control={form.control} columns={columns} name="colunaB" label="Coluna B" placeholder="Ex: VALOR_B" description="Segunda coluna para soma" />
-                            <ColumnFieldRenderer control={form.control} columns={columns} name="colunaSoma" label="Coluna Soma" placeholder="Ex: TOTAL" description="Coluna com resultado da soma" />
+                            <ColumnFieldRenderer control={form.control} columns={columns} name="colunaA" label="Coluna de estorno" placeholder="Ex: Estorno c/" description="Cita o documento estornado (ex.: Estorno c/)" />
+                            <ColumnFieldRenderer control={form.control} columns={columns} name="colunaB" label="Número do documento" placeholder="Ex: Nº doc." description="Identifica o lançamento (ex.: Nº doc.)" />
+                            <ColumnFieldRenderer control={form.control} columns={columns} name="colunaSoma" label="Coluna de valor" placeholder="Ex: Montante" description="Valor que precisa zerar (ex.: Montante)" />
                         </div>
-
-                        <FormField
-                            control={form.control}
-                            name="limiteZero"
-                            render={({ field }) => (
-                                <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-                                    <div className="space-y-0.5">
-                                        <FormLabel className="text-base">Limite Zero</FormLabel>
-                                        <FormDescription>
-                                            Considerar apenas valores com soma igual a zero
-                                        </FormDescription>
-                                    </div>
-                                    <FormControl>
-                                        <Switch checked={field.value} onCheckedChange={field.onChange} />
-                                    </FormControl>
-                                </FormItem>
-                            )}
-                        />
 
                         <FormField
                             control={form.control}

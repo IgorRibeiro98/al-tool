@@ -149,6 +149,10 @@ O Electron da v1 roda o backend **in-process** (`import()` do server.js). Isso m
 
 ## 6. Estratégia de validação (o oráculo)
 
+> **Atualização:** a referência agora é a conciliação do contador, não a v1. Funções citadas abaixo
+> (`compose_key`, `numeric_sql`, `nulls`, `is_estorno_pair`) foram substituídas; as regras em vigor
+> estão em [regras-de-negocio.md](regras-de-negocio.md).
+
 > **✅ Oráculo executado e VERDE em TODOS os cenários** ([`oracle/`](../oracle/README.md)): rodando o **código real da v1** (build `dist`, headless) contra a v2, saída **idêntica** em: **conciliação A×B** (2×5000 linhas reais, 4644 chaves, 0 divergências), **multi-chave**, **cancelamento**, **estorno** e **atribuição** (datasets sintéticos controlados). Toda a lógica de negócio comprovadamente fiel.
 
 O app atual, **rodando**, é a fonte da verdade. Antes de aposentar o Node:
@@ -291,7 +295,7 @@ Manter uma tabela `regras-de-negocio.md §X → test_*` para verificar **mecanic
 
 **✅ Atribuição** (`backend/engine/atribuicao.py`, `domain/atribuicao.py`, `tests/test_atribuicao.py`, `tests/integration/test_atribuicao_real.py`) — **substitui `atribuicaoRunner.ts` (558 l)**:
 - Cópia de colunas origem→destino por **chaves priorizadas** (INNER JOIN exato; cada linha do destino atribuída por no máx. uma chave; `MIN(orig)` vence) + modos **OVERWRITE** / **ONLY_EMPTY**.
-- Regras puras portadas fiéis (`is_empty_value` incl. `0`/`0.00`/`null`, `normalize_import_value`, `normalize_key_value`) e traduzidas para SQL.
+- Regras puras portadas fiéis (`is_empty_value` incl. `0`/`0.00`/`null`, `normalize_import_value`, `normalize_key_value`) e traduzidas para SQL. **Atualização:** `normalize_key_value` saiu; a chave, o vazio e a origem repetida seguem [regras-de-negocio.md](regras-de-negocio.md) §3.4 e §3.5.
 - **Escala real**: Razão→Livro por nota_fiscal, **42.718 linhas atribuídas em ~0,1s**.
 
 **✅ ZIP Base_A/B/Comparativo** (`backend/engine/export_combined.py`, `tests/test_export_combined.py`) — **recupera a principal entrega da v1** (`ConciliacaoExportService.ts`), que o dump cru da Fase 3 havia perdido e que o **frontend congelado já espera** (códigos `EXPORT_BUILDING_A/B/COMBINED/ZIPPED`):

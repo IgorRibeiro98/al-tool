@@ -1,27 +1,30 @@
-"""Conciliação A×B — motor set-based em DuckDB.
+"""Conciliação A×B — motor set-based em DuckDB, resultado nível-linha.
 
-Substitui o `ConciliacaoABStep.ts` (978 linhas, loop linha-a-linha em Node/worker pool)
-por SQL agregado no DuckDB. A classificação em SQL é uma **tradução fiel** de
-`domain.matching.classify_group` — a fidelidade é garantida por cross-check nos testes
-(tests/test_conciliacao.py::test_sql_matches_python_classify).
+  1. Prepara cada base uma vez: valor lido, chaves normalizadas e marcas anteriores às chaves
+     (estorno, cancelamento, valor ilegível).
+  2. Três passadas sobre as linhas livres; em cada uma, as chaves na ordem configurada:
+     a) grupos que zeram; b) diferença dentro do limite; c) qualquer outra diferença.
+     Assim uma chave mais precisa zera antes que outra trave a linha com diferença, e a ordem
+     das chaves não muda o que concilia.
+  3. O que sobra não foi encontrado; sem nenhuma chave válida, o grupo é "Sem chave".
 
-Fluxo (para uma chave):
-  1. compose_key nos dois lados (COALESCE(col,'') juntos por '_') — igual à v1
-  2. SUM(valor) por chave em cada base (não-numérico → 0, igual a `Number()||0`)
-  3. FULL OUTER JOIN por chave → grupos
-  4. classifica cada grupo pela árvore exata da v1 (EPSILON, round(6), limite)
-  5. expande de volta para nível-linha
+A classificação de um grupo é `domain.matching.classify_group`; os testes comparam as duas.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Literal, Sequence
 
 import duckdb
+import pyarrow as pa
 
 from ..domain.constants import (
+    CHAVE_ESTORNO,
     EPSILON,
+    GROUP_ESTORNO,
+    GROUP_SEM_CHAVE,
+    GROUP_VALOR_ILEGIVEL,
     LABEL_BASE_A_MAIOR,
     LABEL_BASE_B_MAIOR,
     LABEL_CONCILIADO,
@@ -29,135 +32,14 @@ from ..domain.constants import (
     LABEL_NOT_FOUND,
     STATUS_CONCILIADO,
     STATUS_FOUND_DIFF,
+    STATUS_NAO_AVALIADO,
     STATUS_NOT_FOUND,
 )
+from .sql_chaves import chave_sql
+from .sql_valores import ilegivel_sql, usa_ponto_milhar, valor_sql
 
-
-@dataclass(frozen=True)
-class ConciliacaoConfig:
-    key_cols_a: Sequence[str]
-    key_cols_b: Sequence[str]
-    value_col_a: str
-    value_col_b: str
-    inverter: bool = False  # inverte sinal da Base B (fiscal)
-    limite: float = 0.0  # limite de diferença imaterial
-
-
-def _key_expr(cols: Sequence[str]) -> str:
-    """compose_key em SQL: COALESCE("c1",'') || '_' || COALESCE("c2",'') ..."""
-    if not cols:
-        raise ValueError("chave precisa de ao menos uma coluna")
-    return " || '_' || ".join(f"COALESCE(\"{c}\", '')" for c in cols)
-
-
-def _num(col: str) -> str:
-    """Number(row[col])||0 em SQL: não-parseável e NULL → 0 (vírgula→ponto)."""
-    return f"COALESCE(TRY_CAST(replace(trim(\"{col}\"), ',', '.') AS DOUBLE), 0)"
-
-
-def _classify_sql(limite: float) -> tuple[str, str]:
-    """Retorna (status_sql, grupo_sql) — tradução fiel de classify_group.
-
-    Usa as colunas `has_a`, `has_b`, `diff` da CTE de grupos.
-    `diff` já está normalizado (round 6) na CTE.
-    """
-    eps = repr(EPSILON)
-    lim = repr(limite)
-    lim_efetivo = f"greatest({lim}, {eps})"
-    status = f"""
-        CASE
-          WHEN has_a AND has_b THEN
-            CASE
-              WHEN abs(diff) <= {eps} THEN '{STATUS_CONCILIADO}'
-              ELSE '{STATUS_FOUND_DIFF}'
-            END
-          ELSE '{STATUS_NOT_FOUND}'
-        END"""
-    grupo = f"""
-        CASE
-          WHEN has_a AND has_b THEN
-            CASE
-              WHEN abs(diff) <= {eps} THEN '{LABEL_CONCILIADO}'
-              WHEN {lim} > 0 AND abs(diff) <= {lim_efetivo} THEN '{LABEL_DIFF_IMATERIAL}'
-              WHEN diff > 0 THEN '{LABEL_BASE_A_MAIOR}'
-              ELSE '{LABEL_BASE_B_MAIOR}'
-            END
-          ELSE '{LABEL_NOT_FOUND}'
-        END"""
-    return status, grupo
-
-
-def _grupos_cte(config: ConciliacaoConfig, table_a: str, table_b: str) -> str:
-    """CTE `grp` com um grupo por chave, já com somas normalizadas e diff."""
-    inv = "-1 *" if config.inverter else ""
-    return f"""
-    WITH a_agg AS (
-      SELECT {_key_expr(config.key_cols_a)} AS chave,
-             round(SUM({_num(config.value_col_a)}), 6) AS soma_a
-      FROM "{table_a}" GROUP BY 1
-    ),
-    b_agg AS (
-      SELECT {_key_expr(config.key_cols_b)} AS chave,
-             round({inv} SUM({_num(config.value_col_b)}), 6) AS soma_b
-      FROM "{table_b}" GROUP BY 1
-    ),
-    grp AS (
-      SELECT COALESCE(a.chave, b.chave) AS chave,
-             COALESCE(a.soma_a, 0) AS soma_a,
-             COALESCE(b.soma_b, 0) AS soma_b,
-             a.chave IS NOT NULL AS has_a,
-             b.chave IS NOT NULL AS has_b,
-             round(COALESCE(a.soma_a, 0) - COALESCE(b.soma_b, 0), 6) AS diff
-      FROM a_agg a FULL OUTER JOIN b_agg b USING (chave)
-    )"""
-
-
-def conciliar_grupos(
-    con: duckdb.DuckDBPyConnection,
-    config: ConciliacaoConfig,
-    *,
-    table_a: str = "base_a",
-    table_b: str = "base_b",
-    result: str = "conc_grupos",
-) -> int:
-    """Materializa a classificação **por grupo** em `result`. Retorna nº de grupos.
-
-    Colunas: chave, soma_a, soma_b, diff, has_a, has_b, status, grupo.
-    """
-    status_sql, grupo_sql = _classify_sql(config.limite)
-    con.execute(f'DROP TABLE IF EXISTS "{result}"')
-    con.execute(
-        f'CREATE TABLE "{result}" AS '
-        f"{_grupos_cte(config, table_a, table_b)}\n"
-        f"SELECT chave, soma_a, soma_b, diff, has_a, has_b,\n"
-        f"       {status_sql} AS status,\n"
-        f"       {grupo_sql}  AS grupo\n"
-        f"FROM grp"
-    )
-    return con.execute(f'SELECT count(*) FROM "{result}"').fetchone()[0]  # type: ignore[index]
-
-
-def distribuicao_status(
-    con: duckdb.DuckDBPyConnection, result: str = "conc_grupos"
-) -> dict[str, int]:
-    """Distribuição de grupos por status (para relatório/telemetria)."""
-    rows = con.execute(
-        f'SELECT status, count(*) FROM "{result}" GROUP BY 1 ORDER BY 2 DESC'
-    ).fetchall()
-    return {r[0]: r[1] for r in rows}
-
-
-# =========================================================================
-# Multi-chave priorizada + resultado nível-linha
-# =========================================================================
-#
-# Semântica fiel a ConciliacaoABStep.ts:
-#   - chaves em ordem de prioridade; para cada chave, INNER JOIN A×B (só casa quem
-#     tem par nos dois lados na chave); linhas já casadas (marca ou chave anterior)
-#     são puladas nas chaves seguintes;
-#   - ao final, o que nunca casou vira 03_Não Encontrado.
-# O resultado é NÍVEL-LINHA: uma entrada por linha de A e de B, com value_a/value_b
-# = somas do grupo (igual à v1).
+Marcas = dict[int, tuple[str, str]]  # {rowid: (status, grupo)}
+Passada = Literal["zera", "imaterial", "diferenca"]
 
 
 @dataclass(frozen=True)
@@ -165,195 +47,195 @@ class KeyDef:
     key_id: str  # identificador da chave (ex.: "CHAVE_1")
     cols_a: Sequence[str]  # colunas da chave na Base A
     cols_b: Sequence[str]  # colunas da chave na Base B
+    valores: Sequence[bool] = ()  # por parte: é coluna de valor (compara como número)
 
 
-def _classify_both(limite: float, diff: str = "diff") -> tuple[str, str]:
-    """status/grupo para grupos com A e B presentes (ramo has_a AND has_b)."""
-    eps = repr(EPSILON)
-    lim = repr(limite)
-    lim_ef = f"greatest({lim}, {eps})"
-    status = f"CASE WHEN abs({diff}) <= {eps} THEN '{STATUS_CONCILIADO}' ELSE '{STATUS_FOUND_DIFF}' END"
-    grupo = (
-        f"CASE WHEN abs({diff}) <= {eps} THEN '{LABEL_CONCILIADO}' "
-        f"WHEN {lim} > 0 AND abs({diff}) <= {lim_ef} THEN '{LABEL_DIFF_IMATERIAL}' "
-        f"WHEN {diff} > 0 THEN '{LABEL_BASE_A_MAIOR}' ELSE '{LABEL_BASE_B_MAIOR}' END"
-    )
-    return status, grupo
-
-
-_RESULT_DDL = (
-    "origem VARCHAR, row_id BIGINT, key_id VARCHAR, status VARCHAR, "
-    "grupo VARCHAR, chave_valor VARCHAR, value_a DOUBLE, value_b DOUBLE, difference DOUBLE"
-)
+def distribuicao_status(
+    con: duckdb.DuckDBPyConnection, result: str = "conciliacao_result"
+) -> dict[str, int]:
+    """Linhas por status (para relatório/telemetria)."""
+    rows = con.execute(
+        f'SELECT status, count(*) FROM "{result}" GROUP BY 1 ORDER BY 2 DESC'
+    ).fetchall()
+    return {r[0]: r[1] for r in rows}
 
 
 def conciliar_multichave(
     con: duckdb.DuckDBPyConnection,
     keys: Sequence[KeyDef],
     *,
-    value_col_a: str,
-    value_col_b: str,
+    value_col_a: str | None,
+    value_col_b: str | None,
     inverter: bool = False,
     limite: float = 0.0,
-    table_a: str = "base_a",
-    table_b: str = "base_b",
-    marks_a: dict[int, tuple[str, str]] | None = None,
-    marks_b: dict[int, tuple[str, str]] | None = None,
+    table_a: str | None = "base_a",
+    table_b: str | None = "base_b",
+    marks_a: Marcas | None = None,
+    marks_b: Marcas | None = None,
     result: str = "conciliacao_result",
+    conciliar: bool = True,
+    mostrar_a: Sequence[str] = (),
+    mostrar_b: Sequence[str] = (),
 ) -> int:
-    """Conciliação multi-chave priorizada, resultado nível-linha em `result`.
+    """Concilia e grava `result`: uma linha por linha de A e de B. Retorna o total.
 
-    marks_a/marks_b: {row_id: (status, grupo)} de estorno/cancelamento — pré-casados.
-    Retorna o total de linhas no resultado.
+    `value_a`/`value_b` são as somas do grupo; `difference` = A − B. `marks_*` já saem com o
+    status dado e não entram nas chaves.
+
+    `conciliar=False` só aplica as marcas: linha que nenhuma etapa avaliou fica sem status, e um
+    lado pode faltar (`table_*` None). `mostrar_*`: colunas extras a guardar no JSON da linha.
     """
-    inv = "-1 *" if inverter else ""
-    status_sql, grupo_sql = _classify_both(limite)
-
-    con.execute(f'DROP TABLE IF EXISTS "{result}"')
-    con.execute(f'CREATE TABLE "{result}"({_RESULT_DDL})')
-    con.execute("DROP TABLE IF EXISTS _matched_a")
-    con.execute("DROP TABLE IF EXISTS _matched_b")
-    con.execute("CREATE TABLE _matched_a(rid BIGINT)")
-    con.execute("CREATE TABLE _matched_b(rid BIGINT)")
-
-    # 1) Marcas (estorno/cancelamento): entram como pré-casadas com seu status.
-    _emit_marks(con, result, table_a, value_col_a, marks_a, origem="A",
-                inv="", is_b=False)
-    _emit_marks(con, result, table_b, value_col_b, marks_b, origem="B",
-                inv=inv, is_b=True)
-
-    # 2) Chaves em ordem de prioridade.
-    for kd in keys:
-        _conciliar_uma_chave(
-            con, kd, result=result, table_a=table_a, table_b=table_b,
-            value_col_a=value_col_a, value_col_b=value_col_b, inv=inv,
-            status_sql=status_sql, grupo_sql=grupo_sql,
-        )
-
-    # 3) Remanescentes → 03_Não Encontrado (nível-linha, value_b/value_a do próprio lado).
+    if conciliar and not (table_a and table_b):
+        raise ValueError("conciliar precisa das duas bases")
+    if table_a:
+        _preparar(con, "_a", table_a, value_col_a, [(k.cols_a, k.valores) for k in keys], marks_a)
+    if table_b:
+        _preparar(con, "_b", table_b, value_col_b, [(k.cols_b, k.valores) for k in keys], marks_b,
+                  inverter=inverter)
     con.execute(
-        f'INSERT INTO "{result}" '
-        f"SELECT 'A', rowid, NULL, '{STATUS_NOT_FOUND}', '{LABEL_NOT_FOUND}', NULL, "
-        f"round({_num(value_col_a)}, 6), 0, round({_num(value_col_a)}, 6) "
-        f'FROM "{table_a}" WHERE rowid NOT IN (SELECT rid FROM _matched_a)'
+        "CREATE OR REPLACE TEMP TABLE _res(origem VARCHAR, rid BIGINT, key_id VARCHAR, "
+        "status VARCHAR, grupo VARCHAR, chave_valor VARCHAR, value_a DOUBLE, value_b DOUBLE, "
+        "difference DOUBLE)"
     )
-    # value_b = (inverter? -1:1)*num ; difference = 0 - value_b (igual à v1).
-    valb = f"({inv} {_num(value_col_b)})" if inv else f"({_num(value_col_b)})"
-    con.execute(
-        f'INSERT INTO "{result}" '
-        f"SELECT 'B', rowid, NULL, '{STATUS_NOT_FOUND}', '{LABEL_NOT_FOUND}', NULL, "
-        f"0, round({valb}, 6), round(-1 * {valb}, 6) "
-        f'FROM "{table_b}" WHERE rowid NOT IN (SELECT rid FROM _matched_b)'
-    )
+    passadas: list[Passada] = ["zera", "imaterial", "diferenca"]
+    if limite <= EPSILON:
+        passadas.remove("imaterial")
+    for passada in passadas if conciliar else []:
+        for i, kd in enumerate(keys):
+            _conciliar_uma_chave(con, i, kd.key_id, passada, limite)
 
-    # 4) Fidelidade de shape (v1): colunas CHAVE_n + a_values/b_values (JSON da linha).
-    _enriquecer_resultado(con, keys, result, value_col_a, value_col_b, table_a, table_b)
+    lados = [
+        (origem, t, base, [*(c for cols in chaves for c in cols), *mostrar, *([valor] if valor else [])])
+        for origem, t, base, chaves, mostrar, valor in (
+            ("A", "_a", table_a, [k.cols_a for k in keys], mostrar_a, value_col_a),
+            ("B", "_b", table_b, [k.cols_b for k in keys], mostrar_b, value_col_b)) if base
+    ]
+    _gravar(con, keys, result, lados, conciliar)
+    for t in ("_a", "_b", "_res", "_g"):
+        con.execute(f"DROP TABLE IF EXISTS temp.{t}")
     return con.execute(f'SELECT count(*) FROM "{result}"').fetchone()[0]  # type: ignore[index]
 
 
-def _enriquecer_resultado(
-    con: duckdb.DuckDBPyConnection, keys: Sequence[KeyDef], result: str,
-    value_col_a: str, value_col_b: str, table_a: str, table_b: str,
+def _preparar(
+    con: duckdb.DuckDBPyConnection, out: str, table: str, value_col: str | None,
+    chaves: Sequence[tuple[Sequence[str], Sequence[bool]]], marcas: Marcas | None,
+    *, inverter: bool = False,
 ) -> None:
-    """Adiciona ao resultado as colunas CHAVE_n (composta por chave) e a_values/b_values
-    (JSON compacto da linha original) — o shape que a UI da v1 exibe."""
-    q = f'"{result}"'
-    for kd in keys:
-        col = kd.key_id.replace('"', '""')
-        con.execute(f'ALTER TABLE {q} ADD COLUMN IF NOT EXISTS "{col}" VARCHAR')
-        con.execute(
-            f'UPDATE {q} SET "{col}" = (SELECT {_key_expr(kd.cols_a)} FROM "{table_a}" '
-            f"WHERE rowid = {q}.row_id) WHERE origem = 'A'"
-        )
-        con.execute(
-            f'UPDATE {q} SET "{col}" = (SELECT {_key_expr(kd.cols_b)} FROM "{table_b}" '
-            f"WHERE rowid = {q}.row_id) WHERE origem = 'B'"
-        )
-    cols_a = list(dict.fromkeys([c for kd in keys for c in kd.cols_a] + [value_col_a]))
-    cols_b = list(dict.fromkeys([c for kd in keys for c in kd.cols_b] + [value_col_b]))
-    a_json = "struct_pack(" + ", ".join(f'"{c}" := "{c}"' for c in cols_a) + ")"
-    b_json = "struct_pack(" + ", ".join(f'"{c}" := "{c}"' for c in cols_b) + ")"
-    con.execute(f'ALTER TABLE {q} ADD COLUMN IF NOT EXISTS a_values VARCHAR')
-    con.execute(f'ALTER TABLE {q} ADD COLUMN IF NOT EXISTS b_values VARCHAR')
+    """Tabela temporária (rid, val, status, grupo, k0..kn). `status` preenchido = fora das chaves."""
+    milhar = {
+        c: usa_ponto_milhar(con, table, c)
+        for c in {*([value_col] if value_col else []),
+                  *(c for cols, vals in chaves for c, v in zip(cols, vals) if v)}
+    }
+    val, ilegivel = "0.0", "false"
+    if value_col:
+        ref, pm = f't."{value_col}"', milhar[value_col]
+        val, ilegivel = valor_sql(ref, ponto_milhar=pm), ilegivel_sql(ref, ponto_milhar=pm)
+    partes = "".join(
+        f", {chave_sql(cols, alias='t', valores=vals, milhar=[milhar.get(c, False) for c in cols])}"
+        f" AS k{i}"
+        for i, (cols, vals) in enumerate(chaves)
+    )
+    itens = list((marcas or {}).items())
+    con.register("_marcas", pa.table({
+        "rid": pa.array([rid for rid, _ in itens], pa.int64()),
+        "status": pa.array([m[0] for _, m in itens], pa.string()),
+        "grupo": pa.array([m[1] for _, m in itens], pa.string()),
+    }))
     con.execute(
-        f'UPDATE {q} SET a_values = (SELECT to_json({a_json}) FROM "{table_a}" '
-        f"WHERE rowid = {q}.row_id) WHERE origem = 'A'"
+        f"CREATE OR REPLACE TEMP TABLE {out} AS "
+        f"SELECT t.rowid AS rid, {'-1 * ' if inverter else ''}{val} AS val, "
+        f"{ilegivel} AS ilegivel, m.status, m.grupo{partes} "
+        f'FROM "{table}" t LEFT JOIN _marcas m ON m.rid = t.rowid'
     )
+    con.unregister("_marcas")
     con.execute(
-        f'UPDATE {q} SET b_values = (SELECT to_json({b_json}) FROM "{table_b}" '
-        f"WHERE rowid = {q}.row_id) WHERE origem = 'B'"
+        f"UPDATE {out} SET status = '{STATUS_NAO_AVALIADO}', grupo = '{GROUP_VALOR_ILEGIVEL}' "
+        "WHERE ilegivel AND status IS NULL"
     )
-
-
-def _emit_marks(
-    con: duckdb.DuckDBPyConnection, result: str, table: str, value_col: str,
-    marks: dict[int, tuple[str, str]] | None, *, origem: str, inv: str, is_b: bool,
-) -> None:
-    if not marks:
-        return
-    matched = "_matched_b" if is_b else "_matched_a"
-    con.execute("DROP TABLE IF EXISTS _mk")
-    con.execute("CREATE TABLE _mk(rid BIGINT, status VARCHAR, grupo VARCHAR)")
-    con.executemany(
-        "INSERT INTO _mk VALUES (?,?,?)",
-        [(rid, s, g) for rid, (s, g) in marks.items()],
-    )
-    val = f"round({inv} {_num(value_col)}, 6)" if inv else f"round({_num(value_col)}, 6)"
-    va, vb = ("0", val) if is_b else (val, "0")
-    con.execute(
-        f'INSERT INTO "{result}" '
-        f"SELECT '{origem}', t.rowid, NULL, mk.status, mk.grupo, NULL, {va}, {vb}, 0 "
-        f'FROM "{table}" t JOIN _mk mk ON t.rowid = mk.rid'
-    )
-    con.execute(f"INSERT INTO {matched} SELECT rid FROM _mk")
+    # Vazio vale zero; ilegível continua sem valor (NULL).
+    con.execute(f"UPDATE {out} SET val = 0 WHERE val IS NULL AND NOT ilegivel")
 
 
 def _conciliar_uma_chave(
-    con: duckdb.DuckDBPyConnection, kd: KeyDef, *, result: str, table_a: str,
-    table_b: str, value_col_a: str, value_col_b: str, inv: str,
-    status_sql: str, grupo_sql: str,
+    con: duckdb.DuckDBPyConnection, i: int, key_id: str, passada: Passada, limite: float
 ) -> None:
-    """Uma passada de chave: INNER JOIN sobre remanescentes, emite nível-linha, marca."""
-    ka, kb = _key_expr(kd.cols_a), _key_expr(kd.cols_b)
-    # Grupos casados nesta chave (presentes em A e B remanescentes).
-    con.execute("DROP TABLE IF EXISTS _mg")
+    """Casa as linhas livres pela chave `i`, só nos grupos que a passada aceita."""
+    status, grupo, filtro = {
+        "zera": (STATUS_CONCILIADO, f"'{LABEL_CONCILIADO}'", f"abs(diff) <= {EPSILON!r}"),
+        "imaterial": (STATUS_FOUND_DIFF, f"'{LABEL_DIFF_IMATERIAL}'", f"abs(diff) <= {limite!r}"),
+        "diferenca": (
+            STATUS_FOUND_DIFF,
+            f"CASE WHEN diff > 0 THEN '{LABEL_BASE_A_MAIOR}' ELSE '{LABEL_BASE_B_MAIOR}' END",
+            "true",
+        ),
+    }[passada]
+
+    def somas(t: str) -> str:
+        return (f"(SELECT k{i} AS chave, round(sum(val), 6) AS soma FROM {t} "
+                f"WHERE status IS NULL AND k{i} IS NOT NULL GROUP BY 1)")
+
     con.execute(
-        f'CREATE TABLE _mg AS '
-        f"WITH ra AS (SELECT rowid rid, {ka} chave, {_num(value_col_a)} val "
-        f'  FROM "{table_a}" WHERE rowid NOT IN (SELECT rid FROM _matched_a)), '
-        f"rb AS (SELECT rowid rid, {kb} chave, {_num(value_col_b)} val "
-        f'  FROM "{table_b}" WHERE rowid NOT IN (SELECT rid FROM _matched_b)), '
-        f"aa AS (SELECT chave, round(sum(val),6) somaA FROM ra GROUP BY chave), "
-        f"bb AS (SELECT chave, round({inv} sum(val),6) somaB FROM rb GROUP BY chave) "
-        f"SELECT aa.chave, aa.somaA, bb.somaB, round(aa.somaA-bb.somaB,6) diff "
-        f"FROM aa JOIN bb USING(chave)"
+        "CREATE OR REPLACE TEMP TABLE _g AS SELECT * FROM ("
+        "SELECT a.chave, a.soma AS soma_a, b.soma AS soma_b, round(a.soma - b.soma, 6) AS diff "
+        f"FROM {somas('_a')} a JOIN {somas('_b')} b USING (chave)) WHERE {filtro}"
     )
-    kid = kd.key_id.replace("'", "''")
-    # Emite linhas de A nos grupos casados + marca.
+    for origem, t in (("A", "_a"), ("B", "_b")):
+        con.execute(
+            f"INSERT INTO _res SELECT '{origem}', t.rid, ?, '{status}', {grupo}, g.chave, "
+            f"g.soma_a, g.soma_b, g.diff FROM {t} t JOIN _g g ON t.k{i} = g.chave "
+            "WHERE t.status IS NULL", [key_id],
+        )
+        con.execute(
+            f"UPDATE {t} SET status = '{status}', grupo = '' FROM _g g "
+            f"WHERE {t}.k{i} = g.chave AND {t}.status IS NULL"
+        )
+
+
+def _gravar(
+    con: duckdb.DuckDBPyConnection, keys: Sequence[KeyDef], result: str,
+    lados: Sequence[tuple[str, str, str, Sequence[str]]], conciliar: bool,
+) -> None:
+    """Junta casadas, marcadas e sem par às CHAVE_n e ao JSON da linha original.
+
+    `lados`: (origem, tabela preparada, tabela da base, colunas do JSON).
+    """
+    tem_chave = " OR ".join(f"t.k{i} IS NOT NULL" for i in range(len(keys))) or "false"
+    chaves = "".join(
+        ', t.k{} AS "{}"'.format(i, k.key_id.replace('"', '""')) for i, k in enumerate(keys))
+
+    def lado(origem: str, t: str, base: str, cols: Sequence[str]) -> str:
+        campos = ", ".join(f'"{c}" := b."{c}"' for c in dict.fromkeys(cols))
+        dados = f"to_json(struct_pack({campos}))"
+        # Sem par: o valor da própria linha, no seu lado. Marcada: idem, sem diferença.
+        va, vb = ("t.val", "0") if origem == "A" else ("0", "t.val")
+        dif = "t.val" if origem == "A" else "-t.val"
+        # Sem conciliar, ninguém procurou: não é "não encontrado".
+        resto_status, resto_grupo, resto_dif = (
+            (f"'{STATUS_NOT_FOUND}'", f"CASE WHEN {tem_chave} THEN '{LABEL_NOT_FOUND}' "
+             f"ELSE '{GROUP_SEM_CHAVE}' END", f"round({dif}, 6)")
+            if conciliar else ("NULL", "NULL", "NULL"))
+        return (
+            f"SELECT '{origem}' AS origem, t.rid AS row_id, "
+            f"CASE WHEN r.rid IS NULL AND t.grupo = '{GROUP_ESTORNO}' THEN '{CHAVE_ESTORNO}' "
+            f"ELSE r.key_id END AS key_id, "
+            f"COALESCE(r.status, t.status, {resto_status}) AS status, "
+            f"CASE WHEN r.rid IS NOT NULL THEN r.grupo WHEN t.status IS NOT NULL THEN t.grupo "
+            f"ELSE {resto_grupo} END AS grupo, "
+            f"r.chave_valor, "
+            f"CASE WHEN r.rid IS NOT NULL THEN r.value_a ELSE round({va}, 6) END AS value_a, "
+            f"CASE WHEN r.rid IS NOT NULL THEN r.value_b ELSE round({vb}, 6) END AS value_b, "
+            f"CASE WHEN r.rid IS NOT NULL THEN r.difference WHEN t.status IS NOT NULL THEN 0 "
+            f"ELSE {resto_dif} END AS difference{chaves}, "
+            f"{dados if origem == 'A' else 'NULL'} AS a_values, "
+            f"{dados if origem == 'B' else 'NULL'} AS b_values "
+            f'FROM {t} t JOIN "{base}" b ON b.rowid = t.rid '
+            f"LEFT JOIN _res r ON r.origem = '{origem}' AND r.rid = t.rid"
+        )
+
+    selects = " UNION ALL ".join(lado(*x) for x in lados)
+    con.execute(f'DROP TABLE IF EXISTS "{result}"')
     con.execute(
-        f'INSERT INTO "{result}" '
-        f"SELECT 'A', ra.rid, '{kid}', {status_sql}, {grupo_sql}, mg.chave, "
-        f"mg.somaA, mg.somaB, mg.diff "
-        f'FROM (SELECT rowid rid, {ka} chave FROM "{table_a}" '
-        f"       WHERE rowid NOT IN (SELECT rid FROM _matched_a)) ra "
-        f"JOIN _mg mg ON ra.chave = mg.chave"
-    )
-    con.execute(
-        f"INSERT INTO _matched_a SELECT ra.rid FROM "
-        f'(SELECT rowid rid, {ka} chave FROM "{table_a}" '
-        f" WHERE rowid NOT IN (SELECT rid FROM _matched_a)) ra JOIN _mg mg ON ra.chave = mg.chave"
-    )
-    # Emite linhas de B nos grupos casados + marca.
-    con.execute(
-        f'INSERT INTO "{result}" '
-        f"SELECT 'B', rb.rid, '{kid}', {status_sql}, {grupo_sql}, mg.chave, "
-        f"mg.somaA, mg.somaB, mg.diff "
-        f'FROM (SELECT rowid rid, {kb} chave FROM "{table_b}" '
-        f"       WHERE rowid NOT IN (SELECT rid FROM _matched_b)) rb "
-        f"JOIN _mg mg ON rb.chave = mg.chave"
-    )
-    con.execute(
-        f"INSERT INTO _matched_b SELECT rb.rid FROM "
-        f'(SELECT rowid rid, {kb} chave FROM "{table_b}" '
-        f" WHERE rowid NOT IN (SELECT rid FROM _matched_b)) rb JOIN _mg mg ON rb.chave = mg.chave"
+        f'CREATE TABLE "{result}" AS SELECT * FROM ('
+        f"{selects}) ORDER BY origem, row_id"
     )
