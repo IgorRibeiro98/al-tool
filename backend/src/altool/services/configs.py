@@ -18,6 +18,15 @@ _CITACOES = ("keys_pair_id", "contabil_key_id", "fiscal_key_id")
 Citacao = tuple[str, int]  # (campo, id) de um par ou de uma chave que a regra cita
 
 
+def _identificadores(gravados: list[Any]) -> list[str]:
+    """Um nome por chave, na ordem dada. Repetido ou vazio, uma chave tomaria o lugar da outra:
+    aí todos são refeitos. Sem repetição, ficam como estão."""
+    nomes = [str(n or "") for n in gravados]
+    if all(nomes) and len(set(nomes)) == len(nomes):
+        return nomes
+    return [f"CHAVE_{i}" for i in range(1, len(nomes) + 1)]
+
+
 def _citacoes(chave: Any) -> list[Citacao]:
     return [(campo, int(chave[campo])) for campo in _CITACOES if chave[campo]]
 
@@ -58,18 +67,26 @@ class ConfigsService:
         d = dict(row)
         d["chaves_contabil"], d["chaves_fiscal"] = self.chaves_atuais(config_id)
         d["inverter_sinal_fiscal"] = bool(d["inverter_sinal_fiscal"])
-        d["keys"] = self._expanded_keys(config_id)
+        d["keys"], _ = self._expanded_keys(config_id)
         return d
 
-    def chaves_atuais(self, config_id: int) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
-        """({chave: colunas de A}, {chave: colunas de B}), na ordem de prioridade."""
+    def chaves_atuais(
+        self, config_id: int, *, como_antes: bool = False
+    ) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+        """({chave: colunas de A}, {chave: colunas de B}), na ordem de prioridade.
+
+        `como_antes`: os nomes como foram gravados, mesmo repetidos, para exportar o resultado que
+        o app fez assim.
+        """
         row = self._store.query_one(
             "SELECT chaves_contabil, chaves_fiscal FROM configs_conciliacao WHERE id=?", (config_id,))
         gravadas_a = json.loads((row and row["chaves_contabil"]) or "{}")
         gravadas_b = json.loads((row and row["chaves_fiscal"]) or "{}")
-        usadas = self._expanded_keys(config_id)
+        usadas, refeitas = self._expanded_keys(config_id, como_antes=como_antes)
         if not usadas:
             return gravadas_a, gravadas_b
+        if refeitas:  # as colunas gravadas num nome podem ser de outra chave
+            gravadas_a, gravadas_b = {}, {}
         a: dict[str, list[str]] = {}
         b: dict[str, list[str]] = {}
         for k in usadas:
@@ -174,7 +191,7 @@ class ConfigsService:
         """Por citação da regra, as colunas de A e de B que valem hoje."""
         a, b = self.chaves_atuais(config_id)
         return {c: (a.get(k["key_identifier"], []), b.get(k["key_identifier"], []))
-                for k in self._expanded_keys(config_id) for c in _citacoes(k)}
+                for k in self._expanded_keys(config_id)[0] for c in _citacoes(k)}
 
     def _resolve_keys(
         self, keys: list[dict], antes: dict[Citacao, tuple[list[str], list[str]]] | None = None
@@ -182,11 +199,9 @@ class ConfigsService:
         """`antes`: o que a regra já citava. De chave que sumiu, as colunas gravadas são tudo o
         que sobrou: salvar de novo não as apaga."""
         antes = antes or {}
-        chaves_c: dict[str, list[str]] = {}
-        chaves_f: dict[str, list[str]] = {}
         rows: list[dict] = []
+        colunas: list[tuple[list[str], list[str]]] = []
         for i, k in enumerate(keys):
-            kid = k.get("key_identifier") or f"CHAVE_{i + 1}"
             if k.get("keys_pair_id"):
                 par = int(k["keys_pair_id"])
                 sumiu = ("keys_pair_id", par) in antes and self._keys.get_pair(par) is None
@@ -200,14 +215,28 @@ class ConfigsService:
                 de_b = ("fiscal_key_id", int(k["fiscal_key_id"]))
             else:
                 raise ValueError("cada key precisa de keys_pair_id ou contabil_key_id+fiscal_key_id")
-            chaves_c[kid] = cc or antes.get(de_a, ([], []))[0]
-            chaves_f[kid] = fc or antes.get(de_b, ([], []))[1]
-            rows.append({"key_identifier": kid, "keys_pair_id": k.get("keys_pair_id"),
+            colunas.append((cc or antes.get(de_a, ([], []))[0], fc or antes.get(de_b, ([], []))[1]))
+            ordem = k.get("ordem", i)
+            rows.append({"key_identifier": k.get("key_identifier"),
+                         "keys_pair_id": k.get("keys_pair_id"),
                          "contabil_key_id": k.get("contabil_key_id"),
-                         "fiscal_key_id": k.get("fiscal_key_id"), "ordem": k.get("ordem", i)})
+                         "fiscal_key_id": k.get("fiscal_key_id"),
+                         "ordem": None if ordem is None else int(ordem)})
+        # Os nomes são dados na ordem em que as chaves serão lidas: por "ordem", a vazia primeiro.
+        na_ordem = sorted(zip(rows, colunas),
+                          key=lambda x: (x[0]["ordem"] is not None, x[0]["ordem"] or 0))
+        nomes = _identificadores([row["key_identifier"] for row, _ in na_ordem])
+        chaves_c: dict[str, list[str]] = {}
+        chaves_f: dict[str, list[str]] = {}
+        for nome, (row, (cc, fc)) in zip(nomes, na_ordem):
+            row["key_identifier"] = nome
+            chaves_c[nome], chaves_f[nome] = cc, fc
         return chaves_c, chaves_f, rows
 
-    def _expanded_keys(self, config_id: int) -> list[dict[str, Any]]:
+    def _expanded_keys(
+        self, config_id: int, *, como_antes: bool = False
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """(as chaves da regra, na ordem de prioridade; se os nomes delas foram refeitos)."""
         rows = self._store.query_all(
             "SELECT * FROM configs_conciliacao_keys WHERE config_conciliacao_id = ? "
             "ORDER BY ordem, id", (config_id,),
@@ -219,7 +248,12 @@ class ConfigsService:
             d["contabil_key"] = self._keys.get_key(d["contabil_key_id"]) if d["contabil_key_id"] else None
             d["fiscal_key"] = self._keys.get_key(d["fiscal_key_id"]) if d["fiscal_key_id"] else None
             out.append(d)
-        return out
+        gravados = [d["key_identifier"] for d in out]
+        if como_antes or (nomes := _identificadores(gravados)) == gravados:
+            return out, False
+        for d, nome in zip(out, nomes):
+            d["key_identifier"] = nome
+        return out, True
 
     # ============================================================ estorno
     def list_estorno(self) -> list[dict[str, Any]]:

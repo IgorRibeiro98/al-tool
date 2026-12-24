@@ -148,7 +148,11 @@ class Fotografo:
         obter = {ESTORNO: self._configs.get_estorno, CANCELAMENTO: self._configs.get_cancelamento}
         return obter[etapa](int(config_id))
 
-    def montar(self, job: Any, bases: dict[str, list[dict[str, Any]]] | None = None) -> dict[str, Any]:
+    def montar(
+        self, job: Any, bases: dict[str, list[dict[str, Any]]] | None = None, *,
+        como_antes: bool = False,
+    ) -> dict[str, Any]:
+        """`como_antes`: as chaves com os nomes gravados (ver `chaves_atuais`)."""
         bases = bases or self.bases(job)
         rodar = etapas(job)
         base_a = self._lado(bases["base_a"], f"conciliacao_{job['id']}_a")
@@ -168,7 +172,9 @@ class Fotografo:
         if CONCILIACAO not in rodar or base_a is None or base_b is None:
             return foto
         config = self._config(job)
-        foto["chaves"] = _chaves(config["chaves_contabil"], config["chaves_fiscal"], base_a, base_b)
+        chaves = (self._configs.chaves_atuais(int(job["config_conciliacao_id"]), como_antes=True)
+                  if como_antes else (config["chaves_contabil"], config["chaves_fiscal"]))
+        foto["chaves"] = _chaves(*chaves, base_a, base_b)
         if not foto["chaves"]:
             raise ValueError("A configuração não tem nenhuma chave.")
         foto["mapeamentos"], foto["mapeamentos_ignorados"] = verificacao.separar_mapeamento(

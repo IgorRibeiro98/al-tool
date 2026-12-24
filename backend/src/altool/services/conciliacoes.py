@@ -456,7 +456,7 @@ class ConciliacaoService:
         if job.get("fotografia"):
             foto = json.loads(job["fotografia"])
         else:  # job de versão anterior do app: só resta a configuração atual
-            foto = self._fotos.montar(job)
+            foto = self._fotos.montar(job, como_antes=True)
             self._avisos.registrar("conciliacao", job_id, [Aviso(
                 "JOB_SEM_FOTOGRAFIA", ALERTA,
                 "Conciliação feita em versão anterior do app: o arquivo usa a base e a "

@@ -278,6 +278,8 @@ monetário das colunas, que segue o atual.
   que entra. O que a regra já citava não é conferido ao editá-la, e as colunas gravadas continuam.
 - **Chave sem colunas:** a conciliação nunca roda deixando uma chave da regra de fora. Se uma chave
   não tem colunas num dos lados, o app não cria nem inicia a conciliação e diz qual é.
+- **Nome repetido:** se duas chaves da regra têm o mesmo identificador, ou uma não tem, todas são
+  renomeadas pela ordem (`CHAVE_1`, `CHAVE_2`...), sem perguntar nada: nenhuma fica de fora.
 - **Excluir chave:** um par usado por uma regra de conciliação, ou por uma atribuição não concluída
   (inclusive a que falhou, que pode ser iniciada de novo), não pode ser excluído. Excluir o par apaga
   também a chave de cada lado que nenhum outro par e nenhuma regra usa. Uma chave que está num par

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -257,6 +258,134 @@ def test_frase_diz_todas_as_chaves_sem_colunas(c: Cenario) -> None:
         c.concil.create_job({"configConciliacaoId": cfg["id"]})
     assert str(e.value) == ("Chave_02, Chave_03 da regra estão sem colunas. "
                             "Abra a regra e escolha essas chaves de novo.")
+
+
+# --------------------------------------------------------- identificador repetido
+_COLUNAS = {"nota": ["nota"], "serie": ["serie"], "valor": ["valor"]}
+
+
+def _par(c: Cenario, coluna: str) -> int:
+    keys = c.configs._keys
+    ids = [keys.create_key(nome=coluna, base_tipo=t, base_subtipo="x", columns=[coluna])["id"]
+           for t in ("CONTABIL", "FISCAL")]
+    return int(keys.create_pair(nome=coluna, contabil_key_id=ids[0], fiscal_key_id=ids[1])["id"])
+
+
+def _gravada(c: Cenario, *chaves: tuple[str, str]) -> tuple[int, int, int]:
+    """(A, B, regra) como o app gravava: cada chave é (identificador, coluna), e as colunas
+    gravadas ficam por identificador, a última por cima. Só a nota casa a 1ª linha, só a série a 2ª."""
+    a = c.base("CONTABIL", [CAB, [1, 10, "x"], [2, 5, "y"]])
+    b = c.base("FISCAL", [CAB, [1, 10, "z"], [9, 5, "y"]])
+    cfg = c.configs.create_conciliacao_from_body({
+        "nome": "antiga", "base_contabil_id": a, "base_fiscal_id": b,
+        "keys": [{"key_identifier": f"K{i}", "keys_pair_id": _par(c, col)}
+                 for i, (_, col) in enumerate(chaves)],
+        "coluna_conciliacao_contabil": "valor", "coluna_conciliacao_fiscal": "valor"})["id"]
+    gravadas = json.dumps({ident: _COLUNAS[col] for ident, col in chaves})
+    with c.store.tx() as con:
+        for i, (ident, _) in enumerate(chaves):
+            con.execute("UPDATE configs_conciliacao_keys SET key_identifier=? "
+                        "WHERE config_conciliacao_id=? AND key_identifier=?", (ident, cfg, f"K{i}"))
+        con.execute("UPDATE configs_conciliacao SET chaves_contabil=?, chaves_fiscal=? WHERE id=?",
+                    (gravadas, gravadas, cfg))
+    return a, b, cfg
+
+
+def _no_banco(c: Cenario, cfg: int) -> tuple[list[str], str, str]:
+    ids = [r["key_identifier"] for r in c.store.query_all(
+        "SELECT key_identifier FROM configs_conciliacao_keys WHERE config_conciliacao_id=? "
+        "ORDER BY ordem, id", (cfg,))]
+    r = c.store.query_one("SELECT chaves_contabil a, chaves_fiscal b FROM configs_conciliacao "
+                          "WHERE id=?", (cfg,))
+    return ids, r["a"], r["b"]
+
+
+def _lidas(c: Cenario, cfg: int) -> list[tuple[str, list[str]]]:
+    regra = c.configs.get_conciliacao(cfg)
+    assert regra
+    assert [k["key_identifier"] for k in regra["keys"]] == list(regra["chaves_contabil"])
+    return list(regra["chaves_contabil"].items())
+
+
+def test_identificador_repetido_nao_tira_chave_da_conciliacao(c: Cenario) -> None:
+    *_x, cfg = _gravada(c, ("CHAVE_3", "nota"), ("CHAVE_3", "serie"))
+    assert _lidas(c, cfg) == [("CHAVE_1", ["nota"]), ("CHAVE_2", ["serie"])]
+
+    job = c.rodar({"configConciliacaoId": cfg})
+    assert [(x["status"], x["key_id"]) for x in c.linhas(job) if x["origem"] == "A"] == [
+        ("01_Conciliado", "CHAVE_1"), ("01_Conciliado", "CHAVE_2")]
+    assert c.concil.resultado(job)["keys"] == ["CHAVE_1", "CHAVE_2"]  # type: ignore[index]
+
+
+def test_tres_chaves_com_repeticao_ficam_na_ordem_gravada(c: Cenario) -> None:
+    *_x, cfg = _gravada(c, ("CHAVE_2", "serie"), ("CHAVE_3", "valor"), ("CHAVE_3", "nota"))
+    assert _lidas(c, cfg) == [
+        ("CHAVE_1", ["serie"]), ("CHAVE_2", ["valor"]), ("CHAVE_3", ["nota"])]
+
+
+def test_sem_repeticao_nada_muda(c: Cenario) -> None:
+    *_x, cfg = _gravada(c, ("CHAVE_5", "nota"), ("CHAVE_2", "serie"))
+    antes = _no_banco(c, cfg)
+    assert _lidas(c, cfg) == [("CHAVE_5", ["nota"]), ("CHAVE_2", ["serie"])]
+    regra = c.configs.get_conciliacao(cfg)
+    assert regra
+    c.configs.update_conciliacao(cfg, {**regra, "nome": "outro"})
+    assert _no_banco(c, cfg) == antes
+
+
+def test_com_repeticao_as_colunas_de_outra_chave_nao_servem(c: Cenario) -> None:
+    *_x, cfg = _gravada(c, ("CHAVE_3", "nota"), ("CHAVE_3", "serie"))
+    primeiro = c.configs.get_conciliacao(cfg)["keys"][0]["keys_pair"]  # type: ignore[index]
+    with c.store.tx() as con:  # a 1ª chave some; as colunas gravadas em CHAVE_3 são as da 2ª
+        con.execute("DELETE FROM keys_definitions WHERE id IN (?,?)",
+                    (primeiro["contabil_key_id"], primeiro["fiscal_key_id"]))
+    frase = "A Chave_01 da regra está sem colunas. Abra a regra e escolha essa chave de novo."
+
+    for _ in range(2):  # também depois de salvar de novo
+        with pytest.raises(ValueError) as e:
+            c.concil.create_job({"configConciliacaoId": cfg})
+        assert str(e.value) == frase
+        regra = c.configs.get_conciliacao(cfg)
+        assert regra
+        c.configs.update_conciliacao(cfg, {**regra, "nome": "salva"})
+
+
+@pytest.mark.parametrize("enviados", [
+    ("CHAVE_3", "CHAVE_3"),  # como a tela de hoje manda
+    ("", "CHAVE_1"),         # o vazio tomaria o nome da outra
+    (None, None),
+])
+def test_gravar_da_um_nome_a_cada_chave(c: Cenario, enviados: tuple[str | None, ...]) -> None:
+    *_x, cfg = _gravada(c, ("CHAVE_3", "nota"), ("CHAVE_3", "serie"))
+    regra = c.configs.get_conciliacao(cfg)
+    assert regra
+    pares = [k["keys_pair_id"] for k in regra["keys"]]
+    # A ordem é a de "ordem", não a da lista.
+    corpo = {**regra, "keys": [
+        {"key_identifier": nome, "keys_pair_id": par, "ordem": ordem}
+        for nome, par, ordem in zip(enviados, reversed(pares), (2, 1))]}
+
+    c.configs.update_conciliacao(cfg, corpo)
+    nova = c.configs.create_conciliacao_from_body(corpo)["id"]
+
+    for i in (cfg, nova):
+        ids, a, b = _no_banco(c, i)
+        assert ids == ["CHAVE_1", "CHAVE_2"]
+        assert json.loads(a) == json.loads(b) == {"CHAVE_1": ["nota"], "CHAVE_2": ["serie"]}
+        assert _lidas(c, i) == [("CHAVE_1", ["nota"]), ("CHAVE_2", ["serie"])]
+
+
+def test_exportacao_antiga_sem_fotografia_nao_muda(c: Cenario) -> None:
+    """O resultado foi feito pelo app antigo, que só via a última das chaves repetidas."""
+    a, b, cfg = _gravada(c, ("CHAVE_3", "serie"))
+    job = c.rodar({"configConciliacaoId": cfg})
+    with c.store.tx() as con:
+        con.execute("UPDATE jobs_conciliacao SET fotografia=NULL")
+    antes = c.exportar(job)
+    with c.store.tx() as con:  # o que a regra tinha a mais, e o app antigo não via
+        con.execute("INSERT INTO configs_conciliacao_keys (config_conciliacao_id, key_identifier, "
+                    "keys_pair_id, ordem) VALUES (?, 'CHAVE_3', ?, -1)", (cfg, _par(c, "nota")))
+    assert c.exportar(job) == antes
 
 
 def test_editar_chave_muda_proxima_conciliacao_e_nao_o_job_antigo(c: Cenario) -> None:
