@@ -79,8 +79,8 @@ npm run client:build                    # gera apps/client/dist
 |----------|---------|
 | `VITE_API_BASE_URL` | Onde está a API. Sem ela, `/api`, no mesmo endereço da tela, que é como o app instalado funciona |
 
-`.env.development` aponta para `http://localhost:3000/api`. Para outro endereço, crie um `.env.local`, que não vai para o
-Git.
+Em desenvolvimento também vale `/api`: o Vite repassa esses pedidos a `http://127.0.0.1:3000`, a porta do backend, que não
+aceita pedido de outra origem. Para outra porta, mude `server.proxy` em `vite.config.ts`.
 
 ## Convenções
 

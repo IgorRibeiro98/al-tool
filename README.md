@@ -357,7 +357,6 @@ O sistema utiliza variáveis de ambiente para configuração. A precedência é:
 | `UPLOAD_DIR` | path | `<DATA_DIR>/uploads` | Diretório de uploads |
 | `EXPORT_DIR` | path | `<DATA_DIR>/exports` | Diretório de exportações |
 | `INGESTS_DIR` | path | `<DATA_DIR>/ingests` | Diretório de arquivos JSONL |
-| `CORS_ORIGIN` | string | `*` | Origens permitidas para CORS |
 
 ##### Variáveis SQLite (Performance Tuning)
 
@@ -382,7 +381,7 @@ O sistema utiliza variáveis de ambiente para configuração. A precedência é:
 
 | Variável | Tipo | Default | Descrição |
 |----------|------|---------|-----------|
-| `VITE_API_BASE_URL` | URL | `http://localhost:3000/api` | URL base da API |
+| `VITE_API_BASE_URL` | URL | `/api` | URL base da API |
 
 #### Variáveis do Desktop/Python
 
@@ -413,9 +412,6 @@ DB_PATH=/home/usuario/.config/AL-Tool/data/db/dev.sqlite3
 UPLOAD_DIR=/home/usuario/.config/AL-Tool/data/uploads
 EXPORT_DIR=/home/usuario/.config/AL-Tool/data/exports
 INGESTS_DIR=/home/usuario/.config/AL-Tool/data/ingests
-
-# CORS
-CORS_ORIGIN=http://localhost:5173,http://localhost:3000
 
 # SQLite Performance
 SQLITE_JOURNAL_MODE=WAL
@@ -559,16 +555,16 @@ curl http://localhost:3000/health
 
 ```bash
 # Terminal 1: API
-npm run api:dev
+npm run backend:dev
 # Servidor rodando em http://localhost:3000
 
 # Terminal 2: Frontend
 npm run client:dev
-# Dev server rodando em http://localhost:5173
+# Dev server rodando em http://localhost:8080; o que começa com /api vai para a API, na 3000
 
-# Terminal 3 (opcional): Electron
+# Ou, no lugar dos dois: Electron
 npm run desktop:dev
-# Abre janela Electron apontando para o dev server
+# Encerre antes o Terminal 1: ele inicia o próprio backend. Mostra a tela de `npm run client:build`
 ```
 
 ### Usando o Mesmo DATA_DIR do Electron

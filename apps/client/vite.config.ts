@@ -7,6 +7,8 @@ export default defineConfig({
     server: {
         host: "::",
         port: 8080,
+        // A API não aceita pedido de outra origem: a tela pede à dela, como no app instalado.
+        proxy: { "/api": "http://127.0.0.1:3000" },
     },
     plugins: [react()],
     resolve: {
