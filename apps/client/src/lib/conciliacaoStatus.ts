@@ -82,6 +82,18 @@ export function getPipelineStageInfo(job?: JobConciliacao | null): { message: st
     return { message: deriveStageMessage(job), progress: extractPipelineProgress(job) };
 }
 
+const ETAPAS_DA_RODADA: Readonly<Record<string, string>> = {
+    aplicando_estorno: 'Marcando estornos',
+    aplicando_cancelamento: 'Separando notas canceladas',
+    conciliando: 'Comparando as duas bases',
+};
+
+/** O que a rodada está fazendo. Sem percentual: o motor não sabe quanto falta. */
+export function etapaDaRodada(job: JobConciliacao): string {
+    if (job.status === 'PENDING') return 'Na fila, começa quando a anterior terminar';
+    return ETAPAS_DA_RODADA[job.pipeline_stage ?? ''] ?? 'Preparando as bases';
+}
+
 export function shouldPollJob(job?: JobConciliacao | null): boolean {
     if (!job) return false;
     return POLL_STATUSES.has(job.status);

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 /*
@@ -16,11 +16,14 @@ type LadosDoT = {
     colunas?: string;
 };
 
-export function RazoneteCabecalho({ esquerda, centro, direita, colunas = COLUNAS }: LadosDoT) {
+export function RazoneteCabecalho({ esquerda, centro, direita, colunas = COLUNAS, className }: LadosDoT & { className?: string }) {
     return (
         <div
             role="row"
-            className="grid items-end border-b-[3px] border-foreground text-sm [&>*]:min-w-0 [&>*]:px-4 [&>*]:pb-1.5"
+            className={cn(
+                "grid items-end border-b-[3px] border-foreground text-sm [&>*]:min-w-0 [&>*]:px-4 [&>*]:pb-1.5",
+                className,
+            )}
             style={{ gridTemplateColumns: colunas }}
         >
             <div role="columnheader" className="titulo text-[17px]">
@@ -36,25 +39,42 @@ export function RazoneteCabecalho({ esquerda, centro, direita, colunas = COLUNAS
     );
 }
 
+type RazoneteLinhaProps = LadosDoT &
+    Omit<ComponentPropsWithoutRef<"div">, "role" | "style" | "children"> & {
+        /** Cada parte já traz as suas células, com papel e espaço interno: para telas com várias colunas por lado. */
+        dividida?: boolean;
+    };
+
 /**
  * Uma linha de texto dá 32px de altura. Para linhas mais altas, `className="[&>*]:py-3.5"`.
  * O fio fica dentro de cada célula: uma borda embaixo cortaria as verticais da espinha.
  */
-export function RazoneteLinha({ esquerda, centro, direita, colunas = COLUNAS, className }: LadosDoT & { className?: string }) {
+export function RazoneteLinha({
+    esquerda,
+    centro,
+    direita,
+    colunas = COLUNAS,
+    dividida = false,
+    className,
+    ...props
+}: RazoneteLinhaProps) {
+    const papel = dividida ? undefined : "cell";
     return (
         <div
+            {...props}
             role="row"
             className={cn(
-                "grid min-h-8 text-sm [&>*]:min-w-0 [&>*]:px-4 [&>*]:py-1.5 [&>*]:shadow-[inset_0_-1px_0_hsl(var(--border))]",
+                "grid min-h-8 text-sm [&>*]:min-w-0 [&>*]:shadow-[inset_0_-1px_0_hsl(var(--border))]",
+                !dividida && "[&>*]:px-4 [&>*]:py-1.5",
                 className,
             )}
             style={{ gridTemplateColumns: colunas }}
         >
-            <div role="cell">{esquerda}</div>
-            <div role="cell" className="border-x-2 border-foreground bg-card">
+            <div role={papel}>{esquerda}</div>
+            <div role={papel} data-espinha="" className={cn("border-x-2 border-foreground", !dividida && "bg-card")}>
                 {centro}
             </div>
-            <div role="cell">{direita}</div>
+            <div role={papel}>{direita}</div>
         </div>
     );
 }

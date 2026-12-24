@@ -29,7 +29,7 @@ const NewConfigMapeamento = lazy(() => import("./pages/NewConfigMapeamento"));
 const EditConfigMapeamento = lazy(() => import("./pages/EditConfigMapeamento"));
 const Conciliacoes = lazy(() => import("./pages/Conciliacoes"));
 const NewConciliacao = lazy(() => import("./pages/NewConciliacao"));
-const ConciliacaoDetails = lazy(() => import("./pages/ConciliacaoDetails"));
+const Resultado = lazy(() => import("./pages/resultado/Resultado"));
 const Atribuicoes = lazy(() => import("./pages/Atribuicoes"));
 const NewAtribuicao = lazy(() => import("./pages/NewAtribuicao"));
 const AtribuicaoDetails = lazy(() => import("./pages/AtribuicaoDetails"));
@@ -105,6 +105,7 @@ const App = () => (
                         <Routes>
                             <Route path="/" element={<Layout />}>
                                 <Route path="conciliacoes" element={<Navigate to="/" replace />} />
+                                <Route path="conciliacoes/:id" element={<Resultado />} />
                                 <Route path="regras" element={<IndiceProvisorio />} />
                                 <Route element={<MargemDasTelasAntigas />}>
                                     <Route index element={<Conciliacoes />} />
@@ -127,7 +128,6 @@ const App = () => (
                                     <Route path="configs/mapeamento/new" element={<NewConfigMapeamento />} />
                                     <Route path="configs/mapeamento/:id" element={<EditConfigMapeamento />} />
                                     <Route path="conciliacoes/new" element={<NewConciliacao />} />
-                                    <Route path="conciliacoes/:id" element={<ConciliacaoDetails />} />
                                     <Route path="atribuicoes" element={<Atribuicoes />} />
                                     <Route path="atribuicoes/new" element={<NewAtribuicao />} />
                                     <Route path="atribuicoes/:id" element={<AtribuicaoDetails />} />
