@@ -16,11 +16,13 @@ import duckdb
 
 from ..domain.chaves import normalizar_parte
 from ..domain.constants import (
+    EPSILON,
     STATUS_CONCILIADO,
     STATUS_FOUND_DIFF,
     STATUS_NAO_AVALIADO,
     STATUS_NOT_FOUND,
 )
+from ..domain.valores import esta_vazio
 from ..engine.sql_valores import usa_ponto_milhar, valor_sql
 from . import busca, fotografia
 
@@ -97,15 +99,42 @@ def listar(
         "colunas": colunas, "searchColumns": busca.opcoes(chaves, pesquisaveis),
         "sinalInvertido": bool(foto and foto["inverter"]),
         "data": [{
-            "id": f"A{n['linha_a']}" if n["linhas_a"] else f"B{n['linha_b']}",
-            "situacao": _SITUACAO.get(n["status"]), "grupo": n["grupo"],
-            # Na linha estornada, `key_id` guarda "Estorno c/", que não é uma chave.
-            "chave": n["key_id"] if n["key_id"] in chaves else None,
-            "chaveValor": n["chave_valor"],
-            "valorA": _numero(n["valor_a"]), "valorB": _numero(n["valor_b"]),
-            "diferenca": _numero(n["dif"]), "linhasA": n["linhas_a"], "linhasB": n["linhas_b"],
+            **_cabecalho(n, chaves), "chaveValor": n["chave_valor"],
+            "linhasA": n["linhas_a"], "linhasB": n["linhas_b"],
             **{x: valores[x].get(n[f"linha_{x}"]) for x in _LADOS},
         } for n in pagina],
+    }
+
+
+def uma(
+    con: Con, *, tabela: str, foto: dict[str, Any] | None, nota_id: str,
+    colunas_a: Sequence[str] = (), colunas_b: Sequence[str] = (), limite: int = 50,
+) -> dict[str, Any] | None:
+    """A nota com a comparação campo a campo e até `limite` linhas de cada lado.
+
+    `nota_id` pode ser qualquer linha da nota; a resposta traz o id dela. None: não há essa linha.
+    ValueError se uma coluna não existe.
+    """
+    colunas = _colunas(con, tabela, foto)
+    pedidas = {"a": _conferir(colunas_a, colunas["a"]), "b": _conferir(colunas_b, colunas["b"])}
+    achada = _linhas_da_nota(con, tabela, nota_id)
+    if achada is None:
+        return None
+    onde, params = achada
+    cursor = con.execute(f"{_notas_sql(tabela, foto, onde=onde)} SELECT * FROM notas", params)
+    n = dict(zip((d[0] for d in cursor.description), cursor.fetchone()))
+    cabecalho = _cabecalho(n, _chaves(con, tabela))
+    pares = _pares(foto)
+    linhas, primeira = {}, {}
+    for i, x in enumerate(_LADOS):
+        lidas = list(dict.fromkeys([*pedidas[x], *(par[i] for par in pares)]))
+        linhas[x], primeira[x] = _do_lado(
+            con, tabela, foto, x, n, onde, params, lidas, pedidas[x], limite)
+    return {
+        **cabecalho, "nomeDaChave": _nome_da_chave(foto, cabecalho["chave"]),
+        "totalA": n["linhas_a"], "totalB": n["linhas_b"],
+        "campos": _campos(foto, colunas, pares, pedidas, n, cabecalho, linhas, primeira),
+        "linhasA": linhas["a"], "linhasB": linhas["b"],
     }
 
 
@@ -123,10 +152,12 @@ def contar(con: Con, tabela: str) -> dict[str, Any]:
 
 def _notas_sql(
     tabela: str, foto: dict[str, Any] | None, *, achada: str = "true", exata: str = "false",
+    onde: str = "true",
 ) -> str:
     """`WITH ... notas AS (...)`, para completar com um SELECT.
 
     `achada`: condição da busca sobre as linhas; basta uma casar para a nota entrar, inteira.
+    `onde`: as linhas que entram no agrupamento; tem de trazer notas inteiras.
     `exata`: a linha tem o termo como chave; com uma chave vazia a comparação dá NULL, que é "não",
     e não um terceiro grupo na ordem. `any_value` serve porque o motor grava os mesmos
     status, grupo, somas e diferença em todas as linhas da nota.
@@ -140,7 +171,7 @@ def _notas_sql(
         SELECT *, {achada} AS achada, COALESCE({exata}, false) AS exata,
                CASE WHEN chave_valor IS NULL THEN origem || row_id
                     ELSE key_id || '|' || chave_valor END AS nota
-        FROM {_aspas(tabela)}),
+        FROM {_aspas(tabela)} WHERE {onde}),
     notas AS MATERIALIZED (
         SELECT any_value(status) AS status, any_value(grupo) AS grupo, any_value(key_id) AS key_id,
                any_value(chave_valor) AS chave_valor,
@@ -203,6 +234,148 @@ def _resumo(fatias: Iterable[dict[str, Any]], *, comparou: bool) -> dict[str, An
     return {"situacao": situacao, "grupo": grupo}
 
 
+def _cabecalho(n: dict[str, Any], chaves: list[str]) -> dict[str, Any]:
+    """O que a lista e o detalhe dizem igual sobre uma linha de `notas`."""
+    return {
+        "id": f"A{n['linha_a']}" if n["linhas_a"] else f"B{n['linha_b']}",
+        "situacao": _SITUACAO.get(n["status"]), "grupo": n["grupo"],
+        # Na linha estornada, `key_id` guarda "Estorno c/", que não é uma chave.
+        "chave": n["key_id"] if n["key_id"] in chaves else None,
+        "valorA": _numero(n["valor_a"]), "valorB": _numero(n["valor_b"]),
+        "diferenca": _numero(n["dif"]),
+    }
+
+
+# ------------------------------------------------------------------- uma nota
+
+
+def _linhas_da_nota(con: Con, tabela: str, nota_id: str) -> tuple[str, list[object]] | None:
+    """A condição que traz as linhas da nota em que está a linha `nota_id`, ou None."""
+    # O tamanho vem antes: `int` recusa textos enormes, e o DuckDB, números acima de 2**63.
+    if not re.fullmatch(r"[AB][0-9]{1,19}", nota_id) or int(nota_id[1:]) > _MAIOR_INTEIRO:
+        return None
+    linha: list[object] = [nota_id[0], int(nota_id[1:])]
+    achada = con.execute(f"SELECT key_id, chave_valor FROM {_aspas(tabela)} "
+                         "WHERE origem = ? AND row_id = ?", linha).fetchone()
+    if achada is None:
+        return None
+    if achada[1] is None:  # sem par: a linha é a nota
+        return "origem = ? AND row_id = ?", linha
+    return "key_id = ? AND chave_valor = ?", list(achada)
+
+
+def _do_lado(
+    con: Con, tabela: str, foto: dict[str, Any] | None, x: str, n: dict[str, Any],
+    onde: str, params: list[object], lidas: list[str], pedidas: list[str], limite: int,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """As linhas de um lado, na ordem do arquivo, e as colunas `lidas` da primeira."""
+    ids = [r[0] for r in con.execute(
+        f"SELECT row_id FROM {_aspas(tabela)} WHERE {onde} AND origem = '{x.upper()}' "
+        "ORDER BY row_id LIMIT ?", [*params, limite]).fetchall()]
+    if not ids:
+        return [], {}
+    base: dict[int, tuple[Any, Any]]
+    if foto is None:
+        valores = _valores(con, tabela, None, x, ids, lidas)
+        # O resultado guarda a soma do lado: só com uma linha ela é o valor da linha.
+        valor = dict.fromkeys(ids, _numero(n[f"valor_{x}"]) if n[f"linhas_{x}"] == 1 else None)
+        base = dict.fromkeys(ids, (None, None))
+    else:
+        lado = foto[_LADOS[x]]
+        varias = [lado["origem"], lado["periodo"]] if lado.get("periodo") else []
+        valores = _valores(con, tabela, foto, x, ids, list(dict.fromkeys([*lidas, *varias])))
+        valor = _valor_das_linhas(con, tabela, foto, x, ids)
+        if varias:
+            base = {i: (valores[i][varias[0]], valores[i][varias[1]] or None) for i in ids}
+        else:
+            [parte] = fotografia.partes(lado)
+            base = dict.fromkeys(ids, (parte["nome"], parte["periodo"]))
+    return [{"rowId": i, "base": base[i][0], "periodo": base[i][1], "valor": valor[i],
+             "valores": {c: valores[i][c] for c in pedidas}} for i in ids], valores[ids[0]]
+
+
+def _valor_das_linhas(
+    con: Con, tabela: str, foto: dict[str, Any], x: str, ids: list[int],
+) -> dict[int, Any]:
+    """O valor de cada linha como entrou na soma; se ilegível, o texto da célula."""
+    coluna = foto[f"valor_{x}"]
+    if coluna is None:
+        return dict.fromkeys(ids)
+    sinal = -1 if x == "b" and foto["inverter"] else 1
+    lidas = _valores(con, tabela, foto, x, ids, [coluna], monetarias={coluna})
+
+    def valor(v: Any) -> Any:
+        if isinstance(v, float):
+            return _numero(sinal * v)
+        return 0.0 if esta_vazio(v) else v
+
+    return {i: valor(lidas[i][coluna]) for i in ids}
+
+
+def _pares(foto: dict[str, Any] | None) -> list[tuple[str, str]]:
+    """Os pares de `pares_ligados` que viram linha de comparação: sem repetir, sem derivadas e sem
+    o dos valores, que tem a sua linha."""
+    if foto is None:
+        return []
+    derivadas = [{c["nome"] for c in (foto[lado] or {"colunas": []})["colunas"] if c.get("derivada")}
+                 for lado in fotografia.LADOS]
+    return [(a, b) for a, b in dict.fromkeys(fotografia.pares_ligados(foto))
+            if a not in derivadas[0] and b not in derivadas[1]
+            and (a, b) != (foto["valor_a"], foto["valor_b"])]
+
+
+def _campos(
+    foto: dict[str, Any] | None, colunas: dict[str, list[dict[str, Any]]],
+    pares: list[tuple[str, str]], pedidas: dict[str, list[str]], n: dict[str, Any],
+    cabecalho: dict[str, Any], linhas: dict[str, list[dict[str, Any]]],
+    primeira: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """A comparação: os pares, o valor e as colunas pedidas que não têm par.
+
+    Com várias linhas num lado, as colunas são as da primeira e só o valor é comparado.
+    """
+    da = {x: {c["nome"]: c for c in colunas[x]} for x in _LADOS}
+    uma_de_cada = n["linhas_a"] == 1 == n["linhas_b"]
+
+    def campo(titulo_a: Any, titulo_b: Any, a: Any, b: Any, igual: bool | None = None) -> dict:
+        return {"tituloA": titulo_a, "tituloB": titulo_b, "a": a, "b": b, "igual": igual}
+
+    out = []
+    for a, b in pares:
+        va, vb = primeira["a"].get(a), primeira["b"].get(b)
+        monetaria = da["a"][a]["monetaria"] or da["b"][b]["monetaria"]
+        igual = (normalizar_parte(va, valor=monetaria) == normalizar_parte(vb, valor=monetaria)
+                 if uma_de_cada else None)
+        out.append(campo(da["a"][a]["titulo"], da["b"][b]["titulo"], va, vb, igual))
+
+    valor = {x: foto[f"valor_{x}"] if foto else None for x in _LADOS}
+    if foto is None or any(valor.values()):
+        soma = {"a": cabecalho["valorA"], "b": cabecalho["valorB"]}
+        # Sem soma e com linha, o valor é ilegível: mostra o texto.
+        visto = {x: linhas[x][0]["valor"] if soma[x] is None and linhas[x] else soma[x]
+                 for x in _LADOS}
+        igual = None if None in soma.values() else abs(soma["a"] - soma["b"]) <= EPSILON
+        out.append(campo(*(da[x][valor[x]]["titulo"] if valor[x] in da[x] else valor[x]
+                           for x in _LADOS), visto["a"], visto["b"], igual))
+
+    for i, x in enumerate(_LADOS):
+        mostradas = {par[i] for par in pares} | {valor[x]}
+        for nome in pedidas[x]:
+            if nome not in mostradas:
+                titulo, v = da[x][nome]["titulo"], primeira[x].get(nome)
+                out.append(campo(titulo, None, v, None) if x == "a" else campo(None, titulo, None, v))
+    return out
+
+
+def _nome_da_chave(foto: dict[str, Any] | None, chave: str | None) -> str | None:
+    """Os títulos das colunas da chave na Base A: "Nota Fiscal e Valor"."""
+    if foto is None or chave is None:
+        return None
+    titulos = {c["nome"]: c["titulo"] for c in foto["base_a"]["colunas"]}
+    [nomes] = [[titulos[c] for c in k["a"]] for k in foto["chaves"] if k["id"] == chave]
+    return " e ".join(filter(None, [", ".join(nomes[:-1]), nomes[-1]]))
+
+
 # -------------------------------------------------------------------- colunas
 
 
@@ -247,9 +420,12 @@ def _conferir(pedidas: Sequence[str], colunas: list[dict[str, Any]]) -> list[str
 
 def _valores(
     con: Con, tabela: str, foto: dict[str, Any] | None, x: str, linhas: Sequence[int | None],
-    colunas: Sequence[str],
+    colunas: Sequence[str], *, monetarias: Iterable[str] = (),
 ) -> dict[int, dict[str, Any]]:
-    """{linha: {coluna: valor}}. Coluna monetária sai como número; se ilegível, como veio."""
+    """{linha: {coluna: valor}}. Coluna monetária sai como número; se ilegível, como veio.
+
+    `monetarias`: colunas a ler como número mesmo que a base não as marque assim.
+    """
     existem = [i for i in linhas if i is not None]
     if not existem or not colunas:
         return {i: {} for i in existem}
@@ -260,7 +436,7 @@ def _valores(
                 f"SELECT row_id, {x}_values FROM {_aspas(tabela)} "
                 f"WHERE origem = '{x.upper()}' AND row_id IN ({ids})").fetchall())}
     base = foto[_LADOS[x]]
-    monetarias = {c["nome"] for c in base["colunas"] if c["monetaria"]}
+    monetarias = {*monetarias, *(c["nome"] for c in base["colunas"] if c["monetaria"])}
 
     def campo(c: str) -> str:
         """(texto, lido com ponto decimal, lido com ponto de milhar)"""

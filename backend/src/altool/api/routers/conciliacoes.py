@@ -89,6 +89,20 @@ def notas(
     return res
 
 
+@router.get("/{job_id:int}/notas/{nota_id}")
+def nota(
+    job_id: int, nota_id: str, request: Request,
+    colunasA: list[str] = Query(default=[]), colunasB: list[str] = Query(default=[]),
+):  # type: ignore[no-untyped-def]
+    try:
+        res = _svc(request).nota(job_id, nota_id, colunas_a=colunasA, colunas_b=colunasB)
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
+    if res is None:
+        return JSONResponse(status_code=404, content={"error": "Nota não encontrada."})
+    return res
+
+
 @router.post("/{job_id:int}/exportar")
 def exportar(job_id: int, request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
     raw = body.get("sheets") if isinstance(body, dict) else None

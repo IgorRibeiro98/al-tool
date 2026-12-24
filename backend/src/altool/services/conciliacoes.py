@@ -277,6 +277,22 @@ class ConciliacaoService:
                 _log.warning("Conciliação %s sem uma das tabelas dela: %s", job_id, e)
                 return None
 
+    def nota(self, job_id: int, nota_id: str, **colunas: Any) -> dict[str, Any] | None:
+        """Uma nota com o detalhe (`notas.uma`). None: não há o que abrir."""
+        job = self._job(job_id)
+        if job is None or job["status"] in EM_ANDAMENTO:
+            return None
+        table = job.get("result_table_name") or f"conciliacao_result_{job_id}"
+        foto = json.loads(job["fotografia"]) if job.get("fotografia") else None
+        with self._data.ler() as con:
+            if not _table_exists(con, table):
+                return None
+            try:
+                return notas.uma(con, tabela=table, foto=foto, nota_id=nota_id, **colunas)
+            except duckdb.CatalogException as e:  # o resultado existe, a tabela de uma base não
+                _log.warning("Conciliação %s sem uma das tabelas dela: %s", job_id, e)
+                return None
+
     # ------------------------------------------------------------------ export
     def exportar(
         self, job_id: int, sheets: list[str] | None = None

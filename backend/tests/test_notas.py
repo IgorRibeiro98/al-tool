@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -312,6 +313,198 @@ def test_contar_da_o_mesmo_resumo(c, job) -> None:  # type: ignore[no-untyped-de
         with c.data.ler() as con:
             assert notas.contar(con, f"conciliacao_result_{j}") == {
                 **c.concil.notas(j)["resumo"], "linhas": linhas}
+
+
+# ------------------------------------------------------------------ uma nota
+
+
+def _uma(c: Cenario, job: int, nota: str, **params: Any) -> Any:
+    cliente = TestClient(create_app(store=c.store, data=c.data))
+    return cliente.get(f"/api/conciliacoes/{job}/notas/{nota}", params=params)
+
+
+def _campo(n: Any, titulo_a: str | None, titulo_b: str | None) -> Any:
+    [campo] = [x for x in n["campos"] if (x["tituloA"], x["tituloB"]) == (titulo_a, titulo_b)]
+    return campo
+
+
+def test_nota_com_duas_linhas_fiscais(c, job) -> None:  # type: ignore[no-untyped-def]
+    r = _uma(c, job, "A1", colunasA=["fornecedor", "nota", "valor"], colunasB=["cfop", "total"])
+    assert r.status_code == 200
+    assert r.json() == {
+        "id": "A1", "situacao": "dif", "grupo": "Encontrado com diferença, BASE A MAIOR",
+        "chave": "CHAVE_1", "nomeDaChave": "Nota", "valorA": 50, "valorB": 45, "diferenca": 5,
+        "totalA": 1, "totalB": 2,
+        "campos": [
+            {"tituloA": "Nota", "tituloB": "NF", "a": "2", "b": "2", "igual": None},
+            {"tituloA": "Valor", "tituloB": "Total", "a": 50, "b": 45, "igual": False},
+            {"tituloA": "Fornecedor", "tituloB": None, "a": "Ipê", "b": None, "igual": None},
+            {"tituloA": None, "tituloB": "CFOP", "a": None, "b": "1101", "igual": None}],
+        "linhasA": [{"rowId": 1, "base": "CONTABIL 1", "periodo": None, "valor": 50,
+                     "valores": {"fornecedor": "Ipê", "nota": "2", "valor": 50}}],
+        "linhasB": [
+            {"rowId": 1, "base": "FISCAL 2", "periodo": None, "valor": 30,
+             "valores": {"cfop": "1101", "total": 30}},
+            {"rowId": 2, "base": "FISCAL 2", "periodo": None, "valor": 15,
+             "valores": {"cfop": "1556", "total": 15}}]}
+
+
+@pytest.mark.parametrize("k", [{}, {"inverter": True}])
+def test_nota_concorda_com_a_lista(c, k: dict) -> None:  # type: ignore[no-untyped-def]
+    job = _conciliar(c, **k)
+    campos = ("id", "situacao", "grupo", "chave", "valorA", "valorB", "diferenca")
+    for n in c.concil.notas(job)["data"]:
+        d = c.concil.nota(job, n["id"])
+        assert [d[x] for x in campos] == [n[x] for x in campos]
+        assert (d["totalA"], d["totalB"]) == (n["linhasA"], n["linhasB"])
+        assert (len(d["linhasA"]), len(d["linhasB"])) == (n["linhasA"], n["linhasB"])
+
+
+def test_qualquer_linha_abre_a_nota(c, job) -> None:  # type: ignore[no-untyped-def]
+    a2 = c.concil.nota(job, "A2")
+    for outra in ("A3", "B3", "B4", "A02"):
+        assert c.concil.nota(job, outra) == a2
+    assert a2["id"] == "A2"
+    assert c.concil.nota(job, "B5")["id"] == "B5"
+
+
+def test_sem_par(c, job) -> None:  # type: ignore[no-untyped-def]
+    n = c.concil.nota(job, "A4")
+    assert (n["linhasB"], n["totalB"], n["nomeDaChave"], n["diferenca"]) == ([], 0, None, None)
+    assert n["campos"] == [
+        {"tituloA": "Nota", "tituloB": "NF", "a": "4", "b": None, "igual": None},
+        {"tituloA": "Valor", "tituloB": "Total", "a": 7, "b": None, "igual": None}]
+
+
+@pytest.mark.parametrize("nota", [
+    "A999", "X1", "A1;", "A", "a1", "A-1", "A99999999999999999999",
+    pytest.param("A" + "9" * 5000, id="5000 algarismos")])
+def test_nota_que_nao_existe_responde_404(c, job, nota: str) -> None:  # type: ignore[no-untyped-def]
+    r = _uma(c, job, nota)
+    assert r.status_code == 404 and r.json()["error"]
+
+
+def test_sem_resultado_a_nota_responde_404(c, job) -> None:  # type: ignore[no-untyped-def]
+    # Um app só: ao subir, ele dá como falho o job que ficou pela metade.
+    cliente = TestClient(create_app(store=c.store, data=c.data))
+
+    def abrir(j: int) -> int:
+        return cliente.get(f"/api/conciliacoes/{j}/notas/A0").status_code
+
+    assert abrir(999) == 404
+    for status, esperado in (("PENDING", 404), ("RUNNING", 404), ("FAILED", 200)):
+        with c.store.tx() as con:
+            con.execute("UPDATE jobs_conciliacao SET status=?", (status,))
+        assert abrir(job) == esperado, status  # o que falhou depois de gravar o resultado abre
+    with c.data.use() as con:
+        con.execute(f'DROP TABLE "conciliacao_result_{job}"')
+    assert abrir(job) == 404
+
+
+def test_base_excluida_do_banco_na_nota(c, job, caplog) -> None:  # type: ignore[no-untyped-def]
+    with c.data.use() as con:
+        con.execute('DROP TABLE "base_1_v1"')
+    assert _uma(c, job, "A0").status_code == 404
+    assert "base_1_v1" in caplog.text
+
+
+def test_coluna_desconhecida_na_nota(c, job) -> None:  # type: ignore[no-untyped-def]
+    for k in ({"colunasA": 'x"; DROP'}, {"colunasB": "fornecedor"}):
+        r = _uma(c, job, "A0", **k)
+        assert r.status_code == 400 and "não existe" in r.json()["error"]
+
+
+def test_leitura_normalizada_nao_diverge(c) -> None:  # type: ignore[no-untyped-def]
+    a = [["Nota", "Data", "Valor"], ["000123", "02/01/2025", 10]]
+    b = [["NF", "Entrada", "Total"], ["123", "2025-01-03", 10]]
+    job = _conciliar(c, a, b, mapeamento=[
+        {"coluna_contabil": "data", "coluna_fiscal": "entrada"},
+        {"coluna_contabil": "nota", "coluna_fiscal": "nf"},
+        {"coluna_contabil": "valor", "coluna_fiscal": "total"}])
+    n = c.concil.nota(job, "A0", colunas_a=["data", "valor"], colunas_b=["entrada", "total"])
+    assert [(x["tituloA"], x["tituloB"], x["igual"]) for x in n["campos"]] == [
+        ("Nota", "NF", True), ("Data", "Entrada", False), ("Valor", "Total", True)]
+    assert (_campo(n, "Nota", "NF")["a"], _campo(n, "Nota", "NF")["b"]) == ("000123", "123")
+
+
+def test_nome_da_chave_e_valor_dentro_da_chave(c) -> None:  # type: ignore[no-untyped-def]
+    a = [["Nota Fiscal", "Valor"], ["1", 10]]
+    b = [["NF", "Total"], ["1", 10]]
+    job = _conciliar(c, a, b, chaves=[(["nota_fiscal", "valor"], ["nf", "total"])])
+    n = c.concil.nota(job, "A0")
+    assert n["nomeDaChave"] == "Nota Fiscal e Valor"
+    # O par de valores não se repete.
+    assert [x["tituloA"] for x in n["campos"]] == ["Nota Fiscal", "Valor"]
+
+
+def test_no_maximo_50_linhas_por_lado(c) -> None:  # type: ignore[no-untyped-def]
+    job = _conciliar(c, [A[0], *(["1", "x", 1] for _ in range(60))], [B[0], ["1", "1", 60]])
+    n = c.concil.nota(job, "A59", colunas_a=["nota"])
+    assert (n["id"], n["totalA"], n["valorA"]) == ("A0", 60, 60)
+    assert [x["rowId"] for x in n["linhasA"]] == list(range(50))
+    with c.data.ler() as con:
+        foto = json.loads(c.store.query_one("SELECT fotografia FROM jobs_conciliacao")["fotografia"])
+        curta = notas.uma(con, tabela=f"conciliacao_result_{job}", foto=foto, nota_id="A0", limite=2)
+    assert curta is not None and (len(curta["linhasA"]), curta["totalA"]) == (2, 60)
+
+
+def test_valor_ilegivel_mostra_o_texto(c, job) -> None:  # type: ignore[no-untyped-def]
+    n = c.concil.nota(job, "A5")
+    assert (n["grupo"], n["valorA"], n["valorB"]) == ("Valor ilegível", None, None)
+    assert n["linhasA"][0]["valor"] == "abc"
+    assert _campo(n, "Valor", "Total") == {
+        "tituloA": "Valor", "tituloB": "Total", "a": "abc", "b": None, "igual": None}
+
+
+def test_valor_vazio_vale_zero(c) -> None:  # type: ignore[no-untyped-def]
+    job = _conciliar(c, [A[0], ["1", "x", None], ["1", "x", 5]], [B[0], ["1", "1", 5]])
+    n = c.concil.nota(job, "A0")
+    assert [x["valor"] for x in n["linhasA"]] == [0, 5] and n["valorA"] == 5
+
+
+def test_sinal_invertido_na_nota(c) -> None:  # type: ignore[no-untyped-def]
+    n = c.concil.nota(_conciliar(c, inverter=True), "A1", colunas_b=["total"])
+    assert [x["valor"] for x in n["linhasB"]] == [-30, -15]
+    assert [x["valores"]["total"] for x in n["linhasB"]] == [30, 15]  # a coluna, como está na base
+    assert _campo(n, "Valor", "Total")["b"] == n["valorB"] == -45
+
+
+def test_varios_periodos_na_nota(c) -> None:  # type: ignore[no-untyped-def]
+    cab = ["Nota", "Valor"]
+    a = c.base("CONTABIL", [cab, [1, 10]], periodo="2025-01")
+    jan, mar = (c.base("FISCAL", [cab, *x], periodo=p) for x, p in (
+        ([[1, 4]], "2025-01"), ([[1, 6]], "2025-03")))
+    job = c.conciliar(a, jan, chaves=[(["nota"], ["nota"])], valor=("valor", "valor"), basesFiscais=[jan, mar])
+    n = c.concil.nota(job, "A0")
+    assert [(x["base"], x["periodo"], x["valor"], x["valores"]) for x in n["linhasA"]] == [
+        ("CONTABIL 1", "2025-01", 10, {})]
+    assert [(x["base"], x["periodo"], x["valor"], x["valores"]) for x in n["linhasB"]] == [
+        ("FISCAL 2", "2025-01", 4, {}), ("FISCAL 3", "2025-03", 6, {})]
+
+
+def test_nota_sem_fotografia(c, job) -> None:  # type: ignore[no-untyped-def]
+    with c.store.tx() as con:
+        con.execute("UPDATE jobs_conciliacao SET fotografia=NULL")
+    n = c.concil.nota(job, "A1", colunas_a=["nota"], colunas_b=["nf"])
+    assert (n["nomeDaChave"], n["chave"], n["valorA"], n["valorB"]) == (None, "CHAVE_1", 50, 45)
+    assert n["campos"] == [
+        {"tituloA": None, "tituloB": None, "a": 50, "b": 45, "igual": False},
+        {"tituloA": "nota", "tituloB": None, "a": "2", "b": None, "igual": None},
+        {"tituloA": None, "tituloB": "nf", "a": None, "b": "2", "igual": None}]
+    # Só com uma linha no lado se sabe o valor dela: o resultado guarda a soma.
+    assert n["linhasA"] == [{"rowId": 1, "base": None, "periodo": None, "valor": 50, "valores": {"nota": "2"}}]
+    assert [(x["valor"], x["valores"]) for x in n["linhasB"]] == [(None, {"nf": "2"})] * 2
+    with pytest.raises(ValueError, match="não existe"):
+        c.concil.nota(job, "A1", colunas_a=["fornecedor"])
+
+
+def test_nota_de_rodada_sem_conciliar(c) -> None:  # type: ignore[no-untyped-def]
+    estorno = c.concil.nota(_so_uma_etapa(c, "estorno"), "A0")
+    assert [(x["tituloA"], x["tituloB"], x["a"], x["igual"]) for x in estorno["campos"]] == [("Valor", None, 5, None)]
+    assert (estorno["linhasA"][0]["valor"], estorno["linhasB"]) == (5, [])
+    cancelada = c.concil.nota(_so_uma_etapa(c, "cancelamento"), "B0", colunas_b=["canc"])
+    assert cancelada["campos"] == [{"tituloA": None, "tituloB": "Canc", "a": None, "b": "S", "igual": None}]
+    assert (cancelada["id"], cancelada["linhasB"][0]["valor"]) == ("B0", None)
 
 
 # ------------------------------------------------------------------ API
