@@ -68,10 +68,7 @@ export const completadaEm = (chave: Pick<ChaveCadastrada, "id">, todas: ChaveCad
 
 export async function lerChave(id: number): Promise<{ data: ChaveCadastrada }> {
     if (id > 0) return { data: montada(semEnvelope(await getKeysPair(id))) };
-    const [chave, todas] = await Promise.all([getKey(-id), buscarChaves()]);
-    // Completada, ela não existe mais como avulsa: outro par com ela a deixaria nas duas.
-    if (completadaEm({ id }, todas.data)) throw { response: { status: 404 } };
-    return { data: avulsa(semEnvelope(chave)) };
+    return { data: avulsa(semEnvelope(await getKey(-id))) };
 }
 
 export const excluirChave = (id: number) => (id > 0 ? deleteKeysPair(id) : deleteKey(-id));

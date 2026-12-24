@@ -199,55 +199,69 @@ export function useFormulario<R extends Gravada, C extends Campos>(definicao: De
         }
     };
 
-    /** `antes`: diz se pode gravar já. Se não pode, ele abriu uma pergunta, e quem confirma chama `gravar`. */
-    const salvar = async (problemas: Problema<C>[], antes?: () => Promise<boolean>) => {
-        if (emCurso.current) return;
+    const trocar = (nela: R) => (todas: R[]) =>
+        todas.some((r) => r.id === nela.id) ? todas.map((r) => (r.id === nela.id ? { ...r, ...nela } : r)) : [nela, ...todas];
+
+    /** Se há o que tentar salvar. Se não há, a tela já diz por quê. */
+    const podeSalvar = (problemas: Problema<C>[]): boolean => {
+        if (emCurso.current) return false;
         setFalha("");
-        if (!nova && !mudou) return setNadaMudou(true);
-        if (!conferir(problemas)) return;
-        if (!antes || (await antes())) await gravar();
+        if (nova || mudou) return conferir(problemas);
+        setNadaMudou(true);
+        return false;
     };
 
-    const gravar = async (escolha?: unknown) => {
+    /** O caminho de salvar, da primeira leitura ao último pedido: um por vez, e o que falhar nele a tela diz. */
+    const salvando = async (fazer: (dizer: typeof setOcupado) => Promise<void>) => {
         emCurso.current = true;
-        setOcupado("Salvando");
-        const trocar = (nela: R) => (todas: R[]) =>
-            todas.some((r) => r.id === nela.id) ? todas.map((r) => (r.id === nela.id ? { ...r, ...nela } : r)) : [nela, ...todas];
         try {
-            const noBanco = nova ? undefined : semEnvelope<R>(await definicao.ler(id));
-            // Outra janela a mudou, e esta ainda não disse: agora ela diz, e quem decide é a pessoa.
-            if (noBanco && gravada && !iguais(abrir(noBanco), gravada)) return await mudarLista(trocar(noBanco));
-
-            const corpo = definicao.paraEnviar(limpos(campos), noBanco ?? regra, escolha);
-            const salva = semEnvelope<R>(await (nova ? definicao.criar(corpo) : definicao.mudar(id, corpo)));
-            await mudarLista(trocar(salva), tambem);
-            const aSalva = comAsLinhasDe(abrir(salva), campos);
-            setPartida(aSalva);
-            // O que foi digitado enquanto ela salvava ainda falta salvar.
-            setCampos((escrito) => (iguais(escrito, campos) ? aSalva : escrito));
-            setTentou(false);
-            if (naTela.current) aoSalvar(salva.id);
-            // Ela passou a ser outra, como a chave avulsa que foi completada: a de antes não existe mais.
-            if (!nova && salva.id !== id) await mudarLista((todas) => todas.filter((r) => r.id !== id));
+            await fazer(setOcupado);
         } catch (erro) {
-            const { campoDoConflito } = definicao;
-            const conflito = (erro as { response?: { status?: number } }).response?.status === 409 && mensagemDoErro(erro);
-            if (!nova && naoExiste(erro)) await mudarLista((todas) => todas.filter((r) => r.id !== id));
-            else if (conflito && campoDoConflito) {
-                setRecusado({ campo: campoDoConflito, texto: conflito });
-                focar(campoDoConflito);
-            } else {
-                const emParte = erro instanceof SalvaEmParte ? erro : null;
-                const ficou = emParte?.gravada as R | undefined;
-                setFalha(emParte?.message ?? explicarFalha("Não foi possível salvar", erro));
-                // Ele pode ter recusado algo que outra janela mudou: com o que é de agora, a tela mostra o quê.
-                await mudarLista(ficou ? trocar(ficou) : (todas) => todas, tambem);
-                // O que já foi gravado não é mudança de outra janela, nem falta salvar.
-                if (ficou) setPartida(abrir(ficou));
-            }
+            await explicar(erro);
         } finally {
             emCurso.current = false;
             setOcupado("");
+        }
+    };
+
+    const lerDoBanco = async () => (nova ? undefined : semEnvelope<R>(await definicao.ler(id)));
+
+    /** Se outra janela a mudou desde `antes`, e esta ainda não disse: agora ela diz, e quem decide é a pessoa. */
+    const mudadaFora = (noBanco: R | undefined, antes: R | undefined): boolean => {
+        if (!noBanco || !antes || iguais(abrir(noBanco), abrir(antes))) return false;
+        void mudarLista(trocar(noBanco));
+        return true;
+    };
+
+    /** O primeiro pedido sai antes de qualquer espera: o que se conferiu até aqui é o que vai. */
+    const gravar = async (noBanco: R | undefined, escolha?: unknown) => {
+        const corpo = definicao.paraEnviar(limpos(campos), noBanco ?? regra, escolha);
+        const salva = semEnvelope<R>(await (nova ? definicao.criar(corpo) : definicao.mudar(id, corpo)));
+        await mudarLista(trocar(salva), tambem);
+        const aSalva = comAsLinhasDe(abrir(salva), campos);
+        setPartida(aSalva);
+        // O que foi digitado enquanto ela salvava ainda falta salvar.
+        setCampos((escrito) => (iguais(escrito, campos) ? aSalva : escrito));
+        setTentou(false);
+        if (naTela.current) aoSalvar(salva.id);
+        // Ela passou a ser outra, como a chave avulsa que foi completada: a de antes não existe mais.
+        if (!nova && salva.id !== id) await mudarLista((todas) => todas.filter((r) => r.id !== id));
+    };
+
+    const explicar = async (erro: unknown) => {
+        const { campoDoConflito } = definicao;
+        const conflito = (erro as { response?: { status?: number } }).response?.status === 409 && mensagemDoErro(erro);
+        if (!nova && naoExiste(erro)) await mudarLista((todas) => todas.filter((r) => r.id !== id));
+        else if (conflito && campoDoConflito) {
+            setRecusado({ campo: campoDoConflito, texto: conflito });
+            focar(campoDoConflito);
+        } else {
+            const ficou = erro instanceof SalvaEmParte ? (erro.gravada as R | undefined) : undefined;
+            setFalha(erro instanceof JaExplicado ? erro.message : explicarFalha("Não foi possível salvar", erro));
+            // Ele pode ter recusado algo que outra janela mudou: com o que é de agora, a tela mostra o quê.
+            await mudarLista(ficou ? trocar(ficou) : (todas) => todas, tambem);
+            // O que já foi gravado não é mudança de outra janela, nem falta salvar.
+            if (ficou) setPartida(abrir(ficou));
         }
     };
 
@@ -284,9 +298,15 @@ export function useFormulario<R extends Gravada, C extends Campos>(definicao: De
         regra,
         sumiu,
         mudouFora,
+        gravada: agora,
+        nova,
         usarGravada: () => gravada && recomecar(gravada),
-        salvar,
         consultar,
+        podeSalvar,
+        conferir,
+        salvando,
+        lerDoBanco,
+        mudadaFora,
         gravar,
         excluir,
         situacao: situacao(),

@@ -92,12 +92,14 @@ export function quemMaisMuda(r: RascunhoChave, chave: ChaveCadastrada, todas: Ch
 
     const outras = [...new Set(lados.flatMap((l) => divide[l]))];
     const citadas = [...new Set(lados.flatMap((l) => sozinho[l].map((u) => u.id)))].map((id) => regras.find((x) => x.id === id)!);
-    const linhasDela = (regra: RegraQueCita) => regra.keys!.filter((k) => !k.keys_pair_id && lados.some((l) => k[`${CAMPO_DO_LADO[l]}_id`] === chave[CAMPO_DO_LADO[l]]!.id));
+    const citaEsta = (k: ChaveGravada) => !k.keys_pair_id && lados.some((l) => k[`${CAMPO_DO_LADO[l]}_id`] === chave[CAMPO_DO_LADO[l]]!.id);
     const quem = [
         ...outras.map((outra) => ({ nome: nomeDaChave(outra), ...oQueMuda(outra) })),
         ...citadas.map((regra) => {
-            const cada = linhasDela(regra).map(oQueMuda);
-            return { nome: `a regra ${nomeDaRegra(regra)}`, dito: emLista([...new Set(cada.map((c) => c.dito).filter(Boolean))]), quebra: cada.some((c) => c.quebra) };
+            // Cada chave da regra muda do seu jeito: juntas numa frase só, uma desmentiria a outra.
+            const cada = regra.keys!.flatMap((k, i) => (citaEsta(k) ? [{ onde: regra.keys!.length > 1 ? `na ${i + 1}ª chave ` : "", ...oQueMuda(k) }] : []));
+            const dito = cada.flatMap((c) => (c.dito ? [c.onde + c.dito] : [])).join("; ");
+            return { nome: `a regra ${nomeDaRegra(regra)}`, dito, quebra: cada.some((c) => c.quebra) };
         }),
     ];
     const alcanca = new Map([...usos, ...outras.flatMap((c) => c.usos ?? []), ...lados.flatMap((l) => sozinho[l])].map((u) => [`${u.tipo} ${u.id}`, u]));

@@ -12,6 +12,7 @@ import {
     grupo,
     montar,
     mudarNoServidor,
+    naLista,
     nomesEm,
     opcoesDe,
     prepararServidor,
@@ -787,4 +788,234 @@ it("se as chaves mudam na lista, a tela aberta sem mudanças acompanha", async (
     mudarNoServidor("/keys", 511, { columns: ["entrada"] });
     await voltarParaAJanela(cache);
     await waitFor(() => expect(fichas("fiscal")).toEqual(["Entrada"]));
+});
+
+// ---------------------------------------------------------------- a pessoa age enquanto a tela confere
+
+const segurarRegras = () => segurar(({ metodo, url }) => metodo === "get" && url === REGRAS);
+type Cache = Awaited<ReturnType<typeof abrir>>["cache"];
+/** Tudo o que ainda ia acontecer depois da leitura já aconteceu. */
+const assentar = async (cache: Cache) => {
+    await waitFor(() => expect(cache.isFetching()).toBe(0));
+    await act(() => new Promise<void>((ok) => setTimeout(ok, 50)));
+};
+const conferindo = async (usuario: Usuario) => {
+    await usuario.click(salvar());
+    expect(situacao()).toBe("Conferindo");
+};
+const voltarNoNavegador = () => fireEvent.click(screen.getByText("Voltar do navegador"));
+
+it.each([
+    ["que só ela usa", LIVRE, false],
+    ["dividida", "/regras/chaves/52", true],
+])("chave %s: quem sai e descarta durante a conferência não salva nada, nem vê a pergunta depois", async (_, rota, dividida) => {
+    if (dividida) dividir();
+    const { usuario, cache } = await abrir(rota);
+    await escolher(usuario, "Vale para, contábil", "Razão");
+    const soltar = segurarRegras();
+    await conferindo(usuario);
+    await usuario.click(naLista("Nota e valor"));
+    expect(dialogo()).toHaveAccessibleName("Sair sem salvar?");
+    await usuario.click(within(dialogo()).getByRole("button", { name: "Descartar" }));
+    await waitFor(() => expect(endereco()).toBe(EM_USO));
+    await soltar();
+    await assentar(cache);
+    expect(pedidos()).toEqual([]);
+    semDialogo();
+    expect(endereco()).toBe(EM_USO);
+});
+
+it("quem volta pelo navegador durante a conferência, ou com a pergunta respondida, não salva nada", async () => {
+    dividir();
+    const { usuario, cache } = await abrir("/regras/chaves/52");
+    await escolher(usuario, "Vale para, contábil", "Razão");
+    await usuario.click(salvar());
+    await perguntou();
+    const soltar = segurarRegras();
+    await responder(usuario, "Mudar todas");
+    voltarNoNavegador();
+    await waitFor(() => expect(endereco()).toBe("/bases"));
+    await soltar();
+    await assentar(cache);
+    expect(pedidos()).toEqual([]);
+});
+
+it("quem desfaz a mudança durante a conferência não salva nada", async () => {
+    const { usuario, cache } = await abrir(LIVRE);
+    await escolher(usuario, "Vale para, contábil", "Razão");
+    const soltar = segurarRegras();
+    await conferindo(usuario);
+    await escolher(usuario, "Vale para, contábil", "Todos os subtipos");
+    await soltar();
+    await assentar(cache);
+    expect(pedidos()).toEqual([]);
+    expect(situacao()).toBe("Tudo salvo");
+});
+
+it("um diálogo por vez: a pergunta de salvar espera a de sair", async () => {
+    dividir();
+    const { usuario, cache } = await abrir("/regras/chaves/52");
+    await escolher(usuario, "Vale para, contábil", "Razão");
+    const soltar = segurarRegras();
+    await conferindo(usuario);
+    await usuario.click(naLista("Nota e valor"));
+    await soltar();
+    await assentar(cache);
+    expect(screen.getAllByRole("alertdialog", { hidden: true })).toHaveLength(1);
+    expect(dialogo()).toHaveAccessibleName("Sair sem salvar?");
+    await usuario.click(within(dialogo()).getByRole("button", { name: "Continuar editando" }));
+    await waitFor(() => expect(dialogo()).toHaveAccessibleName("Mudar também Nota?"));
+    await waitFor(() => expect(within(dialogo()).getByRole("button", { name: "Cancelar" })).toHaveFocus());
+    expect(pedidos()).toEqual([]);
+});
+
+it("a coluna que saiu durante a conferência conta: lados diferentes não salvam, nem abrem a pergunta", async () => {
+    dividir();
+    const { usuario, cache } = await abrir("/regras/chaves/52");
+    await mudarColunas(usuario, "contábil");
+    await marcar(usuario, "contábil", "Montante");
+    await mudarColunas(usuario, "fiscal");
+    await marcar(usuario, "fiscal", "Valor Contábil");
+    const soltar = segurarRegras();
+    await conferindo(usuario);
+    await marcar(usuario, "fiscal", "Valor Contábil");
+    await soltar();
+    await assentar(cache);
+    semDialogo();
+    expect(screen.getByText(/^Os dois lados precisam do mesmo número de colunas/)).toBeInTheDocument();
+    expect(painel("fiscal")).toHaveFocus();
+    expect(pedidos()).toEqual([]);
+});
+
+it.each(["o nome", "as colunas"])("quem apaga %s durante a conferência é avisado pela tela", async (oQue) => {
+    const { usuario, cache } = await abrir(LIVRE);
+    await escolher(usuario, "Vale para, contábil", "Razão");
+    await mudarColunas(usuario, "contábil");
+    const soltar = segurarRegras();
+    await conferindo(usuario);
+    if (oQue === "o nome") await escrever(usuario, "Nome", "");
+    else await marcar(usuario, "contábil", "Nota Fiscal");
+    await soltar();
+    await assentar(cache);
+    expect(screen.getByText(oQue === "o nome" ? "Dê um nome à chave." : "Escolha as colunas.")).toBeInTheDocument();
+    expect(pedidos()).toEqual([]);
+});
+
+it("a pergunta é sobre o que está na tela quando ela abre, e é isso que se salva, uma vez só", async () => {
+    dividir();
+    const { usuario } = await abrir("/regras/chaves/52");
+    await escolher(usuario, "Vale para, contábil", "Razão");
+    await mudarColunas(usuario, "contábil");
+    const soltar = segurarRegras();
+    await conferindo(usuario);
+    await escolher(usuario, "Vale para, contábil", "Todos os subtipos");
+    await marcar(usuario, "contábil", "Montante", "Nº da nota");
+    await escrever(usuario, "Nome", "Por montante");
+    await usuario.dblClick(salvar());
+    await soltar();
+    expect(await perguntou()).toHaveTextContent("Nota passa a comparar Montante com Nota Fiscal");
+    await responder(usuario, "Mudar todas");
+    await waitFor(() => expect(situacao()).toBe("Tudo salvo"));
+    expect(pedidos()).toEqual([
+        ["put", "/keys/510", { columns: ["montante"] }],
+        ["put", "/keys-pairs/52", { nome: "Por montante" }],
+    ]);
+});
+
+it("quem só mudava o nome e, durante a leitura, muda o lado dividido também é perguntado", async () => {
+    dividir();
+    const { usuario } = await abrir("/regras/chaves/52");
+    await escrever(usuario, "Nome", "Outra");
+    const soltar = segurar(({ metodo, url }) => metodo === "get" && url === "/keys-pairs/52");
+    await usuario.click(salvar());
+    await escolher(usuario, "Vale para, contábil", "Razão");
+    await soltar();
+    expect(await perguntou()).toHaveAccessibleName("Mudar também Nota?");
+    expect(pedidos()).toEqual([]);
+});
+
+it("se outra janela muda esta chave com a pergunta aberta, confirmar não salva por cima", async () => {
+    dividir();
+    const { usuario, cache } = await abrir("/regras/chaves/52");
+    await escolher(usuario, "Vale para, contábil", "Razão");
+    await usuario.click(salvar());
+    await perguntou();
+    mudarNoServidor("/keys", 521, { columns: ["valor_contabil"] });
+    await voltarParaAJanela(cache);
+    await responder(usuario, "Mudar todas");
+    await waitFor(semDialogo);
+    expect(await screen.findByText(/^Esta chave foi mudada em outra janela/)).toBeInTheDocument();
+    expect(pedidos()).toEqual([]);
+});
+
+it("quem sai enquanto se confere a exclusão não vê a pergunta depois", async () => {
+    const { usuario, cache } = await abrir(LIVRE);
+    await escrever(usuario, "Nome", "Outra");
+    const soltar = segurarRegras();
+    await usuario.click(botao("Excluir"));
+    await usuario.click(naLista("Nota e valor"));
+    await soltar();
+    await assentar(cache);
+    expect(screen.getAllByRole("alertdialog", { hidden: true })).toHaveLength(1);
+    expect(dialogo()).toHaveAccessibleName("Sair sem salvar?");
+    await usuario.click(within(dialogo()).getByRole("button", { name: "Descartar" }));
+    await waitFor(semDialogo);
+    await assentar(cache);
+    semDialogo();
+    expect(endereco()).toBe(EM_USO);
+});
+
+it("mudar só o nome da avulsa não precisa dos pares", async () => {
+    const { usuario } = await abrir(AVULSA);
+    recusarLeitura("/keys-pairs");
+    await escrever(usuario, "Nome", "Outro documento");
+    await salvou(usuario);
+    expect(pedidos()).toEqual([["put", "/keys/12", { nome: "Outro documento" }]]);
+});
+
+it("a regra com mais de uma chave diz o que muda em cada uma", async () => {
+    servidor.listas["/keys"].push(lado(521, "FISCAL", "Entrada", ["entrada"]));
+    const separada = (contabil_key_id: number, fiscal_key_id: number, ordem: number) => ({ keys_pair_id: null, contabil_key_id, fiscal_key_id, ordem });
+    servidor.listas[REGRAS].push({ ...SEPARADA, keys: [separada(510, 501, 1), separada(500, 501, 2), separada(510, 521, 3)] });
+    const { usuario } = await abrir(LIVRE);
+    await mudarColunas(usuario, "contábil");
+    await marcar(usuario, "contábil", "Montante", "Nº da nota");
+    await usuario.click(salvar());
+    expect(await perguntou()).toHaveTextContent(
+        "a regra Regra antiga na 1ª chave fica com 1 coluna na contábil e 2 na fiscal, e quase nunca vai casar; na 3ª chave passa a comparar Montante com Entrada",
+    );
+});
+
+it("com a primeira gravação já enviada, quem sai não deixa a mudança pela metade", async () => {
+    const { usuario } = await abrir(LIVRE);
+    await escolher(usuario, "Vale para, contábil", "Razão");
+    await escrever(usuario, "Nome", "Outra");
+    const soltar = segurar(({ metodo, url }) => metodo === "put" && url === "/keys/510");
+    await usuario.click(salvar());
+    await waitFor(() => expect(pedidos()).toHaveLength(1));
+    voltarNoNavegador();
+    await waitFor(() => expect(endereco()).toBe("/bases"));
+    await soltar();
+    await waitFor(() => expect(pedidos().map(([, url]) => url)).toEqual(["/keys/510", "/keys-pairs/51"]));
+});
+
+it("a pergunta respondida não fecha enquanto confere, e a cancelada não salva", async () => {
+    dividir();
+    const { usuario, cache } = await abrir("/regras/chaves/52");
+    await escolher(usuario, "Vale para, contábil", "Razão");
+    await usuario.click(salvar());
+    await perguntou();
+    await usuario.keyboard("{Escape}");
+    await waitFor(semDialogo);
+    await assentar(cache);
+    expect(pedidos()).toEqual([]);
+    await usuario.click(salvar());
+    await perguntou();
+    const soltar = segurarRegras();
+    await responder(usuario, "Mudar todas");
+    await usuario.keyboard("{Escape}");
+    expect(dialogo()).toBeInTheDocument();
+    await soltar();
+    await waitFor(semDialogo);
+    expect(pedidos()).toHaveLength(1);
 });

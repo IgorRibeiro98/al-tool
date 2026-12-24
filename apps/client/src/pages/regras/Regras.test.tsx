@@ -858,3 +858,28 @@ it("dois cliques seguidos em Salvar mandam um pedido só", async () => {
     expect(texto("Nome")).toHaveValue("Estorno por documento 23");
     expect(enviados("put")).toHaveLength(1);
 });
+
+it.each(["Descartar", "Continuar editando"])("sair durante a leitura que vem antes de gravar, e %s: só grava quem ficou", async (resposta) => {
+    const { usuario, cache } = await abrir("/regras/estorno/20");
+    const soltar = segurar((p) => p.metodo === "get" && p.url === "/configs/estorno/20");
+    await usuario.type(texto("Nome"), " 2");
+    await usuario.click(salvar());
+    await usuario.click(naLista(/Estorno antigo/));
+    await usuario.click(within(dialogo()).getByRole("button", { name: resposta }));
+    await waitFor(semDialogo);
+    await soltar();
+    await waitFor(() => expect(cache.isFetching()).toBe(0));
+    await act(() => new Promise<void>((ok) => setTimeout(ok, 50)));
+    expect(enviados("put")).toHaveLength(resposta === "Descartar" ? 0 : 1);
+});
+
+it("o que se apaga durante a leitura que vem antes de gravar não vai vazio", async () => {
+    const { usuario } = await abrir("/regras/estorno/20");
+    const soltar = segurar((p) => p.metodo === "get" && p.url === "/configs/estorno/20");
+    await usuario.type(texto("Nome"), " 2");
+    await usuario.click(salvar());
+    await usuario.clear(texto("Nome"));
+    await soltar();
+    await waitFor(() => expect(texto("Nome")).toHaveAccessibleDescription("Dê um nome à regra."));
+    expect(enviados("put")).toHaveLength(0);
+});

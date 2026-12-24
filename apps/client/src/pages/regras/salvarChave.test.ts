@@ -187,15 +187,27 @@ it("o primeiro lado foi criado e a resposta se perdeu: segue com ele", async () 
 });
 
 it.each([
-    ["a lista diz que ele não foi criado", [criada(5, "CONTABIL", ["nota"], "2025-01-01 00:00:00")], false],
-    ["há dois iguais, e não dá para saber qual é", [criada(77, "CONTABIL", ["nota"]), criada(78, "CONTABIL", ["nota"])], true],
-])("o primeiro lado fica sem resposta e %s", async (_, chaves, duvida) => {
+    ["a lista ainda não o mostra", [criada(5, "CONTABIL", ["nota"], "2025-01-01 00:00:00")]],
+    ["há dois iguais, e não dá para saber qual é", [criada(77, "CONTABIL", ["nota"]), criada(78, "CONTABIL", ["nota"])]],
+])("o primeiro lado fica sem resposta e %s: diz que pode ter sido criado", async (_, chaves) => {
     erro = semResposta;
     falha = (pedido) => pedido.includes("CONTABIL");
     listas = { pares: [], chaves };
     const dito = await salvarChave(null, semIds(), api).catch((e) => e);
     expect(nomes()).toEqual(["criarLado", "ler"]);
-    expect(dito.message.includes("O lado contábil pode ter sido criado mesmo assim. Confira na lista")).toBe(duvida);
+    expect(dito.message).toContain("O lado contábil pode ter sido criado mesmo assim. Confira na lista");
+});
+
+it("o lado só reconhecido na lista não é apagado ao desfazer: pode ser de outra janela", async () => {
+    erro = semResposta;
+    falha = (pedido) => pedido.includes("CONTABIL");
+    listas = { pares: [], chaves: [criada(77, "CONTABIL", ["nota"])] };
+    api.criarPar = async () => {
+        throw recusa(500);
+    };
+    const dito = await salvarChave(null, semIds(), api).catch((e) => e);
+    expect(pedidos.filter(([nome]) => nome === "excluirLado")).toEqual([["excluirLado", 101]]);
+    expect(dito.message).toContain("O lado contábil pode ter ficado na lista como uma chave sem o outro lado.");
 });
 
 it("a mudança de um lado que ficou sem resposta, mas foi gravada, não é uma falha", async () => {
@@ -236,4 +248,13 @@ it("mudar só esta: se o par não muda, o lado novo é apagado; se mudou sem res
     erro = semResposta;
     listas = { pares: [{ ...NOTA, contabil_key_id: 102 }], chaves: [] };
     await expect(salvarChave(50, SO_ESTA, api, NOTA)).resolves.toMatchObject({ id: 50, contabil_key: { id: 102, columns: ["valor"] } });
+});
+
+it("com os dois lados só reconhecidos e o par sem resposta, nada é apagado, e diz que a chave pode ter sido criada", async () => {
+    erro = semResposta;
+    falha = (pedido) => !pedido.startsWith("ler");
+    listas = { pares: [], chaves: [criada(77, "CONTABIL", ["nota"]), criada(78, "FISCAL", ["nf"])] };
+    const dito = await salvarChave(null, semIds(), api).catch((e) => e);
+    expect(pedidos.map(([nome]) => nome).filter((nome) => nome !== "ler")).toEqual(["criarLado", "criarLado", "criarPar"]);
+    expect(dito.message).toContain("A chave pode ter sido criada mesmo assim. Confira na lista");
 });

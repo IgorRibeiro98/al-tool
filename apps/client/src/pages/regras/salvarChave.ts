@@ -73,6 +73,8 @@ export async function salvarChave(parId: number | null, r: RascunhoChave, api: A
 
     /** `achar`: nas listas de agora, o que este pedido teria deixado. `duvida`: o que dizer se não der para saber. */
     let talvez = "";
+    /** O que só se achou na lista. Pode ser de outra janela: serve para seguir, mas não para apagar. */
+    const reconhecidos = new Set<unknown>();
     const pedir = async <T>(pedido: () => Promise<T>, achar: (listas: Listas) => T[], duvida = ""): Promise<T> => {
         try {
             return await pedido();
@@ -80,8 +82,12 @@ export async function salvarChave(parId: number | null, r: RascunhoChave, api: A
             if (!semResposta(erro)) throw erro;
             const listas = await api.ler().catch(() => null);
             const achados = listas ? achar(listas) : [];
-            if (achados.length === 1) return achados[0];
-            if (!listas || achados.length > 1) talvez = duvida;
+            if (achados.length === 1) {
+                reconhecidos.add(achados[0]);
+                return achados[0];
+            }
+            // Não estar na lista não basta: sem resposta, o app ainda pode estar gravando.
+            talvez = duvida;
             throw erro;
         }
     };
@@ -143,7 +149,11 @@ export async function salvarChave(parId: number | null, r: RascunhoChave, api: A
     } catch (erro) {
         const noPar = feitos === passos.length;
         const sobraram: Lado[] = [];
-        for (const l of [...criados].reverse()) {
+        const semSaber = criados.filter((l) => reconhecidos.has(lados[l]));
+        const doParTalvez = `${parId == null ? "A chave pode ter sido criada" : "A mudança pode ter sido gravada"} mesmo assim. Confira na lista antes de tentar de novo.`;
+        // Apagar um lado prova que o par não existe. Sem nenhum para apagar, não há como saber.
+        if (noPar && semResposta(erro) && semSaber.length === criados.length && (parId == null || criados.length > 0)) talvez = doParTalvez;
+        for (const l of criados.filter((lado) => !semSaber.includes(lado)).reverse()) {
             try {
                 await api.excluirLado(lados[l]!.id);
             } catch (recusa) {
@@ -153,7 +163,7 @@ export async function salvarChave(parId: number | null, r: RascunhoChave, api: A
                     if (par) return pronta(par);
                 }
                 if (noPar && (emUso(recusa) || semResposta(erro))) {
-                    talvez = `${parId == null ? "A chave pode ter sido criada" : "A mudança pode ter sido gravada"} mesmo assim. Confira na lista antes de tentar de novo.`;
+                    talvez = doParTalvez;
                 }
                 sobraram.push(l);
             }
@@ -163,7 +173,7 @@ export async function salvarChave(parId: number | null, r: RascunhoChave, api: A
         const mudados = passos.slice(0, feitos).filter((p) => !p.desfaz);
         // Um lado que não existe mais não é a chave que não existe mais.
         const semOLado = !noPar && !soUmLado && naoExiste(erro);
-        if (mudados.length === 0 && sobraram.length === 0 && !talvez && !semOLado) throw erro;
+        if (mudados.length === 0 && sobraram.length + semSaber.length === 0 && !talvez && !semOLado) throw erro;
 
         const faltam = [
             ...passos.filter((p) => !mudados.includes(p)).map((p) => p.oQue),
@@ -177,7 +187,12 @@ export async function salvarChave(parId: number | null, r: RascunhoChave, api: A
         const motivo = naoExiste(erro)
             ? `${oQueHouve}, porque ${noPar ? "a chave foi excluída" : `${passos[feitos].oQue} foi excluído`} em outra janela.`
             : explicarFalha(oQueHouve, erro);
-        const sobra = sobraram.sort().map((l) => `O lado ${NOME_DO_LADO[l]} ficou na lista como uma chave sem o outro lado. Abra essa chave para completar ou excluir.`);
-        throw new SalvaEmParte([motivo, ...(talvez ? [talvez] : sobra)].join(" "), mudados.length > 0 ? pronta(gravada!) : undefined);
+        const sobra = LADOS.flatMap((l) => {
+            if (sobraram.includes(l)) return [`O lado ${NOME_DO_LADO[l]} ficou na lista como uma chave sem o outro lado. Abra essa chave para completar ou excluir.`];
+            return semSaber.includes(l) ? [`O lado ${NOME_DO_LADO[l]} pode ter ficado na lista como uma chave sem o outro lado. Se ficou, abra essa chave para completar ou excluir.`] : [];
+        });
+        // Se o par pode existir, os lados podem ser dele, e não sobras.
+        const resto = talvez === doParTalvez ? [talvez] : [...(talvez ? [talvez] : []), ...sobra];
+        throw new SalvaEmParte([motivo, ...resto].join(" "), mudados.length > 0 ? pronta(gravada!) : undefined);
     }
 }

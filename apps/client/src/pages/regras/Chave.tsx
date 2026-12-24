@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { Aviso, LinhaCampo, RegraNoT } from "./CamposDaRegra";
 import { CAMPO_DO_LADO, completadaEm, ehAvulsa, excluirChave, ladoCerto, lerChave, type ChaveCadastrada, type ChaveDoLado } from "./chavesCadastradas";
 import { colunasDesiguais, quaisColunas } from "./chavesDaRegra";
-import { FormularioDaRegra, type PerguntaAoSalvar } from "./FormularioDaRegra";
+import { FormularioDaRegra } from "./FormularioDaRegra";
 import { ColunaNaLinha, ColunasEscolhidas, EscolhaDasColunas, ValePara, type Coluna, type LadoNaTela } from "./PartesDoLado";
 import { OndeEhUsada, QuemMaisMuda } from "./QuemUsaAChave";
 import { API_CHAVES, ladosQueMudam, salvarChave, type RascunhoChave } from "./salvarChave";
@@ -17,6 +17,7 @@ import { enderecoDaRegra, oTipo, type FormularioRegra } from "./tipos";
 import { JaExplicado, naLinha, novaLinha, useFormulario, type Definicao, type Problema } from "./useFormulario";
 import { useLadoDaChave } from "./useLadoDaChave";
 import { nomeDaRegra, useRegrasDoTipo, useReler } from "./useRegras";
+import type { Conferencia } from "./useSalvar";
 import { aoExcluirChave, quemMaisMuda, usosDaChave, type RegraQueCita } from "./usosDaChave";
 
 type CamposDaChave = {
@@ -115,20 +116,24 @@ const Chave: FormularioRegra = (props) => {
         const [chaves, regrasDeAgora] = await Promise.all([reler<ChaveCadastrada>(CHAVE.tipo), reler<RegraQueCita>(oTipo("conciliacao"))]);
         return { chaves, regras: regrasDeAgora, atual: chaves.find((c) => c.id === props.id) };
     };
-    const antesDeSalvar = async (): Promise<PerguntaAoSalvar | "parar" | null> => {
-        // Só o que muda num lado que já existe chega a mais alguém.
-        if (!regra || form.sumiu || ladosQueMudam(rascunhoDe(campos, regra), regra).length === 0) return null;
-        const { chaves, regras, atual } = await lerQuemUsa();
-        if (!atual || mudouDesde(regra, atual)) return "parar";
-        const muda = quemMaisMuda(rascunhoDe(campos, atual), atual, chaves, regras, (l, coluna) => lados[l].tituloDaColuna(coluna) ?? coluna);
-        if (!muda) return null;
-        const [todasElas, soEsta] = [{ texto: "Mudar todas" }, { texto: "Mudar só esta", escolha: muda.lados }];
-        return {
-            titulo: muda.titulo,
-            texto: <QuemMaisMuda {...muda} />,
-            opcoes: muda.quebra ? [soEsta, todasElas] : [todasElas, soEsta],
-            assinatura: JSON.stringify(muda),
-        };
+    const completa = avulsa && !campos.falta_a && !campos.falta_b;
+    const conferencia: Conferencia<ChaveCadastrada, Awaited<ReturnType<typeof lerQuemUsa>>> = {
+        // Só o que muda num lado que já existe chega a mais alguém. A avulsa que outra janela já completou não se completa de novo.
+        precisa: !!regra && !form.sumiu && (completa || ladosQueMudam(rascunhoDe(campos, regra), regra).length > 0),
+        ler: lerQuemUsa,
+        decidir: ({ chaves, regras, atual }, antes) => {
+            if (!atual || !antes || mudouDesde(antes, atual)) return "parar";
+            const rascunho = rascunhoDe(campos, atual);
+            const muda = quemMaisMuda(rascunho, atual, chaves, regras, (l, coluna) => lados[l].tituloDaColuna(coluna) ?? coluna);
+            if (!muda) return null;
+            const [todasElas, soEsta] = [{ texto: "Mudar todas" }, { texto: "Mudar só esta", escolha: muda.lados }];
+            return {
+                titulo: muda.titulo,
+                texto: <QuemMaisMuda {...muda} />,
+                opcoes: muda.quebra ? [soEsta, todasElas] : [todasElas, soEsta],
+                assinatura: JSON.stringify([muda, rascunho]),
+            };
+        },
     };
     const antesDeExcluir = async () => {
         const { chaves, regras, atual } = await lerQuemUsa();
@@ -256,7 +261,7 @@ const Chave: FormularioRegra = (props) => {
             }
             presa={!!usos?.usos.length}
             aoExcluir={antesDeExcluir}
-            antesDeSalvar={antesDeSalvar}
+            conferencia={conferencia}
             sumiuPorque={
                 completada && (
                     <>

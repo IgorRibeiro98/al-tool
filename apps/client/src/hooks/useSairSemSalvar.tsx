@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { DialogoConfirmar } from "@/components/razonete/DialogoConfirmar";
 
@@ -14,11 +14,17 @@ function quemSai(e: MouseEvent, aberta: string): HTMLElement | null {
     return fica ? null : alvo;
 }
 
+/** "saiu": deixou a tela, ou descartou o que mudou. "esperou": a pergunta de sair estava aberta, e a pessoa ficou. */
+export type Permanencia = "saiu" | "esperou" | "ficou";
+
 /**
  * Com mudanças não salvas, pergunta antes de sair por um clique ou de fechar a janela. Voltar pelo navegador não
  * passa por aqui: o `BrowserRouter` não deixa impedir.
+ *
+ * `acompanhar` é para quem vai esperar uma leitura: o que ele devolve diz, depois dela, se a pessoa ainda está aqui. Com
+ * a pergunta de sair aberta, ele espera a resposta: o que viesse a seguir abriria em cima dela.
  */
-export function useSairSemSalvar(mudou: boolean): JSX.Element {
+export function useSairSemSalvar(mudou: boolean): { perguntaAoSair: JSX.Element; acompanhar: () => () => Promise<Permanencia> } {
     const [alvo, setAlvo] = useState<HTMLElement | null>(null);
     const [aberto, setAberto] = useState(false);
     const liberado = useRef(false);
@@ -45,6 +51,33 @@ export function useSairSemSalvar(mudou: boolean): JSX.Element {
         };
     }, [mudou, aberta]);
 
+    const descartes = useRef(0);
+    const naTela = useRef(false);
+    const abertoAgora = useRef(false);
+    const esperam = useRef<(() => void)[]>([]);
+    const avisar = () => esperam.current.splice(0).forEach((seguir) => seguir());
+    useLayoutEffect(() => {
+        abertoAgora.current = aberto;
+        if (!aberto) avisar();
+    }, [aberto]);
+    useLayoutEffect(() => {
+        naTela.current = true;
+        return () => {
+            naTela.current = false;
+            avisar();
+        };
+    }, []);
+    const acompanhar = () => {
+        const antes = descartes.current;
+        const foiEmbora = () => !naTela.current || descartes.current !== antes;
+        return async (): Promise<Permanencia> => {
+            if (foiEmbora()) return "saiu";
+            if (!abertoAgora.current) return "ficou";
+            await new Promise<void>((seguir) => esperam.current.push(seguir));
+            return foiEmbora() ? "saiu" : "esperou";
+        };
+    };
+
     // Quem saiu enquanto salvava: salvou, não há mais o que perder, e a pergunta seria mentira.
     useEffect(() => {
         if (mudou || !aberto) return;
@@ -52,7 +85,7 @@ export function useSairSemSalvar(mudou: boolean): JSX.Element {
         alvo?.click();
     }, [mudou, aberto, alvo]);
 
-    return (
+    const perguntaAoSair = (
         <DialogoConfirmar
             aberto={aberto}
             aoFechar={() => setAberto(false)}
@@ -61,6 +94,8 @@ export function useSairSemSalvar(mudou: boolean): JSX.Element {
             confirmar="Descartar"
             icone={null}
             aoConfirmar={() => {
+                // A outra página pode demorar a chegar, e até lá esta continua montada.
+                descartes.current++;
                 liberado.current = true;
                 alvo?.click();
                 liberado.current = false;
@@ -69,4 +104,5 @@ export function useSairSemSalvar(mudou: boolean): JSX.Element {
             O que você mudou aqui não foi salvo e vai se perder.
         </DialogoConfirmar>
     );
+    return { perguntaAoSair, acompanhar };
 }
