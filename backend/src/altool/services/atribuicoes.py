@@ -191,6 +191,10 @@ class AtribuicaoService:
         with self._data.use() as con:
             nomes = self._nomes_das_bases(run)
             origem_table, destino_table = self._base_table(origem_id), self._base_table(destino_id)
+            for nome, tabela in zip(nomes, (origem_table, destino_table)):
+                if not _table_exists(con, tabela):
+                    raise ValueError(f'Os dados da base "{nome}" não estão mais no app. Leia a base de '
+                                     "novo, em Bases, e tente outra vez.")
             self._conferir_copiadas(con, run, nomes[0], origem_table, selected)
             foto = foto_da_atribuicao.tirar(self._store, run)
             keys = self._chaves(run_id, origem_id, destino_id)

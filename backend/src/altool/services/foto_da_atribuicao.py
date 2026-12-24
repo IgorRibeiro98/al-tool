@@ -81,11 +81,12 @@ def _lida_depois(
         return False
     if lado in foto.get("leituras", {}):
         return bool(leitura["leituras"] != foto["leituras"][lado])
-    hora = leitura["quando"]
-    if hora is None:
-        return False
+    hora, falhou = leitura["quando"] or "", leitura["falhou"] or ""
     antes, depois = foto.get("entre") or (foto["quando"], foto["quando"])
-    return True if hora > depois else False if hora < antes else None
+    if hora > depois:
+        return True
+    # A que falhou pode ter trocado a tabela antes.
+    return None if max(hora, falhou) >= antes else False
 
 
 def relida(store: MetadataStore, base_id: object, desde: str) -> bool:
@@ -173,11 +174,12 @@ def _bases(store: MetadataStore, ids: Iterable[object]) -> dict[int, dict[str, A
 
 
 def _leituras(store: MetadataStore, ids: Iterable[object]) -> dict[int, dict[str, Any]]:
-    """Quantas foram e a hora da última. A que falhou não conta: a base continua com o que tinha."""
+    """Quantas foram, a hora da última que terminou (`quando`) e a da última que falhou (`falhou`)."""
     unicos = tuple(ids)
     return {r["id"]: dict(r) for r in store.query_all(
         "SELECT id, leituras, (SELECT max(updated_at) FROM ingest_jobs "
-        "WHERE base_id=bases.id AND status='DONE') quando FROM bases "
+        "WHERE base_id=bases.id AND status='DONE') quando, (SELECT max(updated_at) FROM ingest_jobs "
+        "WHERE base_id=bases.id AND status='FAILED') falhou FROM bases "
         f"WHERE id IN ({', '.join('?' * len(unicos))})", unicos)}
 
 

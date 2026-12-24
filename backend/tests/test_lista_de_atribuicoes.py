@@ -275,6 +275,26 @@ def test_antiga_so_diz_que_a_copia_se_perdeu_se_e_certo(
     assert c.run(run)["base_destino"]["relida"] is relida
 
 
+@pytest.mark.parametrize("falha,relida", [("11:00", False), ("12:00", None), ("13:00", None)])
+def test_antiga_nao_diz_que_a_copia_esta_la_se_uma_leitura_falhou_depois(
+    c: Copias, falha: str, relida: bool | None
+) -> None:
+    """A leitura que falhou pode ter trocado a tabela antes. Lida às 9:00, copiada ao meio-dia."""
+    run = c.copiar()
+    with c.store.tx() as con:
+        con.execute("UPDATE atribuicao_runs SET fotografia=NULL, updated_at='2026-01-05 12:00:00'")
+        con.execute("UPDATE avisos SET created_at='2026-01-05 12:00:00'")
+        con.execute("UPDATE ingest_jobs SET updated_at='2026-01-05 09:00:00'")
+        con.execute("INSERT INTO ingest_jobs (base_id, status, updated_at) VALUES (?, 'FAILED', ?)",
+                    (c.contabil, f"2026-01-05 {falha}:00"))
+    assert c.run(run)["base_destino"]["relida"] is relida
+    assert c.run(run)["base_origem"]["relida"] is False
+    with c.store.tx() as con:  # lida até o fim depois: aí é certo
+        con.execute("INSERT INTO ingest_jobs (base_id, status, updated_at) "
+                    "VALUES (?, 'DONE', '2026-01-05 14:00:00')", (c.contabil,))
+    assert c.run(run)["base_destino"]["relida"] is True
+
+
 def test_antiga_corrigida_e_relida_antes_de_rodar_nao_diz_que_a_copia_se_perdeu(c: Copias) -> None:
     run = c.criar()
     c.reler(c.fiscal, LIVRO)
@@ -927,3 +947,21 @@ def test_diz_as_colunas_que_a_base_ganhou(c: Copias) -> None:
     assert c.svc.get_run(c.copiar("cfop", updateOriginalBase=False))["colunas_criadas"] == []
     c.sem_fotografia()
     assert c.svc.get_run(gravou)["colunas_criadas"] is None  # de antes: não se sabe
+
+
+# ------------------------------------------------------------------ a base sem os dados dela
+
+
+@pytest.mark.parametrize("lado", ["origem", "destino"])
+def test_base_sem_a_tabela_diz_para_ler_de_novo(c: Copias, lado: str) -> None:
+    run = c.criar()
+    base, nome = {"origem": (c.fiscal, "Livro"), "destino": (c.contabil, "Razão")}[lado]
+    tabela = c.store.query_one("SELECT tabela_sqlite t FROM bases WHERE id=?", (base,))["t"]
+    with c.data.use() as con:
+        con.execute(f'DROP TABLE "{tabela}"')
+    c.svc.start_run(run)
+    c.processar()
+    r = c.run(run)
+    assert r["status"] == "FAILED"
+    assert r["erro"] == (f'Os dados da base "{nome}" não estão mais no app. Leia a base de novo, em '
+                         "Bases, e tente outra vez.")
