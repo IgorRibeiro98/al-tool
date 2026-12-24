@@ -5,17 +5,16 @@ import { podeExistir, retry } from "@/hooks/useNotas";
 import { getBase } from "@/services/baseService";
 
 /**
- * Uma base, com o que se sabe de mais novo dela. Enquanto o arquivo é lido, quem se atualiza é a lista, pelo
- * LeitorAutomatico: esta tela não pergunta de tempos em tempos.
+ * Uma base, com o que se sabe de mais novo dela. Enquanto o arquivo é lido, ou algo em curso pode mudá-la, quem se
+ * atualiza é a lista, pelo LeitorAutomatico: esta tela não pergunta de tempos em tempos.
  */
 export function useUmaBase(id: number) {
-    const { data: bases, dataUpdatedAt: listaEm } = useBasesQuery();
+    // `always`: outra janela pode ter mudado ou excluído a base há um segundo.
+    const { data: bases, dataUpdatedAt: listaEm } = useBasesQuery({ refetchOnWindowFocus: "always" });
     const { data, dataUpdatedAt, error, refetch } = useQuery<Base>({
         queryKey: [...basesQueryKey, id],
         queryFn: async () => (await getBase(id)).data,
         enabled: podeExistir(id),
-        // Pode ter sido excluída noutra janela enquanto esta estava atrás.
-        refetchOnWindowFocus: true,
         retry,
     });
     const naLista = bases?.find((b) => b.id === id);

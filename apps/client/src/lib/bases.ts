@@ -25,6 +25,9 @@ export const porNome = (x: ComNome, y: ComNome) => nomeDaBase(x).localeCompare(n
 /** Na fila ou sendo lida. */
 export const lendo = (b: Base) => !!b.ingest_in_progress;
 
+/** Algo em curso pode mudá-la: a leitura, uma conciliação, ou uma atribuição que escreve nela. */
+export const podeMudar = (b: Base) => lendo(b) || !!b.pode_mudar;
+
 /** Nunca foi lida, e nada impede: é a que a leitura automática pega. A que falhou espera a pessoa pedir. */
 export const prontaParaLer = (b: Base) => b.conversion_status === "READY" && !b.tabela_sqlite && !lendo(b) && b.ingest_status !== "FAILED";
 

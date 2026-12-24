@@ -3,10 +3,10 @@ import { colunasNaTela } from "./planilha";
 
 /** Se a coluna fica à direita, conforme o que há nela e o número que o servidor leu de cada célula. */
 const aDireita = (celulas: Array<string | null>, numeros: Array<number | null>, dinheiro = false) => {
-    const coluna: BaseColumn = { col_index: 1, excel_name: "X", sqlite_name: "x" };
     const algum = numeros.some((n) => n != null);
-    const previa = { columns: ["x"], rows: celulas.map((x) => ({ x })), numeros: algum ? { x: numeros } : {} };
-    return colunasNaTela([coluna], previa, () => dinheiro)[0].aDireita;
+    const colunas = [{ col_index: 1, excel_name: "X", sqlite_name: "x" }];
+    const previa = { versao: 1, coluna_valor: null, linhas: celulas.length, colunas, columns: ["x"], rows: celulas.map((x) => ({ x })), numeros: algum ? { x: numeros } : {} };
+    return colunasNaTela(previa, () => dinheiro)[0].aDireita;
 };
 
 it.each([

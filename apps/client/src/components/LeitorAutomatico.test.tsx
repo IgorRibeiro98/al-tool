@@ -229,6 +229,25 @@ it("só pergunta de tempos em tempos enquanto algo é lido", async () => {
     expect(consultas()).toBe(depois);
 });
 
+it("também pergunta enquanto uma conciliação ou atribuição pode mudar uma base, e para quando ela termina", async () => {
+    servidor.bases = [{ ...lida(1, "A"), pode_mudar: true, versao: 1 }, { ...lida(2, "B"), versao: 1 }];
+    const { cache } = await abrir();
+    for (const id of [1, 2]) cache.setQueryData(["bases", id, "columns"], []);
+    const velha = (id: number) => cache.getQueryState(["bases", id, "columns"])?.isInvalidated;
+    const consultas = () => vi.mocked(fetchBases).mock.calls.length;
+    await passar(6_500);
+    expect(consultas()).toBeGreaterThanOrEqual(4);
+    expect([velha(1), velha(2)]).toEqual([false, false]);
+
+    // As colunas que a conciliação criou não estão nas que as telas guardaram.
+    mudar(1, { pode_mudar: false, versao: 2 });
+    await proximaConsulta();
+    expect([velha(1), velha(2)]).toEqual([true, false]);
+    const depois = consultas();
+    await passar(30_000);
+    expect(consultas()).toBe(depois);
+});
+
 it("quando a leitura termina, o mês que falta conciliar ganha o número de linhas", async () => {
     servidor.bases = [chegou(1, "Razão 223")];
     vi.mocked(fetchConciliacoes).mockResolvedValue(resposta({ data: [], page: 1, pageSize: 20, total: 0, totalPages: 0 }));

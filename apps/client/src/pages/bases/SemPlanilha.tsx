@@ -40,6 +40,15 @@ export function NaoAbriu(props: Parameters<typeof Falha>[0]) {
     );
 }
 
+export function PlanilhaNaoAbriu(props: Parameters<typeof Falha>[0]) {
+    return (
+        <Corpo>
+            <h2 className="titulo mb-1 text-[17px] leading-6">Não foi possível abrir a planilha</h2>
+            <Falha {...props} />
+        </Corpo>
+    );
+}
+
 type SemPlanilhaProps = {
     leitura: Exclude<Leitura, "lida" | "releitura">;
     /** Por que a leitura falhou, inteiro. */

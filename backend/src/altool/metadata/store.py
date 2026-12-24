@@ -297,6 +297,8 @@ _MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE bases ADD COLUMN linhas INTEGER",
     "ALTER TABLE atribuicao_runs ADD COLUMN linhas INTEGER",  # linhas do destino com par
     "ALTER TABLE atribuicao_runs ADD COLUMN total_destino INTEGER",
+    "ALTER TABLE bases ADD COLUMN versao INTEGER NOT NULL DEFAULT 1",  # ver `versoes.mudou`
+    "ALTER TABLE derived_column_jobs ADD COLUMN ja_existia INTEGER",  # a cópia já estava na base
 )
 
 

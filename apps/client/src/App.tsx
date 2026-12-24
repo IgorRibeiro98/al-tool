@@ -1,11 +1,12 @@
 import { Toaster as AppToaster } from "@/components/ui/toaster";
 import { Toaster as SonnerToaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Outlet, useLocation, useNavigate, Navigate } from "react-router-dom";
 import { lazy, Suspense, useEffect } from 'react';
 import { CarregandoPagina, Layout } from "@/components/Layout";
 import { useLicenca } from "@/hooks/useLicenca";
+import { novoQueryClient } from "@/lib/queryClient";
 import { ThemeProvider } from "next-themes";
 
 // Code-splitting: cada página vira um chunk carregado sob demanda.
@@ -38,17 +39,7 @@ const NotFound = lazy(() => import("./pages/NotFound"));
 const LicenseActivate = lazy(() => import("./pages/LicenseActivate"));
 const LicenseBlocked = lazy(() => import("./pages/LicenseBlocked"));
 
-const queryClient = new QueryClient({
-    defaultOptions: {
-        queries: {
-            // App desktop local: sem refetch agressivo em foco; pollings são
-            // declarados explicitamente via refetchInterval em cada página.
-            refetchOnWindowFocus: false,
-            retry: 1,
-            staleTime: 5_000,
-        },
-    },
-});
+const queryClient = novoQueryClient();
 
 /** A margem que as telas de antes do redesign esperam. Cada rota sai daqui quando a tela dela for reescrita. */
 const MargemDasTelasAntigas = () => (

@@ -11,6 +11,7 @@ Nada é apagado da tabela: uma conciliação antiga ou uma chave pode usar a col
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 import duckdb
@@ -85,33 +86,40 @@ def _gravar(
     return alvo
 
 
-def _listar(store: MetadataStore, base_id: int, nome: str, titulo: str, derivada: str | None) -> None:
+def _listar(
+    tx: sqlite3.Connection, base_id: int, nome: str, titulo: str, derivada: str | None
+) -> None:
     """Põe a coluna na lista da base, já como monetária."""
-    with store.tx() as con:
-        if derivada:
-            con.execute("UPDATE base_columns SET excel_name=?, derivada=?, is_monetary=1 "
-                        "WHERE base_id=? AND sqlite_name=?", (titulo, derivada, base_id, nome))
-        con.execute(
-            "INSERT INTO base_columns (base_id, col_index, excel_name, sqlite_name, is_monetary, "
-            "derivada) SELECT ?, (SELECT coalesce(max(col_index), 0) + 1 FROM base_columns WHERE "
-            "base_id=?), ?, ?, 1, ? WHERE NOT EXISTS "
-            "(SELECT 1 FROM base_columns WHERE base_id=? AND sqlite_name=?)",
-            (base_id, base_id, titulo, nome, derivada, base_id, nome))
+    if derivada:
+        tx.execute("UPDATE base_columns SET excel_name=?, derivada=?, is_monetary=1 "
+                   "WHERE base_id=? AND sqlite_name=?", (titulo, derivada, base_id, nome))
+    tx.execute(
+        "INSERT INTO base_columns (base_id, col_index, excel_name, sqlite_name, is_monetary, "
+        "derivada) SELECT ?, (SELECT coalesce(max(col_index), 0) + 1 FROM base_columns WHERE "
+        "base_id=?), ?, ?, 1, ? WHERE NOT EXISTS "
+        "(SELECT 1 FROM base_columns WHERE base_id=? AND sqlite_name=?)",
+        (base_id, base_id, titulo, nome, derivada, base_id, nome))
 
 
 def criar_manual(
     store: MetadataStore, data: DuckDBStore, base_id: int, coluna: str, op: str
-) -> str:
-    """Botão da tela: `abs_x` ou `inverter_x`, esta sempre com o sinal trocado."""
-    if coluna not in _listadas(store, base_id):
+) -> tuple[str, bool]:
+    """Botão da tela: `abs_x` ou `inverter_x`, esta sempre com o sinal trocado.
+
+    Devolve o nome da cópia e se ela já estava na lista da base.
+    """
+    listadas = _listadas(store, base_id)
+    if coluna not in listadas:
         raise ValueError(f"coluna inexistente na base: {coluna}")
     with data.use() as con:
         pm = usa_ponto_milhar(con, _tabela(store, base_id), coluna)
         nome = _gravar(store, con, base_id, f"{op.lower()}_{coluna}",
                        _expressao(f'"{coluna}"', op, troca_sinal=True, ponto_milhar=pm),
                        derivada=None)
-    _listar(store, base_id, nome, nome, None)
-    return nome
+    with store.tx() as tx:
+        _listar(tx, base_id, nome, nome, None)
+        versoes.mudou(tx, base_id)
+    return nome, nome in listadas
 
 
 def _fonte(coluna: str, listadas: dict[str, dict[str, Any]]) -> str:
@@ -140,7 +148,7 @@ def definir(store: MetadataStore, data: DuckDBStore, base_id: int, coluna: str) 
                 store, con, base_id, nome,
                 _expressao(f'"{coluna}"', op, troca_sinal=tipo != "CONTABIL", ponto_milhar=pm),
                 derivada=op)
-    with store.tx() as tx:
+    with store.tx() as tx:  # uma só: a lista nunca aparece com a marca nova e as colunas de antes
         # As da escolha anterior saem da lista, mas continuam na tabela.
         tx.execute("DELETE FROM base_columns WHERE base_id=? AND derivada IS NOT NULL "
                    "AND sqlite_name NOT IN (?, ?)", (base_id, *nomes.values()))
@@ -151,13 +159,15 @@ def definir(store: MetadataStore, data: DuckDBStore, base_id: int, coluna: str) 
         # O aviso pede para escolher, e isso acabou de ser feito.
         tx.execute("DELETE FROM avisos WHERE escopo='base' AND escopo_id=? "
                    "AND codigo='COLUNA_VALOR_AUSENTE'", (base_id,))
-    usados = {str(x["excel_name"] or "").strip().casefold()
-              for x in _listadas(store, base_id).values() if x["sqlite_name"] not in nomes.values()}
-    for op, nome in nomes.items():
-        titulo = _TITULOS[op]
-        if titulo.casefold() in usados:
-            titulo += " (AL-Tool)"
-        _listar(store, base_id, nome, titulo, op)
+        usados = {str(x["excel_name"] or "").strip().casefold()
+                  for x in _listadas(store, base_id).values()
+                  if x["sqlite_name"] not in nomes.values()}
+        for op, nome in nomes.items():
+            titulo = _TITULOS[op]
+            if titulo.casefold() in usados:
+                titulo += " (AL-Tool)"
+            _listar(tx, base_id, nome, titulo, op)
+        versoes.mudou(tx, base_id)
 
 
 def atual(store: MetadataStore, base_id: int) -> str | None:

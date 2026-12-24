@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { RazoneteCabecalho } from "@/components/razonete/Razonete";
+import { basesQueryKey } from "@/hooks/useBases";
 import { mensagemDoErro } from "@/hooks/useNotas";
 import { LADOS, linhasDaBase, type Lado } from "@/lib/bases";
 import { createConciliacao, type FaltaDeColuna, type PedidoDeConciliacao } from "@/services/conciliacaoService";
@@ -98,7 +99,10 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
 
     const envio = useMutation({
         mutationFn: (pedido: PedidoDeConciliacao) => createConciliacao(pedido),
-        onSuccess: () => void cache.invalidateQueries({ queryKey: ["conciliacoes"] }),
+        onSuccess: () => {
+            // As bases também: a conciliação pode criar colunas nelas, e é a lista que diz que há uma em curso.
+            for (const queryKey of [["conciliacoes"], basesQueryKey]) void cache.invalidateQueries({ queryKey });
+        },
     });
     // O estado só chega na próxima renderização, e o segundo clique de um duplo vem antes dela.
     const enviando = useRef(false);

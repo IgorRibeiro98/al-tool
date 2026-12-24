@@ -4,12 +4,13 @@ import { useId, useLayoutEffect, useState } from "react";
 import { PainelLateral } from "@/components/razonete/PainelLateral";
 import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { basesQueryKey, useBasesQuery } from "@/hooks/useBases";
+import { useBasesQuery } from "@/hooks/useBases";
 import { explicarFalha, naoExiste } from "@/hooks/useNotas";
 import { BASE_DO_LADO, ladoDaBase, nomeDaBase, periodoDaBase, porNome } from "@/lib/bases";
 import { cn } from "@/lib/utils";
 import { patchBase, reuseMonetaryFlags } from "@/services/baseService";
 import { importacaoDasRepetidas } from "./nomes";
+import { atualizarBase } from "./usePlanilha";
 
 const NENHUMA = "nenhuma";
 type Fim = { texto: string; falhou?: boolean };
@@ -56,9 +57,11 @@ export function PainelFormato({ base, aberto, aoFechar }: { base: Base; aberto: 
                 setFim({ texto: quantasMudaram(data.details?.[0]?.updated ?? 0) });
             }
         } catch (erro) {
-            setFim({ texto: naoExiste(erro) ? "A base escolhida não existe mais." : explicarFalha(oQue, erro), falhou: true });
+            const sumiu = naoExiste(erro);
+            if (sumiu) setEscolha(undefined);
+            setFim({ texto: sumiu ? "A base escolhida não existe mais." : explicarFalha(oQue, erro), falhou: true });
         }
-        await cache.invalidateQueries({ queryKey: basesQueryKey });
+        await atualizarBase(cache, base.id);
         setOcupado(false);
     };
 

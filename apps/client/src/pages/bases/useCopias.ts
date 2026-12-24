@@ -1,27 +1,29 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { baseColumnsQueryKey, basesQueryKey } from "@/hooks/useBases";
+import { basesQueryKey } from "@/hooks/useBases";
 import { explicarFalha, retry } from "@/hooks/useNotas";
-import { createDerivedColumn, getDerivedColumnJobs } from "@/services/baseService";
+import { createDerivedColumn, deleteDerivedColumnJob, getDerivedColumnJobs } from "@/services/baseService";
 import { usePedidos, type Recado } from "./usePedidos";
+import { atualizarBase, colunasDaPlanilha } from "./usePlanilha";
 
 export type Operacao = "ABS" | "INVERTER";
 const COPIA = { ABS: "cópia sem sinal", INVERTER: "cópia com sinal trocado" } as const;
 
 type Copia = { coluna: string; op: Operacao };
-/** `antes`: as colunas que a base já tinha. Sem `destino`, ela é grande e o servidor ainda está copiando. */
-type Resposta = { antes: string[]; destino?: string };
+/** Sem `destino`, a base é grande e o servidor ainda está copiando. */
+type Resposta = { destino?: string; jaExistia?: boolean };
 type Job = {
     id: number;
     source_column: string;
     target_column?: string | null;
     operation: Operacao;
     status: JobStatus;
+    ja_existia?: number | null;
     erro?: string | null;
     created_at: string;
 };
 type Situacao = Copia &
-    Partial<Resposta> & { estado: "criando" | "falhou" | "pronta"; motivo: string; job?: Job; aoDispensar?: () => void };
+    Resposta & { estado: "criando" | "falhou" | "pronta"; motivo: string; job?: Job; aoDispensar?: () => void };
 
 const INTERVALO_MS = 1500;
 const copiando = (job: Job) => job.status === "PENDING" || job.status === "RUNNING";
@@ -37,21 +39,23 @@ export function useCopias(base: Base, aoTerminar: (coluna: string, frase: string
         refetchInterval: ({ state }) => (state.data?.some(copiando) ? INTERVALO_MS : false),
         retry,
     });
-    // O servidor guarda as falhas. A que a pessoa dispensou não volta enquanto o app estiver aberto.
-    const chaveDasDispensadas = ["copias dispensadas", base.id];
-    const { data: dispensadas } = useQuery<number[]>({
-        queryKey: chaveDasDispensadas,
-        queryFn: () => [],
-        initialData: [],
-        staleTime: Infinity,
-        gcTime: Infinity,
-    });
-    const daBase = () => cache.getQueryData<BaseColumn[]>(baseColumnsQueryKey(base.id)) ?? [];
+    /** O servidor guarda as falhas: a dispensada sai de lá, junto com as mais velhas da mesma cópia. */
+    const apagar = async ({ id, source_column, operation }: Job) => {
+        await cache.cancelQueries({ queryKey: chaveDosJobs });
+        const mesma = (job: Job) => job.source_column === source_column && job.operation === operation && job.id <= id;
+        cache.setQueryData<Job[]>(chaveDosJobs, (todos) => todos?.filter((job) => !mesma(job)));
+        await deleteDerivedColumnJob(base.id, id).catch((erro) => console.error("Apagar o aviso da cópia falhou", erro));
+        await cache.invalidateQueries({ queryKey: chaveDosJobs });
+    };
     const { pedidos, pedir, emCurso, esquecer } = usePedidos<Copia, Resposta>(base.id, "copia", {
         fazer: async ({ coluna, op }) => {
-            const antes = daBase().map((c) => c.sqlite_name);
             const { data } = await createDerivedColumn(base.id, coluna, op);
-            return { antes, destino: data.background ? undefined : data.column };
+            if (data.background) {
+                await cache.invalidateQueries({ queryKey: chaveDosJobs });
+                return {};
+            }
+            await atualizarBase(cache, base.id);
+            return { destino: data.column, jaExistia: data.jaExistia };
         },
     });
     /** O que dizer das que já estavam na base. */
@@ -64,9 +68,9 @@ export function useCopias(base: Base, aoTerminar: (coluna: string, frase: string
         const motivo = job.erro ? `: ${job.erro}` : ".";
         // Ler o arquivo de novo refaz as colunas: o que falhou antes disso é passado.
         const velha = job.created_at < (base.ingest_job?.updated_at ?? "");
-        const estado = copiando(job) ? "criando" : job.status === "DONE" || velha || dispensadas.includes(job.id) ? "pronta" : "falhou";
-        const aoDispensar = () => cache.setQueryData(chaveDasDispensadas, [...dispensadas, job.id]);
-        situacoes.set(chaveDe(copia), { ...copia, estado, motivo, job, destino: job.target_column ?? undefined, aoDispensar });
+        const estado = copiando(job) ? "criando" : job.status === "DONE" || velha ? "pronta" : "falhou";
+        const feita = { destino: job.target_column ?? undefined, jaExistia: job.ja_existia === 1 };
+        situacoes.set(chaveDe(copia), { ...copia, ...feita, estado, motivo, job, aoDispensar: () => void apagar(job) });
     }
     // O último pedido de cada uma vale mais que os trabalhos do servidor, a não ser que ele tenha virado um deles.
     const ultimos = new Map(pedidos.map((p) => [chaveDe(p.pedido), p]));
@@ -77,15 +81,14 @@ export function useCopias(base: Base, aoTerminar: (coluna: string, frase: string
             const motivo = explicarFalha("", erro);
             situacoes.set(chave, { ...pedido, estado: "falhou", motivo, aoDispensar: () => esquecer(id) });
         } else if (resposta?.destino) situacoes.set(chave, { ...pedido, ...resposta, estado: "pronta", motivo: "" });
-        else if (situacoes.has(chave)) situacoes.get(chave)!.antes = resposta?.antes;
     }
 
-    const terminou = async ({ coluna, op, destino, antes, job }: Situacao) => {
+    const terminou = async ({ coluna, op, destino, jaExistia, job }: Situacao) => {
         if (!destino) return;
         // O pedido só termina com a tela atualizada. O trabalho do servidor, não.
-        if (job) await cache.invalidateQueries({ queryKey: [...basesQueryKey, base.id] });
-        const titulo = daBase().find((c) => c.sqlite_name === destino)?.excel_name || destino;
-        const jaExiste = antes?.includes(destino) && `A ${COPIA[op]} já existe: ${titulo}.`;
+        if (job) await atualizarBase(cache, base.id);
+        const titulo = colunasDaPlanilha(cache, base.id).find((c) => c.sqlite_name === destino)?.excel_name || destino;
+        const jaExiste = jaExistia && `A ${COPIA[op]} já existe: ${titulo}.`;
         if (jaExiste) setExistentes((outras) => ({ ...outras, [chaveDe({ coluna, op })]: jaExiste }));
         aoTerminar(destino, jaExiste || `Coluna ${titulo} criada.`);
     };

@@ -46,6 +46,11 @@ export function getDerivedColumnJobs(baseId: number) {
     return api.get(`/bases/${baseId}/columns/derived/jobs`);
 }
 
+/** Uma cópia que terminou, bem ou mal, e as mais velhas da mesma coluna. */
+export function deleteDerivedColumnJob(baseId: number, jobId: number) {
+    return api.delete(`/bases/${baseId}/columns/derived/jobs/${jobId}`);
+}
+
 export function setBaseColumnMonetary(baseId: number, columnId: number, isMonetary: boolean | number) {
     return api.patch(`/bases/${baseId}/columns/${columnId}`, { is_monetary: Number(isMonetary) === 1 || isMonetary === true ? 1 : 0 });
 }
@@ -93,6 +98,7 @@ export default {
     getColunaValor,
     setColunaValor,
     getDerivedColumnJobs,
+    deleteDerivedColumnJob,
     setBaseColumnMonetary,
     reuseMonetaryFlags,
     patchBase,

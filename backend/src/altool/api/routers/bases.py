@@ -105,7 +105,10 @@ def ingest_base(base_id: int, request: Request, body: dict[str, Any] = Body(defa
 
 @router.patch("/{base_id:int}")
 def patch_base(base_id: int, request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
-    b = _svc(request).patch_base(base_id, body)
+    try:
+        b = _svc(request).patch_base(base_id, body)
+    except LookupError as e:
+        return JSONResponse(status_code=404, content={"error": str(e)})
     return {"data": b} if b else JSONResponse(status_code=404, content={"error": "Base not found"})
 
 
@@ -119,7 +122,10 @@ def patch_column(base_id: int, col_id: int, request: Request, body: dict[str, An
 
 @router.post("/{base_id:int}/reuse-monetary")
 def reuse_monetary(base_id: int, request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
-    return _svc(request).reuse_monetary(base_id, body)
+    try:
+        return _svc(request).reuse_monetary(base_id, body)
+    except LookupError as e:
+        return JSONResponse(status_code=404, content={"error": str(e)})
 
 
 @router.post("/{base_id:int}/columns/derived")
@@ -158,6 +164,17 @@ def list_derived_jobs(base_id: int, request: Request) -> dict:
 def get_derived_job(base_id: int, job_id: int, request: Request):  # type: ignore[no-untyped-def]
     j = _svc(request).get_derived_job(job_id)
     return {"job": j} if j else JSONResponse(status_code=404, content={"error": "job not found"})
+
+
+@router.delete("/{base_id:int}/columns/derived/jobs/{job_id:int}")
+def delete_derived_job(base_id: int, job_id: int, request: Request):  # type: ignore[no-untyped-def]
+    try:
+        apagou = _svc(request).delete_derived_job(base_id, job_id)
+    except ValueError as e:
+        return JSONResponse(status_code=409, content={"error": str(e)})
+    if not apagou:
+        return JSONResponse(status_code=404, content={"error": "job not found"})
+    return {"success": True}
 
 
 @router.delete("/{base_id:int}")

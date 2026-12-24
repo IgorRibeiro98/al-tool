@@ -10,10 +10,10 @@ import { fetchAvisos, type Aviso } from "@/services/avisosService";
 import {
     createDerivedColumn,
     deleteBase,
+    deleteDerivedColumnJob,
     fetchBasePreview,
     fetchBases,
     getBase,
-    getBaseColumns,
     getColunaValor,
     getDerivedColumnJobs,
     ingestBase,
@@ -50,6 +50,8 @@ const RAZAO: Base = {
     ingest_in_progress: false,
     ingest_job: { id: 1, base_id: 1, status: "DONE", updated_at: "2026-12-01 10:00:00" },
     created_at: "2026-12-01 09:59:00",
+    versao: 3,
+    pode_mudar: false,
 };
 const LIVRO: Base = {
     ...RAZAO,
@@ -78,7 +80,7 @@ const coluna = (id: number, excel_name: string, sqlite_name: string, campos: Par
 const ABS = coluna(20, "ABS", "abs_valor", { derivada: "ABS", is_monetary: 1 });
 const INVERTER = coluna(21, "Inverter", "inverter_a_valor", { derivada: "INVERTER", is_monetary: 1 });
 
-type Copia = { id: number; source_column: string; target_column: string | null; operation: string; status: JobStatus; erro?: string | null; created_at: string };
+type Copia = { id: number; source_column: string; target_column: string | null; operation: string; status: JobStatus; erro?: string | null; ja_existia?: number; created_at: string };
 
 /** O que o backend de mentira tem agora. A primeira das bases é a da tela. */
 let servidor: {
@@ -91,6 +93,12 @@ let servidor: {
     sugestoes: string[];
 };
 const resposta = (data: unknown) => ({ data }) as never;
+/** Tudo da mesma versão, como o servidor manda. */
+const previa = (id: number) => {
+    const { versao, coluna_valor, rowCount } = existe(id);
+    const { colunas, linhas, numeros } = servidor;
+    return { versao, coluna_valor, linhas: rowCount, colunas, columns: Object.keys(linhas[0] ?? {}), rows: linhas, numeros: { ...numeros } };
+};
 const recusa = (status: number, error: string) => Object.assign(new Error(`HTTP ${status}`), { response: { status, data: { error } } });
 const mudar = (id: number, campos: Partial<Base>) => {
     servidor.bases = servidor.bases.map((b) => (b.id === id ? { ...b, ...campos } : b));
@@ -100,12 +108,22 @@ const existe = (id: number) => {
     if (!base) throw recusa(404, "Base not found");
     return base;
 };
-/** Grava uma coluna nova na base, com os números de `de`. */
+/** As colunas ou as linhas da base mudaram. */
+const outraVersao = (id = 1, campos: Partial<Base> = {}) => mudar(id, { ...campos, versao: existe(id).versao! + 1 });
+/** Grava uma coluna nova na base, com os números de `de`. Falso se ela já existia. */
 const gravar = (nova: BaseColumn, de: string) => {
-    if (servidor.colunas.some((c) => c.sqlite_name === nova.sqlite_name)) return;
+    if (servidor.colunas.some((c) => c.sqlite_name === nova.sqlite_name)) return false;
     servidor.colunas = [...servidor.colunas, nova];
     servidor.numeros[nova.sqlite_name] = servidor.numeros[de].map((n) => n && Math.abs(n));
     servidor.linhas = servidor.linhas.map((l, i) => ({ ...l, [nova.sqlite_name]: String(servidor.numeros[nova.sqlite_name][i] ?? "") }));
+    return true;
+};
+/** Outra coluna de valor, com as ABS e Inverter dela no lugar das que havia. */
+const trocarColunaDeValor = (id: number, qual: string) => {
+    servidor.colunas = servidor.colunas.filter((c) => !c.derivada);
+    gravar(coluna(30, "ABS", `abs_${qual}`, { derivada: "ABS", is_monetary: 1 }), qual);
+    gravar(coluna(31, "Inverter", `inverter_a_${qual}`, { derivada: "INVERTER", is_monetary: 1 }), qual);
+    outraVersao(id, { coluna_valor: qual });
 };
 
 beforeEach(() => {
@@ -133,11 +151,7 @@ beforeEach(() => {
     vi.mocked(fetchLicenseStatus).mockResolvedValue(resposta({ status: "active", expiresAt: null }));
     vi.mocked(fetchBases).mockImplementation(async () => resposta({ data: servidor.bases, total: servidor.bases.length }));
     vi.mocked(getBase).mockImplementation(async (id) => resposta(existe(id)));
-    vi.mocked(getBaseColumns).mockImplementation(async () => resposta({ data: servidor.colunas }));
-    vi.mocked(fetchBasePreview).mockImplementation(async (id) => {
-        existe(id);
-        return resposta({ columns: Object.keys(servidor.linhas[0] ?? {}), rows: servidor.linhas, numeros: servidor.numeros });
-    });
+    vi.mocked(fetchBasePreview).mockImplementation(async (id) => resposta(previa(id)));
     vi.mocked(getDerivedColumnJobs).mockImplementation(async () => resposta({ jobs: servidor.copias }));
     vi.mocked(getColunaValor).mockImplementation(async (id) => resposta({ coluna: existe(id).coluna_valor, sugestoes: servidor.sugestoes }));
     vi.mocked(fetchAvisos).mockImplementation(async (_, id) => (existe(id), servidor.avisos));
@@ -152,27 +166,33 @@ beforeEach(() => {
     });
     vi.mocked(patchBase).mockImplementation(async (id, corpo) => {
         existe(id);
+        const { reference_base_id: referencia } = corpo;
+        if (referencia && !servidor.bases.some((b) => b.id === referencia)) throw recusa(404, "A base escolhida não existe mais.");
         mudar(id, corpo as Partial<Base>);
         return resposta({ data: existe(id) });
     });
     vi.mocked(setBaseColumnMonetary).mockImplementation(async (id, colunaId, sim) => {
         existe(id);
         servidor.colunas = servidor.colunas.map((c) => (c.id === colunaId ? { ...c, is_monetary: sim ? 1 : 0 } : c));
-        return resposta({ success: true });
+        outraVersao(id);
+        return resposta({ success: true, data: { ...servidor.colunas.find((c) => c.id === colunaId), versao: existe(id).versao } });
     });
     vi.mocked(setColunaValor).mockImplementation(async (id, qual) => {
         existe(id);
-        servidor.colunas = servidor.colunas.filter((c) => !c.derivada);
-        gravar(coluna(30, "ABS", `abs_${qual}`, { derivada: "ABS", is_monetary: 1 }), qual);
-        gravar(coluna(31, "Inverter", `inverter_a_${qual}`, { derivada: "INVERTER", is_monetary: 1 }), qual);
-        mudar(id, { coluna_valor: qual });
+        trocarColunaDeValor(id, qual);
         return resposta({ data: existe(id) });
     });
     vi.mocked(createDerivedColumn).mockImplementation(async (id, de, op) => {
         existe(id);
         const nome = `${op.toLowerCase()}_${de}`;
-        gravar(coluna(40, nome, nome, { is_monetary: 1 }), de);
-        return resposta({ success: true, background: false, column: nome, rowsUpdated: 2 });
+        const nova = gravar(coluna(40, nome, nome, { is_monetary: 1 }), de);
+        outraVersao(id);
+        return resposta({ success: true, background: false, column: nome, rowsUpdated: 2, jaExistia: !nova });
+    });
+    vi.mocked(deleteDerivedColumnJob).mockImplementation(async (_, jobId) => {
+        const { source_column, operation } = servidor.copias.find((c) => c.id === jobId)!;
+        servidor.copias = servidor.copias.filter((c) => c.id > jobId || c.source_column !== source_column || c.operation !== operation);
+        return resposta({ success: true });
     });
     vi.mocked(reuseMonetaryFlags).mockImplementation(async (_, corpo) => resposta({ success: true, details: [{ baseId: corpo.targetBaseIds![0], updated: 0 }] }));
 });
@@ -194,6 +214,8 @@ function Endereco() {
     );
 }
 const endereco = () => screen.getByTestId("endereco").textContent;
+
+const espera = (ms: number) => new Promise((passou) => setTimeout(passou, ms));
 
 let codigoDaLista: Promise<void> | undefined;
 afterEach(() => {
@@ -379,7 +401,7 @@ it.each([
     mudar(1, { rowCount });
     const [linha] = servidor.linhas;
     servidor.linhas = Array.from({ length: quantas }, () => linha);
-    vi.mocked(fetchBasePreview).mockResolvedValue(resposta({ columns: Object.keys(linha), rows: servidor.linhas, numeros: {} }));
+    servidor.numeros = {};
     await abrir();
     expect(screen.getByText(texto)).toBeInTheDocument();
     expect(within(await planilha()).getAllByRole("row")).toHaveLength(quantas + 1);
@@ -392,6 +414,136 @@ it("se a planilha não vem, a tela diz por quê e deixa tentar de novo", async (
     expect(screen.getByRole("heading", { level: 1, name: "Razão 223" })).toBeInTheDocument();
     await usuario.click(screen.getByRole("button", { name: "Tentar de novo" }));
     await planilha();
+});
+
+// ---------------------------------------------------------------- versões da base
+
+const SEM_VALOR: Partial<Base> = { coluna_valor: null };
+const semDerivadas = () => {
+    servidor.colunas = servidor.colunas.filter((c) => !c.derivada);
+};
+/** A pessoa volta para esta janela. */
+const voltarParaAJanela = () => act(async () => void window.dispatchEvent(new Event("visibilitychange")));
+/** A planilha pedida a partir de agora só chega quando o teste deixar, com o que o servidor tem nessa hora. */
+const segurarPlanilha = () => {
+    const chegada = pendente<void>();
+    vi.mocked(fetchBasePreview).mockImplementationOnce(async (id) => (await chegada.promessa, resposta(previa(id))));
+    return chegada;
+};
+
+it("quem volta depois de conciliar encontra a coluna de valor, ABS e Inverter juntas, na lista e na planilha", async () => {
+    mudar(1, SEM_VALOR);
+    semDerivadas();
+    const { usuario } = await abrir();
+    expect(titulos()).toEqual(["Data", "Histórico", "Valor", "ICMS"]);
+    await usuario.click(screen.getByRole("button", { name: "Ir para outra tela" }));
+    trocarColunaDeValor(1, "valor");
+    await usuario.click(screen.getByRole("button", { name: "Abrir a base" }));
+    await planilha();
+    expect(titulos()).toEqual(["Data", "Histórico", "Valor", "ICMS", "ABS", "Inverter"]);
+    expect(naLista("Valor")).toHaveTextContent(/^Valor.*valor$/);
+    expect(naLista("ABS")).toHaveTextContent(/do app$/);
+    expect(screen.queryByText(/^Escolha a coluna de valor/)).not.toBeInTheDocument();
+});
+
+it("mudada em outra janela, a tela fica inteira como estava até a versão nova chegar inteira", async () => {
+    servidor.avisos = [aviso(1, "alerta", "A coluna de valor esperada não existe.")];
+    await abrir();
+    await screen.findByRole("button", { name: "1 aviso" });
+    trocarColunaDeValor(1, "icms");
+    mudar(1, { rowCount: 1035 });
+    servidor.avisos = [];
+    const chegada = segurarPlanilha();
+    await voltarParaAJanela();
+    await waitFor(() => expect(fetchBasePreview).toHaveBeenCalledTimes(2));
+    expect(naLista("Valor")).toHaveTextContent(/^Valor.*valor$/);
+    expect(naLista("ICMS")).toHaveTextContent(/^ICMS$/);
+    expect(celulas("ABS")).toEqual(["1.234,50", "sem valor"]);
+    expect(topo()).toHaveTextContent("1.034 linhas.");
+
+    await act(async () => chegada.responder());
+    await waitFor(() => expect(celulas("ABS")).toEqual(["17,50", "9,87"]));
+    expect(naLista("ICMS")).toHaveTextContent(/^ICMS.*valor$/);
+    expect(naLista("Valor")).toHaveTextContent(/^Valor$/);
+    expect(topo()).toHaveTextContent("1.035 linhas.");
+    expect(await screen.findByText("Nenhum problema nos dados.")).toBeInTheDocument();
+    expect(fetchBasePreview).toHaveBeenCalledTimes(2);
+});
+
+it("se a versão nova não carrega, a tela diz, continua inteira na de antes, e deixa tentar de novo", async () => {
+    const { usuario } = await abrir();
+    trocarColunaDeValor(1, "icms");
+    vi.mocked(fetchBasePreview).mockRejectedValueOnce(recusa(500, "banco ocupado"));
+    await voltarParaAJanela();
+    expect(await screen.findByRole("alert")).toHaveTextContent("A base mudou, e a planilha nova não carregou: banco ocupado");
+    expect(naLista("Valor")).toHaveTextContent(/^Valor.*valor$/);
+    expect(celulas("ABS")).toEqual(["1.234,50", "sem valor"]);
+    await usuario.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(celulas("ABS")).toEqual(["17,50", "9,87"]));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("com uma conciliação ou atribuição em curso, a tela percebe sozinha o que ela muda na base", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mudar(1, { ...SEM_VALOR, pode_mudar: true });
+    semDerivadas();
+    await abrir();
+    trocarColunaDeValor(1, "valor");
+    await passar(2500);
+    await waitFor(() => expect(titulos()).toContain("Inverter"));
+    expect(naLista("Valor")).toHaveTextContent(/^Valor.*valor$/);
+
+    mudar(1, { pode_mudar: false });
+    await passar(2500);
+    const perguntas = vi.mocked(fetchBases).mock.calls.length;
+    await passar(10_000);
+    expect(fetchBases).toHaveBeenCalledTimes(perguntas);
+});
+
+it("trocar a coluna de valor busca cada coisa uma vez", async () => {
+    const { usuario } = await abrir();
+    await screen.findByText("Nenhum problema nos dados.");
+    for (const pedido of [fetchBasePreview, fetchBases, getBase]) vi.mocked(pedido).mockClear();
+    await escolher(usuario, "ICMS", "menuitemradio", "Coluna de valor da base");
+    await waitFor(() => expect(naLista("ICMS")).toHaveTextContent(/^ICMS.*valor$/));
+    await act(() => espera(50));
+    expect([fetchBasePreview, fetchBases, getBase].map((pedido) => vi.mocked(pedido).mock.calls.length)).toEqual([1, 1, 1]);
+});
+
+it("a marca de dinheiro não busca as linhas de novo, e a seguinte não espera", async () => {
+    const { usuario } = await abrir();
+    await escolher(usuario, "ICMS", "menuitemcheckbox", "Mostrar como dinheiro");
+    await escolher(usuario, "Valor", "menuitemcheckbox", "Mostrar como dinheiro");
+    await waitFor(() => expect(setBaseColumnMonetary).toHaveBeenCalledTimes(2));
+    await act(() => espera(50));
+    expect([celulas("ICMS"), celulas("Valor")]).toEqual([["17,50", "9,87"], ["-1234.5", "sem valor"]]);
+    expect(fetchBasePreview).toHaveBeenCalledTimes(1);
+});
+
+it("se a base também mudou em outra janela, a marca de dinheiro traz a versão nova inteira", async () => {
+    const { usuario } = await abrir();
+    trocarColunaDeValor(1, "icms");
+    await escolher(usuario, "Valor", "menuitemcheckbox", "Mostrar como dinheiro");
+    await waitFor(() => expect(naLista("ICMS")).toHaveTextContent(/^ICMS.*valor$/));
+    expect(celulas("ABS")).toEqual(["17,50", "9,87"]);
+    expect(celulas("Valor")).toEqual(["-1234.5", "sem valor"]);
+});
+
+it("a resposta atrasada, de antes da marca, não a desfaz", async () => {
+    const { usuario } = await abrir();
+    const deAntes = resposta(previa(1));
+    const chegada = pendente<void>();
+    vi.mocked(fetchBasePreview).mockImplementationOnce(async () => (await chegada.promessa, deAntes));
+    // A cópia que já existe não muda a base, mas busca a planilha.
+    vi.mocked(createDerivedColumn).mockResolvedValueOnce(resposta({ background: false, column: "abs_valor", jaExistia: true }));
+    await escolher(usuario, "Valor", "menuitem", "Criar cópia sem sinal");
+    await waitFor(() => expect(fetchBasePreview).toHaveBeenCalledTimes(2));
+    await escolher(usuario, "ICMS", "menuitemcheckbox", "Mostrar como dinheiro");
+    await waitFor(() => expect(existe(1).versao).toBe(4));
+    await act(async () => chegada.responder());
+    await act(() => espera(50));
+    expect(celulas("ICMS")).toEqual(["17,50", "9,87"]);
+    expect(within(await menuDa(usuario, "ICMS")).getByRole("menuitemcheckbox")).toHaveAttribute("aria-checked", "true");
 });
 
 // ---------------------------------------------------------------- lista de colunas e busca
@@ -599,7 +751,7 @@ it("se a cópia já existe, a tela diz qual é e leva até ela", async () => {
 });
 
 it("se quem já existe é a que o app criou, a tela a chama pelo nome que aparece", async () => {
-    vi.mocked(createDerivedColumn).mockResolvedValue(resposta({ success: true, background: false, column: "abs_valor", rowsUpdated: 2 }));
+    vi.mocked(createDerivedColumn).mockResolvedValue(resposta({ success: true, background: false, column: "abs_valor", rowsUpdated: 2, jaExistia: true }));
     const { usuario } = await abrir();
     await escolher(usuario, "Valor", "menuitem", "Criar cópia sem sinal");
     await waitFor(() => expect(naLista("Valor")).toHaveTextContent("A cópia sem sinal já existe: ABS."));
@@ -646,7 +798,8 @@ it("na base grande, o andamento sobrevive a sair da tela e voltar, e a coluna ap
     expect(createDerivedColumn).toHaveBeenCalledTimes(1);
 
     gravar(coluna(40, "abs_icms", "abs_icms", { is_monetary: 1 }), "icms");
-    servidor.copias = [copia(7, "DONE", { target_column: "abs_icms" })];
+    outraVersao();
+    servidor.copias = [copia(7, "DONE", { target_column: "abs_icms", ja_existia: 0 })];
     await passar(2500);
     await waitFor(() => expect(titulos()).toContain("abs_icms"));
     await waitFor(() => expect(vistos).toEqual(["abs_icms"]));
@@ -658,16 +811,38 @@ it("na base grande, o andamento sobrevive a sair da tela e voltar, e a coluna ap
     expect(getDerivedColumnJobs).toHaveBeenCalledTimes(perguntas);
 });
 
-it("na base grande, pedir uma cópia que já existe também diz qual é", async () => {
+it.each(["quem pediu", "quem abriu a tela no meio"])("na base grande, pedir uma cópia que já existe também diz qual é, a %s", async (quem) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     gravar(coluna(40, "abs_icms", "abs_icms", { is_monetary: 1 }), "icms");
     emSegundoPlano();
+    if (quem !== "quem pediu") servidor.copias = [copia(7, "RUNNING")];
     const { usuario } = await abrir();
-    await escolher(usuario, "ICMS", "menuitem", "Criar cópia sem sinal");
+    if (quem === "quem pediu") await escolher(usuario, "ICMS", "menuitem", "Criar cópia sem sinal");
     await waitFor(() => expect(naLista("ICMS")).toHaveTextContent("Criando a cópia sem sinal"));
-    servidor.copias = [copia(7, "DONE", { target_column: "abs_icms" })];
+    servidor.copias = [copia(7, "DONE", { target_column: "abs_icms", ja_existia: 1 })];
     await passar(2500);
     await waitFor(() => expect(naLista("ICMS")).toHaveTextContent("A cópia sem sinal já existe: abs_icms."));
+    expect(screen.queryByText(/criada\.$/)).not.toBeInTheDocument();
+});
+
+it("dispensar a falha de uma cópia vale também para quem abre a tela de novo", async () => {
+    servidor.copias = [copia(8, "FAILED", { erro: "disco cheio" }), copia(7, "FAILED", { erro: "a de antes" })];
+    const { usuario } = await abrir();
+    await within(naLista("ICMS")).findByRole("alert");
+    await usuario.click(within(naLista("ICMS")).getByRole("button", { name: /^Dispensar/ }));
+    expect(within(naLista("ICMS")).queryByRole("alert")).not.toBeInTheDocument();
+    expect(vi.mocked(deleteDerivedColumnJob).mock.calls).toEqual([[1, 8]]);
+    expect(servidor.copias).toEqual([]);
+    expect(within(naLista("ICMS")).getByRole("button")).toHaveFocus();
+});
+
+it("se a falha não pôde ser apagada, ela volta", async () => {
+    servidor.copias = [copia(8, "FAILED", { erro: "disco cheio" })];
+    vi.mocked(deleteDerivedColumnJob).mockRejectedValue(new Error("Network Error"));
+    const { usuario } = await abrir();
+    await within(naLista("ICMS")).findByRole("alert");
+    await usuario.click(within(naLista("ICMS")).getByRole("button", { name: /^Dispensar/ }));
+    expect(await within(naLista("ICMS")).findByRole("alert")).toHaveTextContent("disco cheio");
 });
 
 it("a cópia que falhou em segundo plano diz por quê, também para quem estava fora", async () => {
@@ -693,16 +868,20 @@ it("falha de antes da última leitura, ou já refeita, é passado", async () => 
     expect(screen.getAllByRole("alert")).toHaveLength(1);
 });
 
-it("só oferece cópia onde há número: nem em texto, nem em data, nem no que o app criou", async () => {
-    servidor.colunas = [...servidor.colunas, coluna(9, "Desconto", "desconto")];
-    servidor.linhas = servidor.linhas.map((l) => ({ ...l, desconto: null }));
+it("só oferece cópia onde há número, também nas colunas que o app criou", async () => {
+    servidor.colunas = [...servidor.colunas, coluna(9, "Desconto", "desconto"), coluna(10, "abs_total", "abs_total")];
+    servidor.linhas = servidor.linhas.map((l) => ({ ...l, desconto: null, abs_total: "1.5" }));
+    servidor.numeros.abs_total = [1.5, 1.5];
     const { usuario } = await abrir();
     const daValor = ["Coluna de valor da base", "Mostrar como dinheiro"];
     const copias = ["Criar cópia sem sinal", "Criar cópia com sinal trocado"];
     expect(await itensDoMenu(usuario, "ICMS")).toEqual([...daValor, ...copias]);
     expect(await itensDoMenu(usuario, "Histórico")).toEqual(daValor);
     expect(await itensDoMenu(usuario, "Data")).toEqual(daValor);
-    expect(await itensDoMenu(usuario, "ABS")).toEqual(["Mostrar como dinheiro"]);
+    expect(await itensDoMenu(usuario, "ABS")).toEqual(["Mostrar como dinheiro", ...copias]);
+    expect(await itensDoMenu(usuario, "Inverter")).toEqual(["Mostrar como dinheiro", ...copias]);
+    // Feita por uma cópia, ou com esse nome na planilha.
+    expect(await itensDoMenu(usuario, "abs_total")).toEqual([...daValor, ...copias]);
     // Vazia nas primeiras 50 linhas: não dá para saber, então oferece.
     expect(await itensDoMenu(usuario, "Desconto")).toEqual([...daValor, ...copias]);
 });
@@ -941,6 +1120,20 @@ it("se as marcas não passam, o painel diz o que ficou feito e deixa tentar de n
     );
     await usuario.click(within(painel).getByRole("button", { name: "Usar formato" }));
     expect(await within(painel).findByText("Nenhuma coluna mudou.")).toBeInTheDocument();
+});
+
+it("se a base escolhida foi excluída em outra janela, o painel diz, e ela sai da lista", async () => {
+    servidor.bases = [RAZAO, outra(3, "Modelo"), outra(4, "Outro modelo", { created_at: "2026-11-01 08:00:00" })];
+    const { usuario } = await abrir();
+    const painel = await abrirFormato(usuario);
+    await usuario.click(within(painel).getByRole("radio", { name: "Modelo" }));
+    servidor.bases = servidor.bases.filter((b) => b.id !== 3);
+    await usuario.click(within(painel).getByRole("button", { name: "Usar formato" }));
+    expect(await within(painel).findByRole("alert")).toHaveTextContent("A base escolhida não existe mais.");
+    await waitFor(() => expect(within(painel).getAllByRole("radio")).toHaveLength(1));
+    expect(within(painel).getByRole("radio", { name: "Outro modelo" })).not.toBeChecked();
+    expect(within(painel).getByRole("button", { name: "Usar formato" })).toBeDisabled();
+    expect(existe(1).reference_base_id).toBeUndefined();
 });
 
 it("sem nenhuma base que sirva, o painel diz isso", async () => {

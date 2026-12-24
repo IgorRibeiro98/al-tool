@@ -17,14 +17,11 @@ const DATA = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?Z?)?$/
 const comoNoExcel = (texto: string) =>
     texto.replace(DATA, (_, ano, mes, dia, hora) => `${dia}/${mes}/${ano}${hora && hora !== "00:00:00" ? ` ${hora}` : ""}`);
 
-/** Feita por "Criar cópia": o app dá o próprio nome dela como título. */
-const ehCopia = ({ excel_name, sqlite_name }: BaseColumn) => excel_name === sqlite_name && /^(abs|inverter)_/.test(sqlite_name);
-
 export const ehDinheiro = (coluna: BaseColumn) => Number(coluna.is_monetary) === 1;
 
 /** As colunas da base, na ordem do arquivo. A tabela pode ter outras, de uma escolha anterior: essas não aparecem. */
-export function colunasNaTela(colunas: BaseColumn[], previa: BasePreview, dinheiroEm: (coluna: BaseColumn) => boolean): ColunaNaTela[] {
-    return colunas
+export function colunasNaTela(previa: BasePreview, dinheiroEm: (coluna: BaseColumn) => boolean): ColunaNaTela[] {
+    return previa.colunas
         .filter((c) => previa.columns.includes(c.sqlite_name))
         .sort((x, y) => x.col_index - y.col_index)
         .map((coluna) => {
@@ -43,7 +40,7 @@ export function colunasNaTela(colunas: BaseColumn[], previa: BasePreview, dinhei
                 // Só inteiros pode ser número de nota ou de documento, que se lê como texto.
                 aDireita: !!numeros && (dinheiro || (quaseSoNumeros && lidas.some((n) => !Number.isInteger(n)))),
                 // Sem nada à vista não dá para saber, então oferece.
-                podeCopiar: !coluna.derivada && !ehCopia(coluna) && (dinheiro || quaseSoNumeros),
+                podeCopiar: dinheiro || quaseSoNumeros,
                 celulas: brutas.map((texto, i) => {
                     const numero = dinheiro ? numeros?.[i] : null;
                     return numero != null ? valor(numero) : comoNoExcel(texto);

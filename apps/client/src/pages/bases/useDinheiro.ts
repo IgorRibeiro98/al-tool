@@ -1,14 +1,17 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { explicarFalha } from "@/hooks/useNotas";
 import { setBaseColumnMonetary } from "@/services/baseService";
 import { ehDinheiro } from "./planilha";
 import { usePedidos, type Recado } from "./usePedidos";
+import { anotarMarca } from "./usePlanilha";
 
 type Marca = { coluna: BaseColumn; sim: boolean };
 
 /** A marca de dinheiro. O pedido em curso vale na tela desde o clique; se falhar, volta a valer o que está gravado. */
 export function useDinheiro(baseId: number) {
+    const cache = useQueryClient();
     const { pedidos, pedir, esquecer } = usePedidos<Marca, unknown>(baseId, "dinheiro", {
-        fazer: ({ coluna, sim }) => setBaseColumnMonetary(baseId, coluna.id!, sim),
+        fazer: async ({ coluna, sim }) => anotarMarca(cache, baseId, (await setBaseColumnMonetary(baseId, coluna.id!, sim)).data.data),
         emOrdem: true,
     });
     const ultimos = new Map(pedidos.map((p) => [p.pedido.coluna.sqlite_name, p]));

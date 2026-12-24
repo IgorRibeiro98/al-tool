@@ -25,6 +25,10 @@ declare global {
         rowCount?: number | null;
         // o aviso mais grave, sem os informativos (só na lista)
         aviso?: { severidade: 'erro' | 'alerta'; mensagem: string } | null;
+        // cresce quando as colunas ou a tabela mudam
+        versao?: number;
+        // há conciliação ou atribuição em curso, que pode criar colunas nela
+        pode_mudar?: boolean;
         // ingest job info (added to support background ingestion status)
         ingest_in_progress?: boolean;
         ingest_status?: JobStatus | null;
@@ -196,7 +200,13 @@ declare global {
         tipo?: string | null; // ex: 'zip' ou 'xlsx'
     }
 
+    // Tudo da mesma versão da base.
     interface BasePreview {
+        versao: number;
+        coluna_valor: string | null;
+        linhas: number | null;
+        colunas: BaseColumn[];
+        // as da tabela, que pode ter outras além das `colunas`
         columns: string[];
         rows: Array<Record<string, string | null>>;
         // só das colunas com algum: o número de cada linha, lido como ao conciliar

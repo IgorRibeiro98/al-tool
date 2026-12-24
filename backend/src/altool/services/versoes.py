@@ -2,12 +2,15 @@
 
 `bases.tabela_sqlite` aponta para a atual. Versão citada na fotografia de alguma conciliação é
 preservada; sem uso, é apagada.
+
+`bases.versao` é outra coisa: um número que só cresce, e muda junto com as colunas ou a tabela.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import sqlite3
 
 import duckdb
 
@@ -58,6 +61,14 @@ def tabela_para_alterar(
         tx.execute("UPDATE bases SET tabela_sqlite=?, updated_at=datetime('now') WHERE id=?",
                    (nova, base_id))
     return nova
+
+
+def mudou(tx: sqlite3.Connection, base_id: int) -> None:
+    """As colunas ou a tabela da base mudaram: o que as telas guardaram dela ficou velho.
+
+    Vai na última transação da mudança. Quem leu antes dela, no meio, vê o número crescer e relê.
+    """
+    tx.execute("UPDATE bases SET versao = versao + 1 WHERE id = ?", (base_id,))
 
 
 def limpar(store: MetadataStore, data: DuckDBStore, base_id: int) -> list[str]:

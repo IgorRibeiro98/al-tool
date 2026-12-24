@@ -12,9 +12,8 @@ export type Recado = {
 };
 
 type Pedir<V, R> = {
+    /** Termina com a tela já atualizada. */
     fazer: (pedido: V) => Promise<R>;
-    /** O que muda junto, além da própria base. O pedido só termina com a tela atualizada. */
-    muda?: ReadonlyArray<readonly unknown[]>;
     /** Um de cada vez, na ordem em que foram feitos. */
     emOrdem?: boolean;
 };
@@ -23,17 +22,16 @@ type Pedir<V, R> = {
  * Os pedidos de um tipo feitos às colunas de uma base. Eles moram no cache, e não na tela: quem sai e volta encontra
  * o que está em curso e o que falhou.
  */
-export function usePedidos<V, R>(baseId: number, tipo: string, { fazer, muda = [], emOrdem }: Pedir<V, R>) {
+export function usePedidos<V, R>(baseId: number, tipo: string, { fazer, emOrdem }: Pedir<V, R>) {
     const cache = useQueryClient();
     const mutationKey = [...basesQueryKey, baseId, tipo];
 
     const { mutate } = useMutation({
         mutationKey,
         mutationFn: fazer,
-        networkMode: "always", // o servidor é este computador: sem internet, ele responde igual
         scope: emOrdem ? { id: mutationKey.join(" ") } : undefined,
-        // Também quando falha: a base pode ter sido excluída em outra janela, e é assim que a tela descobre.
-        onSettled: () => Promise.all([[...basesQueryKey, baseId], ...muda].map((queryKey) => cache.invalidateQueries({ queryKey }))),
+        // A base pode ter sido excluída em outra janela, e é assim que a tela descobre.
+        onError: () => cache.invalidateQueries({ queryKey: [...basesQueryKey, baseId] }),
     });
 
     /** Do mais velho ao mais novo. */

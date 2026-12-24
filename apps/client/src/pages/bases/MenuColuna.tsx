@@ -59,21 +59,21 @@ export function MenuColuna({ coluna: c, lado, ehValor, acoes, parada, descritaPo
                     aria-label={`Ações da coluna ${c.titulo}`}
                     aria-describedby={descritaPor}
                     className={cn(
-                        "flex h-full min-h-[38px] w-full items-center gap-1.5 px-3 py-1 text-left font-semibold leading-[18px] -outline-offset-2 hover:bg-muted data-[state=open]:bg-muted",
+                        "flex h-full min-h-[2.375rem] w-full items-center gap-1.5 px-3 py-1 text-left font-semibold leading-[1.3] -outline-offset-2 hover:bg-muted data-[state=open]:bg-muted",
                         c.aDireita && "justify-end text-right",
                         className,
                     )}
                 >
                     {falhou && <TriangleAlert aria-hidden="true" className="size-4 shrink-0 text-marca-erro" />}
-                    <span title={c.titulo} className="line-clamp-2 max-w-[240px] [overflow-wrap:anywhere]">
+                    <span title={c.titulo} className="line-clamp-2 max-w-[15rem] [overflow-wrap:anywhere]">
                         {c.titulo}
                     </span>
                     <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
                 </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align={c.aDireita ? "end" : "start"} className="w-[270px]">
+            <DropdownMenuContent align={c.aDireita ? "end" : "start"} className="w-[17rem]">
                 {derivada ? (
-                    <p id={idDaNota} className="px-2 pb-1.5 pt-1 text-[13px] leading-[18px]">
+                    <p id={idDaNota} className="px-2 pb-1.5 pt-1 text-[0.8125rem] leading-[1.4]">
                         Criada pelo app: {derivada === "ABS" ? "valor sem sinal" : INVERTER[lado]}.
                     </p>
                 ) : (
@@ -83,7 +83,7 @@ export function MenuColuna({ coluna: c, lado, ehValor, acoes, parada, descritaPo
                                 Coluna de valor da base
                             </DropdownMenuRadioItem>
                         </DropdownMenuRadioGroup>
-                        <p id={idDaNota} className="pb-1.5 pl-8 pr-2 text-[13px] leading-[18px] text-muted-foreground">
+                        <p id={idDaNota} className="pb-1.5 pl-8 pr-2 text-[0.8125rem] leading-[1.4] text-muted-foreground">
                             O app cria ABS (valor sem sinal) e Inverter ({INVERTER[lado]}).
                         </p>
                     </>

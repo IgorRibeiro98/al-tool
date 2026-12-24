@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ListaDeAvisos } from "@/components/ListaDeAvisos";
 import { ELO } from "@/components/razonete/estilo";
 import { PainelLateral } from "@/components/razonete/PainelLateral";
-import { useBaseColumnsQuery, useBasesQuery } from "@/hooks/useBases";
+import { useBasesQuery } from "@/hooks/useBases";
 import { lendo, linhasDaBase, rotuloDaBase } from "@/lib/bases";
 import { dataEHora, inteiro } from "@/lib/formato";
 import { cn } from "@/lib/utils";
@@ -22,19 +22,20 @@ function letraDaColuna(n: number): string {
     return n < 1 ? "" : letraDaColuna(Math.floor((n - 1) / 26)) + String.fromCharCode(65 + ((n - 1) % 26));
 }
 
+type PainelArquivoProps = { base: Base; colunas: BaseColumn[] | undefined; aberto: boolean; aoFechar: () => void };
+
 /** De onde a base veio, e o que a leitura achou nela. */
-export function PainelArquivo({ base, aberto, aoFechar }: { base: Base; aberto: boolean; aoFechar: () => void }) {
+export function PainelArquivo({ base, colunas, aberto, aoFechar }: PainelArquivoProps) {
     return (
         <PainelLateral titulo="Detalhes do arquivo" aberto={aberto} aoFechar={aoFechar}>
-            <Detalhes base={base} />
+            <Detalhes base={base} colunas={colunas} />
         </PainelLateral>
     );
 }
 
-function Detalhes({ base }: { base: Base }) {
+function Detalhes({ base, colunas }: Pick<PainelArquivoProps, "base" | "colunas">) {
     const lida = !!base.tabela_sqlite && !lendo(base);
     const { data: bases } = useBasesQuery();
-    const { data: colunas } = useBaseColumnsQuery(lida ? base.id : null);
     const linhas = lida ? linhasDaBase(base) : null;
     const doApp = colunas?.filter((c) => c.derivada).length ?? 0;
     const referencia = bases?.find((b) => b.id === base.reference_base_id);

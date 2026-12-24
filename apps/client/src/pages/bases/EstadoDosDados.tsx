@@ -7,7 +7,7 @@ const BOTAO = cn(ELO, "-my-1 inline-block py-1 text-foreground");
 
 /** Se há problema nos dados, e o caminho até ele. O que é só informação fica nos detalhes do arquivo. */
 export function EstadoDosDados({ baseId, aoAbrir }: { baseId: number; aoAbrir: () => void }) {
-    const { data: avisos, isError, refetch } = useAvisos("base", baseId);
+    const { data: avisos, isError, refetch } = useAvisos("base", baseId, { refetchOnMount: "always" });
     if (avisos) {
         const problemas = avisos.filter((a) => a.severidade !== "info");
         if (problemas.length === 0) return <span>Nenhum problema nos dados.</span>;

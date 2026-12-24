@@ -87,7 +87,7 @@ const Linhas = memo(function Linhas({ colunas, colunaDeValor }: Pick<TabelaDaBas
         () =>
             colunas.map((c) =>
                 cn(
-                    "h-[30px] max-w-[360px] truncate border-b px-3",
+                    "h-8 max-w-[22.5rem] truncate border-b px-3",
                     c.aDireita && "text-right",
                     c.nome === colunaDeValor && "bg-primary/10",
                 ),

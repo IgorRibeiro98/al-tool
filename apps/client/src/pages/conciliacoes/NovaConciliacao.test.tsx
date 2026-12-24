@@ -164,6 +164,8 @@ it("vindo do mês pendente, está tudo escolhido: conferir o que vai acontecer e
     ]);
     // A lista tem de buscar a rodada nova.
     expect(cache.getQueryState(["conciliacoes", "lista"])?.isInvalidated).toBe(true);
+    // E a de bases, saber que há uma em curso: ela pode criar colunas nelas.
+    await waitFor(() => expect(fetchBases).toHaveBeenCalledTimes(2));
 });
 
 it("duas bases de um lado entram juntas, da mais antiga para a mais nova, e o rodapé soma as linhas", async () => {

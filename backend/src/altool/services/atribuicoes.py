@@ -140,6 +140,8 @@ class AtribuicaoService:
         if run["update_original_base"]:
             self._register_columns(int(destino_id), selected)
             colunas_valor.recalcular(self._store, self._data, int(destino_id), selected)
+            with self._store.tx() as con:
+                versoes.mudou(con, int(destino_id))
         self._avisos.registrar("atribuicao", run_id, feito.avisos)
         with self._store.tx() as con:
             con.execute(

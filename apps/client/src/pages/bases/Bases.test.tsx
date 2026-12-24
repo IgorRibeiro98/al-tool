@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Layout } from "@/components/Layout";
 import { pegarArquivos } from "@/lib/arquivosPendentes";
-import { deleteBase, fetchBases, getBase, getBaseColumns, ingestBase } from "@/services/baseService";
+import { deleteBase, fetchBases, getBase, ingestBase } from "@/services/baseService";
 import { fetchLicenseStatus } from "@/services/licenseService";
 import Bases from "./Bases";
 import UmaBase from "./UmaBase";
@@ -626,7 +626,6 @@ it("o filtro fica no endereço sem encher o histórico, e volta com a pessoa", a
 it.each(["pelo nome", "pelo menu"])("o Voltar da base aberta %s traz a lista como estava", async (caminho) => {
     servidor.bases = [{ ...RAZAO, ...FALHOU }, LIVRO];
     vi.mocked(getBase).mockResolvedValue(resposta(servidor.bases[0]));
-    vi.mocked(getBaseColumns).mockResolvedValue(resposta({ data: [] }));
     const { usuario } = montar("/bases?nome=razao", cacheNovo(), <UmaBase />);
     await tabela();
     if (caminho === "pelo nome") await usuario.click(nome("Razão 223"));

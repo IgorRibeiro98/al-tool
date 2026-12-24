@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { useMatch } from "react-router-dom";
 import { toast } from "sonner";
 import { useBasesQuery } from "@/hooks/useBases";
+import { useBasesQueMudaram } from "@/hooks/useBasesQueMudaram";
 import { useFimDasLeituras, type Fim } from "@/hooks/useFimDasLeituras";
 import { useLerAsQueChegam } from "@/hooks/useLerAsQueChegam";
-import { lendo, rotuloDaBase } from "@/lib/bases";
+import { podeMudar, rotuloDaBase } from "@/lib/bases";
 import { inteiro } from "@/lib/formato";
 
 const INTERVALO_MS = 2000;
@@ -28,13 +29,14 @@ function avisoRapido({ lidas, falhas }: Fim) {
 
 /**
  * Lê os arquivos que chegam e acompanha as leituras, com qualquer tela aberta. É o único que pergunta pelas bases de
- * tempos em tempos: as telas usam o mesmo cache. Não mostra nada; em Bases, conta o que terminou a quem ouve a tela.
+ * tempos em tempos, enquanto algo as lê, as concilia ou escreve nelas: as telas usam o mesmo cache. Não mostra nada; em
+ * Bases, conta o que terminou a quem ouve a tela.
  */
 export function LeitorAutomatico() {
     const emBases = !!useMatch("/bases");
     /** Na tela de uma base, quem diz o que houve com ela é a tela. */
     const naTela = Number(useMatch("/bases/:id")?.params.id);
-    const { data: bases } = useBasesQuery({ refetchInterval: ({ state }) => (state.data?.some(lendo) ? INTERVALO_MS : false) });
+    const { data: bases } = useBasesQuery({ refetchInterval: ({ state }) => (state.data?.some(podeMudar) ? INTERVALO_MS : false) });
     const [anuncio, setAnuncio] = useState({ vez: 0, texto: "" });
 
     // Quem volta para Bases não ouve de novo o que já foi dito.
@@ -42,6 +44,7 @@ export function LeitorAutomatico() {
         if (!emBases) setAnuncio(({ vez }) => ({ vez, texto: "" }));
     }, [emBases]);
 
+    useBasesQueMudaram(bases);
     useLerAsQueChegam(bases);
     useFimDasLeituras(bases, (fim) => {
         if (emBases) setAnuncio(({ vez }) => ({ vez: vez + 1, texto: emVozAlta(fim) }));

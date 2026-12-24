@@ -54,9 +54,10 @@ export function ListaDeColunas({ colunas, recados, colunaDeValor, sugestoes, aoI
                                 type="button"
                                 {...parada(c.nome)}
                                 onClick={() => aoIr(c.nome)}
-                                className="flex min-h-[30px] w-full items-start gap-2 rounded-[5px] px-2 py-[5px] text-left leading-5 -outline-offset-2 hover:bg-muted"
+                                className="flex min-h-[30px] w-full flex-wrap items-start gap-x-2 rounded-[5px] px-2 py-[5px] text-left leading-5 -outline-offset-2 hover:bg-muted"
                             >
-                                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{c.titulo}</span>
+                                {/* O nome fica com 6rem ou mais: se com a marca não dá, ela desce. */}
+                                <span className="min-w-0 flex-[1_1_6rem] [overflow-wrap:anywhere]">{c.titulo}</span>
                                 {marca && (
                                     <span
                                         className={cn(

@@ -18,6 +18,7 @@ import { RelerBase } from "./RelerBase";
 
 type CabecalhoDaBaseProps = {
     base: Base;
+    colunas: BaseColumn[] | undefined;
     leitura: Leitura;
     aoLer: (pedido?: { reler: true }) => void;
     /** Ela acaba de ser excluída: esta tela não pode mais perguntar por ela. */
@@ -27,7 +28,7 @@ type CabecalhoDaBaseProps = {
 type Aberto = "renomear" | "arquivo" | "formato" | "reler" | "excluir" | "avisos";
 
 /** O nome da base, o estado dos dados e o que se faz com ela inteira. O que é de uma coluna fica na coluna. */
-export function CabecalhoDaBase({ base, leitura, aoLer, aoExcluir }: CabecalhoDaBaseProps) {
+export function CabecalhoDaBase({ base, colunas, leitura, aoLer, aoExcluir }: CabecalhoDaBaseProps) {
     const [aberto, setAberto] = useState<Aberto | null>(null);
     const painel = (qual: Aberto) => ({ aberto: aberto === qual, aoFechar: () => setAberto(null) });
     const navegar = useNavigate();
@@ -80,7 +81,7 @@ export function CabecalhoDaBase({ base, leitura, aoLer, aoExcluir }: CabecalhoDa
                 <ListaDeAvisos escopo="base" id={base.id} visual="painel" />
             </PainelLateral>
             <DialogoRenomear base={base} {...painel("renomear")} />
-            <PainelArquivo base={base} {...painel("arquivo")} />
+            <PainelArquivo base={base} colunas={colunas} {...painel("arquivo")} />
             <PainelFormato base={base} {...painel("formato")} />
             <RelerBase nome={nome} {...painel("reler")} aoLer={() => aoLer({ reler: true })} />
             <ExcluirBase

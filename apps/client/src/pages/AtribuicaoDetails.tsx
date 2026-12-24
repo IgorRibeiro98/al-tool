@@ -13,6 +13,7 @@ import { Progress } from '@/components/ui/progress';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Input } from '@/components/ui/input';
 import AvisosCard from '@/components/AvisosCard';
+import { basesQueryKey } from '@/hooks/useBases';
 import * as atribuicaoService from '@/services/atribuicaoService';
 import { downloadFromResponse } from '@/lib/download';
 import type { AtribuicaoRun } from '@/services/atribuicaoService';
@@ -136,7 +137,8 @@ const AtribuicaoDetails: FC = () => {
         mutationFn: () => atribuicaoService.startRun(runId),
         onSuccess: async () => {
             toast.success(MESSAGES.START_SUCCESS);
-            await queryClient.invalidateQueries({ queryKey: ['atribuicoes'] });
+            // As bases também: a atribuição escreve na de destino, e é a lista que diz que há uma em curso.
+            await Promise.all([['atribuicoes'], basesQueryKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
         },
         onError: (err: unknown) => {
             const e = err as { response?: { data?: { error?: string } } };

@@ -13,7 +13,7 @@ import os
 import sqlite3
 from math import ceil
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import duckdb
 
@@ -131,11 +131,12 @@ class BasesService:
             f"SELECT count(*) c FROM bases{clause}", tuple(params)
         )["c"]  # type: ignore[index]
         offset = (page - 1) * page_size
+        podem_mudar = self._podem_mudar()
         rows = self._store.query_all(
             f"SELECT * FROM bases{clause} ORDER BY id DESC LIMIT ? OFFSET ?",
             tuple(params) + (page_size, offset),
         )
-        data = self._enrich(rows)
+        data = self._enrich(rows, podem_mudar)
         avisos = self._avisos.resumir("base", [b["id"] for b in data])
         for base in data:
             base["aviso"] = avisos[base["id"]]["pior"]
@@ -146,10 +147,11 @@ class BasesService:
         }
 
     def get_base(self, base_id: int) -> dict[str, Any] | None:
+        podem_mudar = self._podem_mudar()
         row = self._store.query_one("SELECT * FROM bases WHERE id = ?", (base_id,))
         if row is None:
             return None
-        [base] = self._enrich([row])
+        [base] = self._enrich([row], podem_mudar)
         base["rowCount"] = self._row_count(row["tabela_sqlite"])
         return base
 
@@ -160,9 +162,12 @@ class BasesService:
         return [dict(r) for r in rows]
 
     def preview(self, base_id: int, limit: int = 50) -> dict[str, Any] | None:
+        """As primeiras linhas, com as colunas e a coluna de valor da mesma versão da base."""
         sumida = None
         while True:
-            row = self._store.query_one("SELECT * FROM bases WHERE id = ?", (base_id,))
+            with self._store.tx():
+                row = self._store.query_one("SELECT * FROM bases WHERE id = ?", (base_id,))
+                colunas = self.get_columns(base_id)
             if row is None:
                 return None
             table = row["tabela_sqlite"]
@@ -177,9 +182,17 @@ class BasesService:
                     columns = [d[0] for d in cur.description]
                     rows = [dict(zip(columns, rec)) for rec in cur.fetchall()]
                     numeros = _numeros(con, table, columns, rows)
-                return {"columns": columns, "rows": rows, "numeros": numeros}
             except duckdb.CatalogException:
                 sumida = table  # excluída ou reimportada depois da consulta acima: relê
+                continue
+            depois = self._store.query_one("SELECT versao FROM bases WHERE id = ?", (base_id,))
+            if depois is None or depois["versao"] != row["versao"]:
+                continue  # mudou no meio: as linhas podem não ser as destas colunas
+            return {
+                "versao": row["versao"], "coluna_valor": row["coluna_valor"],
+                "linhas": row["linhas"], "colunas": colunas,
+                "columns": columns, "rows": rows, "numeros": numeros,
+            }
 
     # ------------------------------------------------------------------ ingest
     def enqueue_ingest(
@@ -216,6 +229,7 @@ class BasesService:
                 "conversion_status='READY', updated_at=datetime('now') WHERE id=?",
                 (table, lido.linhas, base_id),
             )
+            versoes.mudou(con, base_id)
         versoes.limpar(self._store, self._data, base_id)
         avisos = _avisos_da_leitura(lido)
         # Reimportação mantém a escolha; base nova herda a do modelo de referência.
@@ -226,8 +240,11 @@ class BasesService:
 
     # ------------------------------------------------------------------ patch
     def patch_base(self, base_id: int, body: dict[str, Any]) -> dict[str, Any] | None:
+        """None se a base não existe. LookupError se a de referência não existe."""
         if self.get_base(base_id) is None:
             return None
+        if body.get("reference_base_id"):
+            self._exigir_referencia(body["reference_base_id"])
         fields, params = [], []
         for col in ("nome", "periodo", "header_linha_inicial", "header_coluna_inicial",
                     "subtype", "reference_base_id"):
@@ -242,7 +259,13 @@ class BasesService:
                 )
         return self.get_base(base_id)
 
+    def _exigir_referencia(self, base_id: Any) -> None:
+        """Outra janela pode ter excluído a base que ainda está na lista desta."""
+        if self._store.query_one("SELECT 1 FROM bases WHERE id = ?", (base_id,)) is None:
+            raise LookupError("A base escolhida não existe mais.")
+
     def patch_column(self, base_id: int, col_id: int, is_monetary: Any) -> dict[str, Any] | None:
+        """A coluna, com a `versao` em que a base ficou."""
         row = self._store.query_one(
             "SELECT * FROM base_columns WHERE id=? AND base_id=?", (col_id, base_id)
         )
@@ -251,10 +274,14 @@ class BasesService:
         val = 1 if (is_monetary in (1, True, "1", "true")) else 0
         with self._store.tx() as con:
             con.execute("UPDATE base_columns SET is_monetary=? WHERE id=?", (val, col_id))
-        return dict(self._store.query_one("SELECT * FROM base_columns WHERE id=?", (col_id,)))  # type: ignore[arg-type]
+            versoes.mudou(con, base_id)
+            return dict(con.execute(
+                "SELECT c.*, b.versao FROM base_columns c JOIN bases b ON b.id = c.base_id "
+                "WHERE c.id=?", (col_id,)).fetchone())
 
     def reuse_monetary(self, base_id: int, opts: dict[str, Any]) -> dict[str, Any]:
         """Copia os flags is_monetary desta base para outras (mesmas colunas)."""
+        self._exigir_referencia(base_id)
         src = {
             r["sqlite_name" if opts.get("matchBy") != "excel_name" else "excel_name"]: r["is_monetary"]
             for r in self._store.query_all(
@@ -281,6 +308,8 @@ class BasesService:
                         + ("" if opts.get("override") else " AND is_monetary=0"),
                         (mon, tid, name),
                     ).rowcount or 0
+                if updated:
+                    versoes.mudou(con, tid)
                 details.append({"baseId": tid, "updated": updated})
         return {"success": True, "details": details}
 
@@ -303,18 +332,21 @@ class BasesService:
                 job_id = int(cur.lastrowid or 0)
             return {"success": True, "background": True, "jobId": job_id, "rowCount": rows,
                     "message": "Derivação enfileirada"}
-        target = colunas_valor.criar_manual(self._store, self._data, base_id, source_column, op)
-        return {"success": True, "background": False, "column": target, "rowsUpdated": rows}
+        target, ja_existia = colunas_valor.criar_manual(
+            self._store, self._data, base_id, source_column, op)
+        return {"success": True, "background": False, "column": target, "rowsUpdated": rows,
+                "jaExistia": ja_existia}
 
     def process_derived(self, job: sqlite3.Row) -> None:
         base_id = int(job["base_id"])
         base = self._store.query_one("SELECT tabela_sqlite FROM bases WHERE id=?", (base_id,))
         if base and base["tabela_sqlite"]:
-            criada = colunas_valor.criar_manual(
+            criada, ja_existia = colunas_valor.criar_manual(
                 self._store, self._data, base_id, job["source_column"], job["operation"])
             with self._store.tx() as con:
-                con.execute("UPDATE derived_column_jobs SET target_column=? WHERE id=?",
-                            (criada, job["id"]))
+                con.execute(
+                    "UPDATE derived_column_jobs SET target_column=?, ja_existia=? WHERE id=?",
+                    (criada, int(ja_existia), job["id"]))
 
     # ------------------------------------------------------------------ coluna de valor
     def definir_coluna_valor(self, base_id: int, coluna: str) -> dict[str, Any] | None:
@@ -354,6 +386,23 @@ class BasesService:
     def get_derived_job(self, job_id: int) -> dict[str, Any] | None:
         row = self._store.query_one("SELECT * FROM derived_column_jobs WHERE id=?", (job_id,))
         return dict(row) if row else None
+
+    def delete_derived_job(self, base_id: int, job_id: int) -> bool:
+        """Apaga o trabalho e os mais velhos da mesma cópia, que apareceriam no lugar dele.
+
+        False se ele não existe nesta base. ValueError se ainda não terminou.
+        """
+        job = self.get_derived_job(job_id)
+        if job is None or job["base_id"] != base_id:
+            return False
+        if job["status"] in EM_ANDAMENTO:
+            raise ValueError("A cópia ainda está sendo criada.")
+        with self._store.tx() as con:
+            con.execute(
+                "DELETE FROM derived_column_jobs WHERE base_id=? AND id<=? AND source_column=? "
+                "AND operation=? AND status NOT IN (?, ?)",
+                (base_id, job_id, job["source_column"], job["operation"], *EM_ANDAMENTO))
+        return True
 
     # ------------------------------------------------------------------ subtypes
     def list_subtypes(self) -> list[dict[str, Any]]:
@@ -401,7 +450,23 @@ class BasesService:
         return {"success": True}
 
     # ------------------------------------------------------------------ helpers
-    def _enrich(self, rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
+    def _podem_mudar(self) -> Callable[[int], bool]:
+        """Se um trabalho em curso ainda pode criar colunas na base, ou trocar os valores dela.
+
+        Pergunte antes de ler a base: ao contrário, o trabalho que termina no meio não aparece nem
+        aqui nem nela. A conciliação vale para todas: quais são as dela depende também da regra.
+        """
+        em_curso = f"status IN ({', '.join('?' * len(EM_ANDAMENTO))})"
+        concilia = self._store.query_one(
+            f"SELECT 1 FROM jobs_conciliacao WHERE {em_curso} LIMIT 1", EM_ANDAMENTO) is not None
+        destinos = {int(r["base_destino_id"]) for r in self._store.query_all(
+            f"SELECT base_destino_id FROM atribuicao_runs WHERE {em_curso} "
+            "AND update_original_base = 1", EM_ANDAMENTO)}
+        return lambda base_id: concilia or base_id in destinos
+
+    def _enrich(
+        self, rows: list[sqlite3.Row], podem_mudar: Callable[[int], bool]
+    ) -> list[dict[str, Any]]:
         """O cadastro com o estado da leitura, numa consulta só para todas as linhas."""
         ids = [int(r["id"]) for r in rows]
         jobs = {int(j["base_id"]): dict(j) for j in self._store.query_all(
@@ -416,6 +481,7 @@ class BasesService:
             base["ingest_job"] = job
             base["ingest_status"] = job["status"] if job else None
             base["ingest_in_progress"] = bool(job and job["status"] in EM_ANDAMENTO)
+            base["pode_mudar"] = podem_mudar(int(row["id"]))
             bases.append(base)
         return bases
 
