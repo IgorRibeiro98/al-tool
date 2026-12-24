@@ -27,7 +27,7 @@ const ConfigKeys = lazy(() => import("./pages/ConfigKeys"));
 const KeysPairs = lazy(() => import("./pages/KeysPairs"));
 const NewConfigMapeamento = lazy(() => import("./pages/NewConfigMapeamento"));
 const EditConfigMapeamento = lazy(() => import("./pages/EditConfigMapeamento"));
-const Conciliacoes = lazy(() => import("./pages/Conciliacoes"));
+const Conciliacoes = lazy(() => import("./pages/conciliacoes/Conciliacoes"));
 const NewConciliacao = lazy(() => import("./pages/NewConciliacao"));
 const Resultado = lazy(() => import("./pages/resultado/Resultado"));
 const Atribuicoes = lazy(() => import("./pages/Atribuicoes"));
@@ -104,11 +104,11 @@ const App = () => (
                     <Suspense fallback={<CarregandoPagina />}>
                         <Routes>
                             <Route path="/" element={<Layout />}>
+                                <Route index element={<Conciliacoes />} />
                                 <Route path="conciliacoes" element={<Navigate to="/" replace />} />
                                 <Route path="conciliacoes/:id" element={<Resultado />} />
                                 <Route path="regras" element={<IndiceProvisorio />} />
                                 <Route element={<MargemDasTelasAntigas />}>
-                                    <Route index element={<Conciliacoes />} />
                                     <Route path="bases" element={<Bases />} />
                                     <Route path="bases/new" element={<NewBase />} />
                                     <Route path="bases/:id" element={<BaseDetails />} />

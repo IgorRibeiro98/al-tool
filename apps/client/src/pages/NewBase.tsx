@@ -1,6 +1,6 @@
 import { useMemo, useState, useCallback, useEffect } from "react";
 import type { FC } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { z } from 'zod';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -14,6 +14,7 @@ import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, For
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createBases, fetchBaseSubtypes, fetchBases as fetchBasesApi } from '@/services/baseService';
 import { basesQueryKey } from '@/hooks/useBases';
+import { pegarArquivos } from '@/lib/arquivosPendentes';
 
 const MESSAGES = {
     CREATE_SUCCESS: (count: number) => `${count} base(s) cadastrada(s) com sucesso!`,
@@ -47,6 +48,16 @@ type FormValues = z.infer<typeof schema>;
 
 const ACCEPTED_FORMATS = ['.xlsx', '.xls', '.xlsb', '.csv', '.txt'] as const;
 
+/** O app lê este tipo de arquivo; se não lê, a pessoa fica sabendo. */
+function aceita(arquivo: File): boolean {
+    const nome = arquivo.name.toLowerCase();
+    if (ACCEPTED_FORMATS.some((ext) => nome.endsWith(ext))) return true;
+    toast.error(nome.endsWith('.pdf')
+        ? 'PDF não é aceito. Exporte o relatório em Excel ou TXT.'
+        : `Formato de arquivo não suportado. Formatos aceitos: ${ACCEPTED_FORMATS.join(', ')}`);
+    return false;
+}
+
 type ReferenceBase = {
     id: number;
     nome?: string | null;
@@ -61,13 +72,15 @@ const NewBase: FC = () => {
     const queryClient = useQueryClient();
     const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
 
+    const [endereco] = useSearchParams();
+    const lado = endereco.get('lado');
     const form = useForm<FormValues>({
         resolver: zodResolver(schema),
         defaultValues: {
             bases: [{
-                tipo: undefined as unknown as FormValues['bases'][number]['tipo'],
+                tipo: (lado === 'CONTABIL' || lado === 'FISCAL' ? lado : undefined) as FormValues['bases'][number]['tipo'],
                 nome: '',
-                periodo: '',
+                periodo: endereco.get('periodo') ?? '',
                 arquivo: undefined as unknown as File,
                 header_linha_inicial: 1,
                 header_coluna_inicial_letter: 'A',
@@ -75,8 +88,16 @@ const NewBase: FC = () => {
         },
     });
 
-    const { control, watch, setValue } = form;
-    const { fields, append, remove } = useFieldArray({ name: 'bases', control });
+    const { control, watch, setValue, getValues } = form;
+    const { fields, append, remove, replace } = useFieldArray({ name: 'bases', control });
+
+    // Num efeito, e não no valor inicial: eles são entregues uma vez, e o StrictMode calcula o valor inicial duas.
+    useEffect(() => {
+        const soltos = pegarArquivos()?.arquivos.filter(aceita) ?? [];
+        if (soltos.length === 0) return;
+        const [cartao] = getValues('bases');
+        replace(soltos.map((arquivo) => ({ ...cartao, arquivo, nome: arquivo.name.replace(/\.[^.]+$/, '') })));
+    }, [getValues, replace]);
     const baseValues = watch('bases');
 
     // Sem useMemo sobre `baseValues`: o watch() devolve sempre o mesmo array, alterado por dentro,
@@ -383,15 +404,7 @@ const NewBase: FC = () => {
                                                             setDraggingIndex(null);
                                                             const f = e.dataTransfer?.files?.[0];
                                                             if (!f) return;
-                                                            const fileName = f.name.toLowerCase();
-                                                            const isAccepted = ACCEPTED_FORMATS.some((ext) => fileName.endsWith(ext));
-                                                            if (!isAccepted) {
-                                                                toast.error(fileName.endsWith('.pdf')
-                                                                    ? 'PDF não é aceito. Exporte o relatório em Excel ou TXT.'
-                                                                    : `Formato de arquivo não suportado. Formatos aceitos: ${ACCEPTED_FORMATS.join(', ')}`);
-                                                                return;
-                                                            }
-                                                            field.onChange(f);
+                                                            if (aceita(f)) field.onChange(f);
                                                         }}
                                                     >
                                                         <input

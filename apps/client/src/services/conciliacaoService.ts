@@ -1,7 +1,13 @@
 import api from '@/services/api';
 
-export function fetchConciliacoes() {
-    return api.get('/conciliacoes');
+/** Da mais nova para a mais antiga. */
+export function fetchConciliacoes(params: { page: number; pageSize: number }) {
+    return api.get<PaginatedResult<JobConciliacao>>('/conciliacoes', { params });
+}
+
+/** Os períodos que ainda não foram conciliados, do mais novo ao mais antigo. */
+export function fetchPendencias() {
+    return api.get<{ data: Pendencia[] }>('/conciliacoes/pendencias');
 }
 
 export function createConciliacao(data: {
@@ -50,4 +56,4 @@ export function deleteConciliacao(id: number) {
     return api.delete(`/conciliacoes/${id}`);
 }
 
-export default { fetchConciliacoes, createConciliacao, getConciliacao, exportConciliacao, fetchExportStatus, downloadConciliacaoFile, deleteConciliacao };
+export default { fetchConciliacoes, fetchPendencias, createConciliacao, getConciliacao, exportConciliacao, fetchExportStatus, downloadConciliacaoFile, deleteConciliacao };

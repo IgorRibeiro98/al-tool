@@ -2,6 +2,7 @@ import { Fragment, type ReactNode } from "react";
 import { ListaDeAvisos } from "@/components/ListaDeAvisos";
 import { PainelLateral } from "@/components/razonete/PainelLateral";
 import { mensagemDoErro, useRodada, type NotasContadas } from "@/hooks/useNotas";
+import { erroDaRodada } from "@/lib/conciliacaoStatus";
 import { ETAPAS } from "@/lib/etapas";
 import { data } from "@/lib/formato";
 import { quantasDoGrupo, SITUACOES } from "@/lib/situacao";
@@ -20,6 +21,12 @@ export function PainelRodada({ jobId, aberto, aoFechar }: { jobId: number; abert
                     {job.status === "DONE" && (
                         <div className="min-h-9 border-b pb-3.5">
                             <ListaDeAvisos escopo="conciliacao" id={jobId} visual="painel" />
+                        </div>
+                    )}
+                    {job.status === "FAILED" && (
+                        <div className="border-b pb-2.5 leading-5 [overflow-wrap:anywhere]">
+                            <p className="font-semibold">Não rodou</p>
+                            <p className="mt-0.5 whitespace-pre-line">{erroDaRodada(job)}</p>
                         </div>
                     )}
                     <dl>

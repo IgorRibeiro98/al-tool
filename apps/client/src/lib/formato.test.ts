@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { data, diferenca, inteiro, valor } from "./formato";
+import { data, dataEHora, diferenca, inteiro, valor } from "./formato";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -36,4 +36,13 @@ it.each([
 ])("data(%s) no fuso de São Paulo", (iso, texto) => {
     vi.stubEnv("TZ", "America/Sao_Paulo");
     expect(data(iso)).toBe(texto);
+});
+
+it.each([
+    ["2026-12-24 01:30:00", "23/12/2026, 22:30"],
+    ["não é data", ""],
+    [null, ""],
+])("dataEHora(%s) no fuso de São Paulo", (iso, texto) => {
+    vi.stubEnv("TZ", "America/Sao_Paulo");
+    expect(dataEHora(iso)).toBe(texto);
 });

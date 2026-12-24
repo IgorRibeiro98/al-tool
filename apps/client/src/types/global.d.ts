@@ -172,6 +172,14 @@ declare global {
         updated_at?: string | null;
     }
 
+    // Período mais novo que o último conciliado, com as bases que já estão no app.
+    // Um lado vazio é a base que falta importar.
+    interface Pendencia {
+        periodo: string; // "2025-12"
+        a: Array<{ id: number; nome: string; linhas: number | null }>;
+        b: Array<{ id: number; nome: string; linhas: number | null }>;
+    }
+
     interface PaginatedResult<T> {
         page: number;
         pageSize: number;

@@ -106,10 +106,20 @@ export default {
                         height: "0",
                     },
                 },
+                // De ponta a ponta, para uma barra com 35% da largura do trilho.
+                vaivem: {
+                    from: {
+                        transform: "translateX(0)",
+                    },
+                    to: {
+                        transform: "translateX(calc(65 / 35 * 100%))",
+                    },
+                },
             },
             animation: {
                 "accordion-down": "accordion-down 0.12s ease-out",
                 "accordion-up": "accordion-up 0.12s ease-out",
+                vaivem: "vaivem 1.4s ease-in-out infinite alternate",
             },
         },
     },

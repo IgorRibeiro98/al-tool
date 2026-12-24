@@ -16,7 +16,7 @@ export function useBasesQuery(options?: BasesQueryOptions) {
     return useQuery<Base[]>({
         queryKey: basesQueryKey,
         queryFn: async () => {
-            const res = await fetchBases();
+            const res = await fetchBases({ pageSize: 1000 });
             return res.data?.data ?? res.data ?? [];
         },
         refetchInterval: options?.refetchInterval ?? false,

@@ -20,7 +20,7 @@ function abrir(rota: string) {
 
 it("o app abre em Conciliações, e o endereço antigo leva para lá", async () => {
     abrir("/conciliacoes");
-    expect(await screen.findByRole("heading", { level: 1, name: "Conciliações" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Comece pelas duas bases" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/");
 });
 

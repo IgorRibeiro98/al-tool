@@ -187,7 +187,7 @@ afterEach(() => {
 });
 
 function Lista() {
-    useQuery({ queryKey: ["conciliacoes"], queryFn: () => fetchConciliacoes() });
+    useQuery({ queryKey: ["conciliacoes"], queryFn: () => fetchConciliacoes({ page: 1, pageSize: 20 }) });
     return <p>A lista de conciliações</p>;
 }
 

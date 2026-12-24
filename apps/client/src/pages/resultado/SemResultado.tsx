@@ -3,7 +3,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
 import { Button } from "@/components/ui/button";
-import { etapaDaRodada } from "@/lib/conciliacaoStatus";
+import { erroDaRodada, etapaDaRodada } from "@/lib/conciliacaoStatus";
 
 /** O que aparece no lugar do resultado, quando ainda não há ou não vai haver um. */
 function Corpo({ children }: { children: ReactNode }) {
@@ -48,7 +48,7 @@ export function NaoRodou({ job }: { job: JobConciliacao }) {
         <Corpo>
             <div role="alert">
                 <h2 className="titulo text-[17px] leading-6">Não rodou</h2>
-                <p className="mt-1 max-w-[70ch] [overflow-wrap:anywhere]">{job.erro || "A rodada parou sem dizer o motivo."}</p>
+                <p className="mt-1 max-w-[70ch] [overflow-wrap:anywhere]">{erroDaRodada(job)}</p>
             </div>
             <Button asChild className="mt-4 h-9 px-3">
                 <Link to="/conciliacoes/new">Rodar de novo</Link>
