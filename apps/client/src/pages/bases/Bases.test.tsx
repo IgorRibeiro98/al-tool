@@ -65,7 +65,10 @@ beforeEach(() => {
     servidor = { bases: [RAZAO, LIVRO] };
     vi.mocked(fetchLicenseStatus).mockResolvedValue(resposta({ status: "active", expiresAt: null }));
     vi.mocked(fetchBases).mockImplementation(async () => resposta({ data: servidor.bases, total: servidor.bases.length }));
-    vi.mocked(ingestBase).mockImplementation(async (id) => {
+    // Como o servidor: a base com dados só é lida de novo com a confirmação.
+    vi.mocked(ingestBase).mockImplementation(async (id, pedido) => {
+        const agora = servidor.bases.find((b) => b.id === id);
+        if (agora?.tabela_sqlite && !pedido?.reler) return resposta({ jobId: 1, status: "DONE" });
         mudar(id, leitura("PENDING"));
         return resposta({ jobId: 90, status: "PENDING" });
     });
@@ -254,7 +257,7 @@ it("a leitura que falhou diz o motivo e oferece ler de novo", async () => {
     expect(a).toHaveTextContent("A leitura do arquivo falhou: A planilha termina antes da linha 9.");
     expect(ingestBase).not.toHaveBeenCalled();
     await usuario.click(within(a).getByRole("button", { name: "Ler o arquivo de novo Razão 223" }));
-    expect(vi.mocked(ingestBase).mock.calls).toEqual([[1]]);
+    expect(vi.mocked(ingestBase).mock.calls).toEqual([[1, {}]]);
     await waitFor(() => expect(linha("12/2025").a).toHaveTextContent("Na fila para ler"));
 });
 
@@ -302,7 +305,7 @@ it("com a leitura automática desligada, a que não foi lida mostra Ler arquivo"
     const botao = within(linha("12/2025").a).getByRole("button", { name: "Ler arquivo Razão 223" });
     expect(ingestBase).not.toHaveBeenCalled();
     await usuario.dblClick(botao);
-    expect(vi.mocked(ingestBase).mock.calls).toEqual([[1]]);
+    expect(vi.mocked(ingestBase).mock.calls).toEqual([[1, {}]]);
     await waitFor(() => expect(linha("12/2025").a).toHaveTextContent(/Na fila para ler$/));
     // O botão saiu da tela: quem usa o teclado continua na mesma base.
     expect(nome("Razão 223")).toHaveFocus();
@@ -323,6 +326,21 @@ it("o pedido de leitura que não passa é dito na linha, e dá para tentar de no
     await usuario.click(within(a).getByRole("button", { name: /^Ler arquivo/ }));
     await waitFor(() => expect(linha("12/2025").a).toHaveTextContent("Na fila para ler"));
     expect(within(a).queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("Ler arquivo numa lista velha não relê a base que outra janela já leu: a linha se atualiza, sem erro", async () => {
+    desligarLeitura();
+    servidor.bases = [{ ...RAZAO, ...NAO_LIDA }];
+    const { usuario } = await abrir();
+    mudar(1, { ...leitura("DONE"), tabela_sqlite: "base_1_v1", rowCount: 283 });
+    await usuario.click(within(linha("12/2025").a).getByRole("button", { name: /^Ler arquivo/ }));
+    await waitFor(() => expect(linha("12/2025").a).toHaveTextContent(/^Razão 223283 linhas$/));
+    // Sem `reler`: a pessoa não confirmou que perde as colunas.
+    expect(vi.mocked(ingestBase).mock.calls).toEqual([[1, {}]]);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(nome("Razão 223")).toHaveFocus();
+    // Agora, sim, dá para pedir de novo, e o app pergunta.
+    await pedirReleitura(usuario, "Razão 223");
 });
 
 it("a recusa sai quando a base é lida por outro caminho", async () => {
@@ -404,8 +422,7 @@ it.each([
     await pedirReleitura(usuario, "Razão 223");
     await usuario.dblClick(screen.getByRole("button", { name: "Ler de novo" }));
     await waitFor(() => expect(linha("12/2025").a).toHaveTextContent(/^Razão 223Na fila para ler$/));
-    // Sem a marca da leitura automática: foi uma pessoa que pediu.
-    expect(vi.mocked(ingestBase).mock.calls).toEqual([[1]]);
+    expect(vi.mocked(ingestBase).mock.calls).toEqual([[1, { reler: true }]]);
     expect(screen.getByRole("button", { name: "Mais ações de Razão 223" })).toHaveFocus();
 });
 
@@ -421,7 +438,7 @@ it("a base sem dados não tem o que perder: o menu manda ler direto", async () =
     await abrirMenu(usuario, "Razão 223");
     await escolher(usuario, "Ler o arquivo de novo");
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(vi.mocked(ingestBase).mock.calls).toEqual([[1]]);
+    expect(vi.mocked(ingestBase).mock.calls).toEqual([[1, {}]]);
 });
 
 // ---------------------------------------------------------------- excluir

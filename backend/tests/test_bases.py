@@ -248,18 +248,19 @@ def _deixar(client, base_id: int, status: str | None, com_tabela: bool) -> None:
             con.execute("UPDATE bases SET tabela_sqlite='base_v1' WHERE id=?", (base_id,))
 
 
+@pytest.mark.parametrize("corpo", [{"automatica": True}, {"automatica": True, "reler": True}])
 @pytest.mark.parametrize("status, com_tabela", [
     ("PENDING", False), ("RUNNING", False), ("FAILED", False),
     ("DONE", True), ("PENDING", True), ("RUNNING", True), ("FAILED", True),
     (None, True),  # lida numa versão antiga, sem o registro da leitura
 ])
 def test_a_leitura_automatica_so_le_a_base_que_nunca_foi_lida(  # type: ignore[no-untyped-def]
-    monkeypatch, tmp_path, status, com_tabela,
+    monkeypatch, tmp_path, status, com_tabela, corpo,
 ) -> None:
     client, bid = _base_http(monkeypatch, tmp_path)
     _deixar(client, bid, status, com_tabela)
     antes = _jobs(client, bid)
-    resp = client.post(f"/api/bases/{bid}/ingest", json={"automatica": True})
+    resp = client.post(f"/api/bases/{bid}/ingest", json=corpo)
     assert resp.status_code == 202
     assert resp.json() == {"jobId": antes[0][0] if antes else None, "status": status}
     assert _jobs(client, bid) == antes
@@ -273,11 +274,11 @@ def test_a_leitura_automatica_da_base_nova_entra_na_fila(monkeypatch, tmp_path) 
     assert resp.json()["status"] == "PENDING"
 
 
-@pytest.mark.parametrize("corpo", [None, {}, {"automatica": False}])
-@pytest.mark.parametrize("status, com_tabela", [(None, False), ("FAILED", False), ("DONE", True), ("FAILED", True)])
-def test_quem_pede_a_leitura_le_de_novo(monkeypatch, tmp_path, status, com_tabela, corpo) -> None:  # type: ignore[no-untyped-def]
+@pytest.mark.parametrize("corpo", [None, {}, {"automatica": False}, {"reler": True}])
+@pytest.mark.parametrize("status", [None, "FAILED"])
+def test_a_base_sem_dados_e_lida_quando_a_pessoa_pede(monkeypatch, tmp_path, status, corpo) -> None:  # type: ignore[no-untyped-def]
     client, bid = _base_http(monkeypatch, tmp_path)
-    _deixar(client, bid, status, com_tabela)
+    _deixar(client, bid, status, com_tabela=False)
     antes = _jobs(client, bid)
     resp = client.post(f"/api/bases/{bid}/ingest", json=corpo)
     assert resp.status_code == 202
@@ -285,18 +286,61 @@ def test_quem_pede_a_leitura_le_de_novo(monkeypatch, tmp_path, status, com_tabel
     assert _jobs(client, bid) == [*antes, (resp.json()["jobId"], "PENDING")]
 
 
-@pytest.mark.parametrize("status", ["PENDING", "RUNNING"])
-def test_pedir_de_novo_durante_a_leitura_devolve_a_que_ja_existe(monkeypatch, tmp_path, status) -> None:  # type: ignore[no-untyped-def]
+@pytest.mark.parametrize("corpo", [None, {}, {"reler": False}, {"reler": "sim"}])
+@pytest.mark.parametrize("status", [None, "DONE", "FAILED"])
+def test_a_base_com_dados_nao_e_relida_sem_confirmacao(monkeypatch, tmp_path, status, corpo) -> None:  # type: ignore[no-untyped-def]
     client, bid = _base_http(monkeypatch, tmp_path)
     _deixar(client, bid, status, com_tabela=True)
+    antes = _jobs(client, bid)
+    resp = client.post(f"/api/bases/{bid}/ingest", json=corpo)
+    assert resp.status_code == 202
+    assert resp.json() == {"jobId": antes[0][0] if antes else None, "status": status}
+    assert _jobs(client, bid) == antes
+
+
+@pytest.mark.parametrize("status", [None, "DONE", "FAILED"])
+def test_a_base_com_dados_e_relida_com_a_confirmacao(monkeypatch, tmp_path, status) -> None:  # type: ignore[no-untyped-def]
+    client, bid = _base_http(monkeypatch, tmp_path)
+    _deixar(client, bid, status, com_tabela=True)
+    antes = _jobs(client, bid)
+    resp = client.post(f"/api/bases/{bid}/ingest", json={"reler": True})
+    assert resp.status_code == 202
+    assert resp.json()["status"] == "PENDING"
+    assert _jobs(client, bid) == [*antes, (resp.json()["jobId"], "PENDING")]
+
+
+def test_pedido_de_uma_janela_com_a_lista_velha_nao_apaga_a_coluna_criada(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    client, bid = _base_http(monkeypatch, tmp_path)
+    svc: BasesService = client.app.state.bases  # type: ignore[attr-defined]
+    store = client.app.state.store  # type: ignore[attr-defined]
+
+    def ler(corpo=None) -> list[str]:  # type: ignore[no-untyped-def]
+        client.post(f"/api/bases/{bid}/ingest", json=corpo)
+        process_pending_once(store, "ingest_jobs", lambda r: svc.process_ingest(r["base_id"]))
+        return [c["sqlite_name"] for c in client.get(f"/api/bases/{bid}/columns").json()["data"]]
+
+    lidas = ler()
+    svc.create_derived(bid, "valor_cont_bil", "ABS")
+    assert ler() == [*lidas, "abs_valor_cont_bil"]
+    assert ler({"reler": True}) == lidas
+
+
+@pytest.mark.parametrize("corpo", [None, {"reler": True}])
+@pytest.mark.parametrize("com_tabela", [True, False])
+@pytest.mark.parametrize("status", ["PENDING", "RUNNING"])
+def test_pedir_de_novo_durante_a_leitura_devolve_a_que_ja_existe(  # type: ignore[no-untyped-def]
+    monkeypatch, tmp_path, status, com_tabela, corpo,
+) -> None:
+    client, bid = _base_http(monkeypatch, tmp_path)
+    _deixar(client, bid, status, com_tabela)
     [(job, _)] = _jobs(client, bid)
-    resp = client.post(f"/api/bases/{bid}/ingest")
+    resp = client.post(f"/api/bases/{bid}/ingest", json=corpo)
     assert resp.status_code == 202
     assert resp.json() == {"jobId": job, "status": status}
     assert _jobs(client, bid) == [(job, status)]
 
 
-@pytest.mark.parametrize("corpo", [None, {"automatica": True}])
+@pytest.mark.parametrize("corpo", [None, {"automatica": True}, {"reler": True}])
 def test_ler_base_que_nao_existe_e_404(monkeypatch, tmp_path, corpo) -> None:  # type: ignore[no-untyped-def]
     client, _ = _http(monkeypatch, tmp_path)
     assert client.post("/api/bases/99999/ingest", json=corpo).status_code == 404
@@ -304,9 +348,10 @@ def test_ler_base_que_nao_existe_e_404(monkeypatch, tmp_path, corpo) -> None:  #
 
 
 @pytest.mark.parametrize("pedidos", [
-    (True, True),  # duas janelas abertas
-    (True, False),
-    (False, False),
+    ({"automatica": True}, {"automatica": True}),  # duas janelas abertas
+    ({"automatica": True}, {}),
+    ({}, {}),
+    ({"reler": True}, {"reler": True}),
 ])
 def test_dois_pedidos_ao_mesmo_tempo_dao_uma_leitura(pedidos) -> None:  # type: ignore[no-untyped-def]
     store, _data, svc = _svc()
@@ -315,15 +360,15 @@ def test_dois_pedidos_ao_mesmo_tempo_dao_uma_leitura(pedidos) -> None:  # type: 
     respostas: dict[int, list[dict]] = {base["id"]: [] for base in bases}
     largada = threading.Barrier(len(pedidos))
 
-    def janela(automatica: bool) -> None:
+    def janela(pedido: dict[str, bool]) -> None:
         for bid, dadas in respostas.items():
             largada.wait()
-            dadas.append(svc.enqueue_ingest(bid, automatica=automatica))
+            dadas.append(svc.enqueue_ingest(bid, **pedido))
 
     antes = sys.getswitchinterval()
     sys.setswitchinterval(1e-6)  # as threads se alternam no meio de cada pedido
     try:
-        janelas = [threading.Thread(target=janela, args=(automatica,)) for automatica in pedidos]
+        janelas = [threading.Thread(target=janela, args=(pedido,)) for pedido in pedidos]
         for j in janelas:
             j.start()
         for j in janelas:

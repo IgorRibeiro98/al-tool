@@ -92,13 +92,14 @@ def recuperar_interrompidos(store: MetadataStore) -> int:
 # --------------------------------------------------------------- ingest (wrappers)
 
 def enqueue_ingest(
-    store: MetadataStore, base_id: int, *, automatica: bool = False
+    store: MetadataStore, base_id: int, *, automatica: bool = False, reler: bool = False
 ) -> dict[str, Any] | None:
     """Pede a leitura da base e devolve a que está valendo. None se a base não existe.
 
     Quem decide é o banco, numa transação só: cada janela aberta pede pelo que viu na tela, que pode ser
-    antigo. Já na fila ou em andamento, vale a que existe. A `automatica` só lê o que nunca foi lido nem
-    falhou: ler de novo descarta as colunas criadas na base, e isso só uma pessoa pede.
+    antigo. Já na fila ou em andamento, vale a que existe. Ler de novo descarta as colunas criadas na base:
+    a que já tem dados só é lida com `reler`, que é a pessoa confirmando. A `automatica` nunca relê, nem
+    insiste na que falhou.
     """
     with store.tx() as con:
         base = con.execute("SELECT tabela_sqlite FROM bases WHERE id=?", (base_id,)).fetchone()
@@ -108,7 +109,9 @@ def enqueue_ingest(
             "SELECT id, status FROM ingest_jobs WHERE base_id=? ORDER BY id DESC LIMIT 1", (base_id,)
         ).fetchone()
         status = job["status"] if job else None
-        if status in EM_ANDAMENTO or (automatica and (base["tabela_sqlite"] or status == "FAILED")):
+        em_curso = status in EM_ANDAMENTO
+        tem_dados = bool(base["tabela_sqlite"])
+        if em_curso or (tem_dados and (automatica or not reler)) or (automatica and status == "FAILED"):
             return {"jobId": int(job["id"]) if job else None, "status": status}
         cur = con.execute(
             "INSERT INTO ingest_jobs (base_id, status) VALUES (?, 'PENDING')", (base_id,)

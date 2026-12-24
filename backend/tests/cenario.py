@@ -67,7 +67,8 @@ class Cenario:
         return int(b["id"])
 
     def ingerir(self, base_id: int) -> None:
-        self.bases.enqueue_ingest(base_id)
+        """Lê a base; se ela já tem dados, lê de novo."""
+        self.bases.enqueue_ingest(base_id, reler=True)
         self._rodar("ingest_jobs", lambda r: self.bases.process_ingest(int(r["base_id"])))
 
     # ------------------------------------------------------------ conciliação

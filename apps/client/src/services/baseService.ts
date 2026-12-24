@@ -16,8 +16,11 @@ export function getBaseColumns(id: number) {
     return api.get(`/bases/${id}/columns`);
 }
 
-/** `automatica`: ninguém pediu. O servidor só lê a que nunca foi lida, e senão responde com o que já há. */
-export function ingestBase(id: number, body: { automatica?: true } = {}) {
+/**
+ * `automatica`: ninguém pediu, e o servidor só lê a que nunca foi lida. `reler`: a pessoa confirmou que perde
+ * o que foi criado na base. Sem ele, a que já tem dados não é lida: a resposta é o estado dela.
+ */
+export function ingestBase(id: number, body: { automatica?: true; reler?: true } = {}) {
     return api.post(`/bases/${id}/ingest`, body);
 }
 

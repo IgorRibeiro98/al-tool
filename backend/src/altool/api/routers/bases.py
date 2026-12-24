@@ -96,7 +96,8 @@ def preview(base_id: int, request: Request):  # type: ignore[no-untyped-def]
 
 @router.post("/{base_id:int}/ingest")
 def ingest_base(base_id: int, request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
-    result = _svc(request).enqueue_ingest(base_id, automatica=body.get("automatica") is True)
+    result = _svc(request).enqueue_ingest(
+        base_id, automatica=body.get("automatica") is True, reler=body.get("reler") is True)
     if result is None:
         return JSONResponse(status_code=404, content={"error": "Base not found"})
     return JSONResponse(status_code=202, content=result)

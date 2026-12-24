@@ -15,13 +15,14 @@ export function useLerBase() {
     const [pedidas, setPedidas] = useState<number[]>([]);
     const [recusas, setRecusas] = useState<Record<number, Recusa | undefined>>({});
 
-    const ler = async ({ id, ingest_job }: Base) => {
+    /** `reler` só depois de a pessoa confirmar. Sem ele, a que outra janela já leu só se atualiza na lista. */
+    const ler = async ({ id, ingest_job }: Base, pedido: { reler?: true } = {}) => {
         if (emCurso.current.has(id)) return;
         emCurso.current.add(id);
         setPedidas((ids) => [...ids, id]);
         setRecusas((antes) => ({ ...antes, [id]: undefined }));
         try {
-            await ingestBase(id);
+            await ingestBase(id, pedido);
             await cache.invalidateQueries({ queryKey: basesQueryKey });
         } catch (erro) {
             console.error("Pedir a leitura da base falhou", erro);

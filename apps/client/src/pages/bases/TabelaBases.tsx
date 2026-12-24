@@ -81,7 +81,7 @@ export function TabelaBases({ bases, filtro, aoLimpar }: TabelaBasesProps) {
                     aoFechar={() => setReleitura({ ...releitura, aberto: false })}
                     aoLer={() => {
                         const base = bases?.find((b) => b.id === releitura.id);
-                        if (base) void ler(base);
+                        if (base) void ler(base, { reler: true });
                     }}
                 />
             )}
