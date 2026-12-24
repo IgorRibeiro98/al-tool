@@ -19,13 +19,17 @@ from typing import Any
 import duckdb
 
 from ..domain.avisos import Aviso
-from ..domain.chaves import rotulo_chave
+from ..domain.chaves import normalizar_parte, rotulo_chave
 from ..engine.atribuicao import AtribKey, AtribuicaoConfig, aplicar_no_destino, atribuir
 from ..engine.data_store import DuckDBStore
 from ..engine.export import export_resultado_xlsx
+from ..engine.sql_chaves import parte_sql
+from ..engine.sql_valores import usa_ponto_milhar
 from ..metadata.store import MetadataStore
 from . import colunas_valor, foto_da_atribuicao, versoes
 from .avisos import AvisosService
+from .bases import numeros_das_celulas
+from .busca import contem
 from .jobs import EM_ANDAMENTO, latest_job, mark
 from .keys import KeysService, exigir_par
 from .maintenance import apagar_exportado
@@ -242,8 +246,9 @@ class AtribuicaoService:
         run = self._run(run_id)
         if run is None:
             return None
+        keys = self._chaves_com_nome(run)
         [d] = self._enrich([run])
-        d["keys"] = self._run_keys(run_id)
+        d["keys"] = keys
         ultima = latest_job(self._store, "atribuicao_export_jobs", "atribuicao_run_id", run_id)
         d["export_erro"] = ultima["erro"] if ultima and d["export_status"] == "FAILED" else None
         return d
@@ -251,6 +256,10 @@ class AtribuicaoService:
     def results(
         self, run_id: int, *, page: int = 1, page_size: int = 50, search: str | None = None
     ) -> dict[str, Any] | None:
+        """Uma página do resultado, com o número de cada célula copiada que tem um.
+
+        A busca olha o que a tela mostra: as linhas contam da 1, e a chave tem o nome que a pessoa deu.
+        """
         run = self._run(run_id)
         if run is None:
             return None
@@ -259,23 +268,25 @@ class AtribuicaoService:
             # Run em andamento não mostra resultado, mesmo que a tabela já exista.
             if run["status"] in EM_ANDAMENTO or not _table_exists(con, table):
                 return {"page": page, "pageSize": page_size, "total": 0, "totalPages": 0,
-                        "data": [], "columns": [], "colunas": []}
+                        "data": [], "columns": [], "colunas": [], "monetarias": [], "numeros": {}}
             cols = [d[0] for d in con.execute(f'SELECT * FROM "{table}" LIMIT 0').description]
-            where, params = ("", [])
-            if search:
-                likes = " OR ".join(f'CAST("{c}" AS VARCHAR) ILIKE ?' for c in cols)
-                where = f" WHERE {likes}"
-                params = [f"%{search}%"] * len(cols)
+            chaves = self._chaves_com_nome(run)
+            monetarias = foto_da_atribuicao.monetarias(self._store, run)
+            colunas = self._colunas_do_resultado(run, cols)
+            copiadas = [c["nome"] for c in colunas if c["tipo"] == "copiada"]
+            where, params = _filtro(con, table, (search or "").strip(), colunas, monetarias, chaves)
             total = con.execute(f'SELECT count(*) FROM "{table}"{where}', params).fetchone()[0]
             offset = (page - 1) * page_size
             recs = con.execute(
                 f'SELECT * FROM "{table}"{where} LIMIT ? OFFSET ?', params + [page_size, offset]
             ).fetchall()
             data = [dict(zip(cols, r)) for r in recs]
+            numeros = numeros_das_celulas(con, table, copiadas, data)
         return {
             "page": page, "pageSize": page_size, "total": total,
             "totalPages": ceil(total / page_size) if page_size else 0,
-            "data": data, "columns": cols, "colunas": self._colunas_do_resultado(run, cols),
+            "data": data, "columns": cols, "colunas": colunas, "monetarias": monetarias,
+            "numeros": numeros,
         }
 
     def _colunas_do_resultado(self, run: dict[str, Any], nomes: list[str]) -> list[dict[str, str]]:
@@ -431,6 +442,10 @@ class AtribuicaoService:
             "SELECT * FROM atribuicao_run_keys WHERE atribuicao_run_id = ? ORDER BY ordem, id",
             (run_id,))]
 
+    def _chaves_com_nome(self, run: dict[str, Any]) -> list[dict[str, Any]]:
+        nomes = foto_da_atribuicao.nomes_das_chaves(self._store, run)
+        return [{**k, "nome": nomes.get(k["keys_pair_id"])} for k in self._run_keys(run["id"])]
+
     def _fotografar(self, run_id: int) -> None:
         foto = foto_da_atribuicao.tirar(self._store, self._run(run_id) or {})
         with self._store.tx() as con:
@@ -480,6 +495,32 @@ def _com_titulos(avisos: list[Aviso], titulos: dict[str, str]) -> list[Aviso]:
     return [replace(a, exemplos=[
         {**e, "coluna": titulos.get(str(e["coluna"]), e["coluna"])} if "coluna" in e else e
         for e in a.exemplos]) for a in avisos]
+
+
+def _filtro(
+    con: Any, table: str, termo: str, colunas: list[dict[str, str]], monetarias: list[str],
+    chaves: list[dict[str, Any]],
+) -> tuple[str, list[object]]:
+    if not termo:
+        return "", []
+    refs: dict[str, list[str]] = {"copiada": [], "chave": [], "linha": []}
+    for c in colunas:
+        refs[c["tipo"]].append('"' + c["nome"].replace('"', '""') + '"')
+    partes = [contem(refs["copiada"], termo, normalizado=False), contem(refs["chave"], termo)]
+    na_base, na_origem, casou_por = refs["linha"]
+    if termo.isdecimal():
+        partes.append((" OR ".join(f"{linha} + 1 = TRY_CAST(? AS BIGINT)"
+                                   for linha in (na_base, na_origem)), [termo, termo]))
+    achadas = [_id_da_chave(i, k) for i, k in enumerate(chaves)
+               if termo.casefold() in (k["nome"] or f"{i + 1}ª chave").casefold()]
+    if achadas:
+        partes.append((f"{casou_por} IN ({', '.join('?' * len(achadas))})", list(achadas)))
+    if valor := normalizar_parte(termo, valor=True):
+        for c in monetarias:
+            milhar = usa_ponto_milhar(con, table, c)
+            partes.append((f"""{parte_sql(f'"{c}"', valor=True, ponto_milhar=milhar)} = ?""", [valor]))
+    return (" WHERE " + " OR ".join(f"({sql})" for sql, _ in partes if sql),
+            [p for _, ps in partes for p in ps])
 
 
 def _contar_linhas(con: Any, table: str) -> int:

@@ -5,7 +5,8 @@ import { explicarFalha, naoExiste } from "@/hooks/useNotas";
 import { startRun } from "@/services/atribuicaoService";
 import { focarNome } from "./textos";
 
-const jaComecou = (erro: unknown) => (erro as { response?: { status?: number } })?.response?.status === 409;
+/** Outra janela a iniciou. */
+export const jaComecou = (erro: unknown) => (erro as { response?: { status?: number } })?.response?.status === 409;
 
 /** Põe uma atribuição na fila. */
 export function useIniciar(atualizar: () => Promise<unknown>) {

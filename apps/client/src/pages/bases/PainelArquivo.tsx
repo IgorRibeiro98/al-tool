@@ -61,7 +61,7 @@ function Detalhes({ base, colunas }: Pick<PainelArquivoProps, "base" | "colunas"
         <>
             {lida && (
                 <div className="min-h-9 border-b pb-3.5">
-                    <ListaDeAvisos escopo="base" id={base.id} visual="painel" />
+                    <ListaDeAvisos escopo="base" id={base.id} />
                 </div>
             )}
             <dl>

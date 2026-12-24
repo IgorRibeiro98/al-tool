@@ -51,10 +51,12 @@ def opcoes(chaves: Sequence[str], colunas: dict[str, Colunas]) -> list[dict[str,
     ]
 
 
-def _contem(refs: Sequence[str], termo: str) -> tuple[str, list[object]]:
+def contem(
+    refs: Sequence[str], termo: str, *, normalizado: bool = True
+) -> tuple[str, list[object]]:
     """Algum dos textos contém o termo, como digitado ou normalizado ("000123" → "123")."""
     termos = {termo}
-    normal = normalizar_parte(termo)
+    normal = normalizar_parte(termo) if normalizado else None
     if normal and normal != "0":
         termos.add(normal)
     padroes = ["%" + t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
@@ -71,7 +73,7 @@ def filtro(
     termo, onde = termo.strip(), onde or TODAS_AS_CHAVES
     if onde == TODAS_AS_CHAVES or onde in chaves:
         alvo = list(chaves) if onde == TODAS_AS_CHAVES else [onde]
-        sql, params = _contem([f'"{k}"' for k in alvo], termo)
+        sql, params = contem([f'"{k}"' for k in alvo], termo)
         return f"({sql or 'false'})", params
     titulo = onde.removeprefix(_COLUNA)
     if foto is None or titulo == onde or titulo not in colunas:
@@ -83,7 +85,7 @@ def filtro(
         if not nomes:
             continue
         base = foto[lado]
-        sql, p = _contem([f'"{n}"' for n in nomes], termo)
+        sql, p = contem([f'"{n}"' for n in nomes], termo)
         monetarias = {c["nome"] for c in base["colunas"] if c["monetaria"]}
         for n in nomes:
             if n in monetarias and (valor := normalizar_parte(termo, valor=True)):

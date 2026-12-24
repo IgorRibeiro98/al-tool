@@ -9,12 +9,12 @@ import { CorrigirAsRegras } from "../conciliacoes/CorrigirAsRegras";
 import { DA_CONCILIACAO } from "../regras/volta";
 
 /** O que aparece no lugar do resultado, quando ainda não há ou não vai haver um. */
-function Corpo({ children }: { children: ReactNode }) {
+export function Corpo({ children }: { children: ReactNode }) {
     return <div className="mx-5 border-t-[3px] border-foreground pt-4 text-sm">{children}</div>;
 }
 
 /** O mesmo, quando também não há conciliação para dar o título. */
-function Aviso({ titulo, children }: { titulo: string; children: ReactNode }) {
+export function Aviso({ titulo, children }: { titulo: string; children: ReactNode }) {
     return (
         <>
             <CabecalhoPagina titulo={titulo} />

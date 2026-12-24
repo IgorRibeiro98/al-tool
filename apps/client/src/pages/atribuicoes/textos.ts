@@ -1,4 +1,4 @@
-import { ladoDaBase, NOME_DO_LADO, outroLado, quantasLinhas, rotuloDaBase, type Lado } from "@/lib/bases";
+import { BASE_DO_LADO, ladoDaBase, NOME_DO_LADO, outroLado, quantasLinhas, rotuloDaBase, type Lado } from "@/lib/bases";
 import { inteiro } from "@/lib/formato";
 import { emLista } from "@/lib/periodo";
 import { criacaoDosRepetidos } from "@/lib/repetidos";
@@ -7,6 +7,9 @@ import type { AtribuicaoRun } from "@/services/atribuicaoService";
 /** O `id` do nome na linha: quem o descreve e quem põe o foco nele apontam para cá. */
 export const idDoNome = (id: number) => `atribuicao-${id}`;
 export const focarNome = (id: number) => document.getElementById(idDoNome(id))?.focus();
+
+/** O estado de quem sai da lista: ao voltar, ela está como ficou, com o filtro. */
+export const DA_LISTA = { daLista: true };
 
 /** "CFOP e Situação": o que ela copia. */
 export const tituloDe = (run: AtribuicaoRun) => emLista(run.colunas.map((c) => c.titulo)) || run.nome || `Atribuição ${run.id}`;
@@ -63,4 +66,66 @@ export function fimDaAtribuicao(run: AtribuicaoRun): string {
     const nome = run.nome || tituloDe(run);
     if (run.status === "FAILED") return `${nome} não rodou`;
     return [`${nome} terminou`, fraseDoResultado(run)].filter(Boolean).join(". ");
+}
+
+/** O que ela está fazendo. */
+export function etapaDe(run: AtribuicaoRun) {
+    const destino = ladoDoDestino(run);
+    if (run.pipeline_stage === "casando") return "Procurando o par de cada linha";
+    if (run.pipeline_stage === "gravando") return `Gravando na ${destino ? BASE_DO_LADO[destino] : "base de destino"}`;
+    return "Preparando as bases";
+}
+
+/** A que falta para ela rodar, se alguma falta: "A base fiscal". */
+export function baseQueFalta(run: AtribuicaoRun): string | null {
+    const destino = ladoDoDestino(run);
+    const semOrigem = !run.base_origem || run.base_origem.excluida;
+    const semDestino = !run.base_destino || run.base_destino.excluida;
+    if (!semOrigem && !semDestino) return null;
+    if ((semOrigem && semDestino) || !destino) return "As bases foram excluídas";
+    const origem = run.base_origem ? ladoDaBase(run.base_origem) : outroLado(destino);
+    return `A ${BASE_DO_LADO[semOrigem ? origem : destino]} foi excluída`;
+}
+
+export const porQueNaoRodou = (run: AtribuicaoRun) => run.erro || "A cópia parou sem dizer o motivo.";
+
+type ChaveDaCopia = NonNullable<AtribuicaoRun["keys"]>[number];
+/** O nome que a pessoa deu; sem ele, o lugar da chave. O nome interno não diz nada a ninguém. */
+export const nomeDaChave = ({ nome }: ChaveDaCopia, lugar: number) => nome || `${lugar + 1}ª chave`;
+
+const CABEM_NO_TITULO = 4;
+/** Como `tituloDe`, para o alto da tela: com muitas colunas, as primeiras e quantas faltam. */
+export function tituloCurtoDe(run: AtribuicaoRun): string {
+    const titulos = run.colunas.map((c) => c.titulo);
+    if (titulos.length <= CABEM_NO_TITULO + 1) return tituloDe(run);
+    return `${titulos.slice(0, CABEM_NO_TITULO).join(", ")} e mais ${titulos.length - CABEM_NO_TITULO} colunas`;
+}
+
+/** "Da fiscal Livro de Entradas, 11/2025, para a contábil Razão 223, 11/2025." */
+export function deOndeParaOnde(run: AtribuicaoRun): string | null {
+    const destino = ladoDoDestino(run);
+    if (!destino) return null;
+    const lado = (base: AtribuicaoRun["base_origem"], qual: Lado) => (base ? `${NOME_DO_LADO[qual]} ${rotuloDaBase(base)}` : `${NOME_DO_LADO[qual]}, que foi excluída`);
+    return `Da ${lado(run.base_origem, outroLado(destino))}, para a ${lado(run.base_destino, destino)}.`;
+}
+
+/** Se o que foi copiado está na base. Nulo se não rodou, ou se não havia o que copiar. */
+export function ondeGravou({ status, linhas, update_original_base, ...run }: AtribuicaoRun): string | null {
+    const destino = ladoDoDestino(run as AtribuicaoRun);
+    if (status !== "DONE" || linhas === 0 || !destino) return null;
+    const base = BASE_DO_LADO[destino];
+    if (!update_original_base) return `Só no resultado: a ${base} não mudou.`;
+    if (!run.base_destino || run.base_destino.excluida) return `A ${base} foi excluída depois.`;
+    if (run.base_destino.relida) return `Gravada na ${base}, que foi lida de novo depois: a cópia não está mais nela.`;
+    return `Gravada na ${base}.`;
+}
+
+/** As que ficaram fora da tabela. */
+export function semPar(run: AtribuicaoRun): string | null {
+    const { linhas, total_destino: total } = run;
+    const destino = ladoDoDestino(run);
+    if (linhas == null || total == null || !destino || total <= linhas) return null;
+    const n = total - linhas;
+    const da = `da ${NOME_DO_LADO[destino]}`;
+    return n === 1 ? `A outra linha ${da} não achou par e não aparece aqui.` : `As outras ${quantasLinhas(n)} ${da} não acharam par e não aparecem aqui.`;
 }

@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { ListaDeAvisos } from "@/components/ListaDeAvisos";
+import { Fatos, type Fato } from "@/components/razonete/Fatos";
 import { PainelLateral } from "@/components/razonete/PainelLateral";
 import { mensagemDoErro, useRodada, type NotasContadas } from "@/hooks/useNotas";
 import { LADOS, type Lado } from "@/lib/bases";
@@ -21,7 +22,7 @@ export function PainelRodada({ jobId, aberto, aoFechar }: { jobId: number; abert
                     {/* Rodada que não terminou não olhou os dados: sem aviso não quer dizer sem problema. */}
                     {job.status === "DONE" && (
                         <div className="min-h-9 border-b pb-3.5">
-                            <ListaDeAvisos escopo="conciliacao" id={jobId} visual="painel" />
+                            <ListaDeAvisos escopo="conciliacao" id={jobId} />
                         </div>
                     )}
                     {job.status === "FAILED" && (
@@ -30,16 +31,7 @@ export function PainelRodada({ jobId, aberto, aoFechar }: { jobId: number; abert
                             <p className="mt-0.5 whitespace-pre-line">{erroDaRodada(job)}</p>
                         </div>
                     )}
-                    <dl>
-                        {fatosDe(job, metrics?.notas ?? null).map(({ nome, ditos }) => (
-                            <div key={nome} className="border-b py-2.5 leading-5 last:border-0 [overflow-wrap:anywhere]">
-                                <dt className="text-[13px] text-muted-foreground">{nome}</dt>
-                                {ditos.map((dito, i) => (
-                                    <dd key={i}>{dito}</dd>
-                                ))}
-                            </div>
-                        ))}
-                    </dl>
+                    <Fatos fatos={fatosDe(job, metrics?.notas ?? null)} />
                 </>
             ) : (
                 <p role={rodada.isError ? "alert" : "status"}>
@@ -58,8 +50,7 @@ function semNome({ bases, basesExcluidas }: JobConciliacao, lado: Lado): string[
     return quantas > 0 ? [`${quantas} ${quantas === 1 ? "base excluída" : "bases excluídas"}`] : [];
 }
 
-/** Só o que a rodada usou: linha vazia não entra. */
-function fatosDe(job: JobConciliacao, notas: NotasContadas | null) {
+function fatosDe(job: JobConciliacao, notas: NotasContadas | null): Fato[] {
     const fez = (etapa: EtapaConciliacao) => job.etapas.includes(etapa);
     const etapas = ETAPAS.filter((e) => fez(e.id)).map((e) => e.label.toLowerCase());
     const ultima = etapas.pop() ?? "";
@@ -67,7 +58,7 @@ function fatosDe(job: JobConciliacao, notas: NotasContadas | null) {
     const regra = (etapa: EtapaConciliacao, qual: string, id?: number | null, nome?: string | null) =>
         fez(etapa) && id ? [nome ?? `A regra de ${qual} foi excluída`] : [];
 
-    const fatos: Array<{ nome: string; ditos: ReactNode[] }> = [
+    return [
         { nome: "Etapas", ditos: porExtenso ? [porExtenso[0].toUpperCase() + porExtenso.slice(1)] : [] },
         ...LADOS.map((l) => ({ nome: NOMES_DOS_LADOS[l], ditos: [...descreverBases(job.bases?.[l] ?? []), ...semNome(job, l)] })),
         {
@@ -85,7 +76,6 @@ function fatosDe(job: JobConciliacao, notas: NotasContadas | null) {
         { nome: "Grupos", ditos: notas ? contagem(notas, fez("conciliacao")) : [] },
         { nome: "Criada", ditos: [data(job.created_at)].filter(Boolean) },
     ];
-    return fatos.filter(({ ditos }) => ditos.length > 0);
 }
 
 /** "77 com contábil maior, 1.585 conciliadas", na ordem das situações; sem comparação, os grupos de cada base. */

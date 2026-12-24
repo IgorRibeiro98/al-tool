@@ -2,7 +2,7 @@ import { Toaster as AppToaster } from "@/components/ui/toaster";
 import { Toaster as SonnerToaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, Outlet, useLocation, useNavigate, useParams, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, useLocation, useNavigate, useParams, Navigate } from "react-router-dom";
 import { lazy, Suspense, useEffect } from 'react';
 import { CarregandoPagina, Layout } from "@/components/Layout";
 import { useLicenca } from "@/hooks/useLicenca";
@@ -18,21 +18,14 @@ const Conciliacoes = lazy(() => import("./pages/conciliacoes/Conciliacoes"));
 const NovaConciliacao = lazy(() => import("./pages/conciliacoes/NovaConciliacao"));
 const Resultado = lazy(() => import("./pages/resultado/Resultado"));
 const Atribuicoes = lazy(() => import("./pages/atribuicoes/Atribuicoes"));
-const NewAtribuicao = lazy(() => import("./pages/NewAtribuicao"));
-const AtribuicaoDetails = lazy(() => import("./pages/AtribuicaoDetails"));
+const NovaAtribuicao = lazy(() => import("./pages/atribuicoes/NovaAtribuicao"));
+const ResultadoAtribuicao = lazy(() => import("./pages/atribuicoes/ResultadoAtribuicao"));
 const Regras = lazy(() => import("./pages/regras/Regras"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const LicenseActivate = lazy(() => import("./pages/LicenseActivate"));
 const LicenseBlocked = lazy(() => import("./pages/LicenseBlocked"));
 
 const queryClient = novoQueryClient();
-
-/** A margem que as telas de antes do redesign esperam. Cada rota sai daqui quando a tela dela for reescrita. */
-const MargemDasTelasAntigas = () => (
-    <div className="p-6">
-        <Outlet />
-    </div>
-);
 
 /** `/configs/...`, onde ficavam as telas de cada tipo de regra. */
 function EnderecoAntigo({ tipo }: { tipo: Tipo }) {
@@ -90,6 +83,8 @@ export const Rotas = () => (
                 <Route path="bases/new" element={<ImportarBases />} />
                 <Route path="bases/:id" element={<UmaBase />} />
                 <Route path="atribuicoes" element={<Atribuicoes />} />
+                <Route path="atribuicoes/new" element={<NovaAtribuicao />} />
+                <Route path="atribuicoes/:id" element={<ResultadoAtribuicao />} />
                 {/* Uma rota só: de uma regra à outra, a lista continua na tela, onde estava. */}
                 <Route path="regras/:tipo?/:id?" element={<Regras />} />
                 {TIPOS.map((tipo) => (
@@ -97,10 +92,6 @@ export const Rotas = () => (
                 ))}
                 {/* A chave de um lado e o par tinham cada um a sua tela. */}
                 <Route path="configs/keys" element={<Navigate replace to={enderecoDaRegra("chaves")} />} />
-                <Route element={<MargemDasTelasAntigas />}>
-                    <Route path="atribuicoes/new" element={<NewAtribuicao />} />
-                    <Route path="atribuicoes/:id" element={<AtribuicaoDetails />} />
-                </Route>
             </Route>
             <Route path="license/activate" element={<LicenseActivate />} />
             <Route path="license/blocked" element={<LicenseBlocked />} />

@@ -92,7 +92,7 @@ def _avisos_da_leitura(lido: ResultadoIngestao) -> list[Aviso]:
     return avisos
 
 
-def _numeros(
+def numeros_das_celulas(
     con: duckdb.DuckDBPyConnection, tabela: str, colunas: list[str], linhas: list[dict[str, Any]]
 ) -> dict[str, list[float | None]]:
     """{coluna: o número de cada linha}, só das que têm algum, lidos como ao conciliar."""
@@ -253,7 +253,7 @@ class BasesService:
                     cur = con.execute(f'SELECT * FROM "{table}" LIMIT {int(limit)}')
                     columns = [d[0] for d in cur.description]
                     rows = [dict(zip(columns, rec)) for rec in cur.fetchall()]
-                    numeros = _numeros(con, table, columns, rows)
+                    numeros = numeros_das_celulas(con, table, columns, rows)
             except duckdb.CatalogException:
                 sumida = table  # excluída ou reimportada depois da consulta acima: relê
                 continue

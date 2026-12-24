@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from pathlib import Path
@@ -590,3 +591,87 @@ def test_excluida_enquanto_a_planilha_esperava_a_vez(c: Copias) -> None:
     c.svc.export(run)
     c.svc.delete(run)
     assert not process_pending_once(c.store, "atribuicao_export_jobs", c.svc.process_export)
+
+
+# ------------------------------------------------------------------ a tela do resultado
+
+
+def test_a_chave_continua_com_o_nome_que_tinha_quando_rodou(c: Copias) -> None:
+    run = c.copiar("cfop")
+    outra = c.criar("cfop")
+    assert [k["nome"] for k in c.svc.get_run(run)["keys"]] == ["p"]
+    c.keys.update_pair(c.par["id"], {"nome": "Pela nota"})
+    assert [k["nome"] for k in c.svc.get_run(run)["keys"]] == ["p"]
+    assert [k["nome"] for k in c.svc.get_run(outra)["keys"]] == ["Pela nota"]  # ainda vai rodar
+    c.svc.delete(outra)
+    c.keys.delete_pair(c.par["id"])
+    assert [k["nome"] for k in c.svc.get_run(run)["keys"]] == ["p"]
+
+
+def test_atribuicao_antiga_usa_o_nome_de_hoje_da_chave(c: Copias) -> None:
+    run = c.copiar("cfop")
+    c.sem_fotografia()
+    assert [k["nome"] for k in c.svc.get_run(run)["keys"]] == ["p"]
+    c.keys.delete_pair(c.par["id"])
+    assert [k["nome"] for k in c.svc.get_run(run)["keys"]] == [None]
+
+
+def _de_valores(c: Copias) -> int:
+    """Uma fiscal com dinheiro escrito à brasileira, copiada para a contábil."""
+    c.fiscal = c.base("FISCAL", [["Nota", "Total", "CFOP"], ["0001", "1.234,50", "1101"],
+                                 ["2", "20", "50%_"], ["3", "s/ valor", "1556"]], nome="Livro B")
+    with c.store.tx() as con:
+        con.execute("UPDATE base_columns SET is_monetary=1 WHERE base_id=? AND sqlite_name='total'",
+                    (c.fiscal,))
+    return c.copiar("total", "cfop")
+
+
+def test_o_resultado_diz_o_que_e_dinheiro_e_o_numero_de_cada_celula(c: Copias) -> None:
+    run = _de_valores(c)
+    r = c.svc.results(run)
+    assert r["monetarias"] == ["total"]
+    assert r["numeros"]["total"] == [1234.5, 20.0, None]
+    c.bases.delete_base(c.fiscal)
+    assert c.svc.results(run)["monetarias"] == ["total"]
+
+
+@pytest.mark.parametrize(("busca", "linhas"), [
+    ("1.234,50", [0]), ("1234,5", [0]),  # o valor, como quer que se escreva
+    ("1556", [2]), ("0001", [0]),  # a chave guarda "1", sem os zeros
+    ("%", [1]), ("_", [1]), ("0%_", [1]),  # não são curingas
+    ("PELA nota", [0, 1, 2]), ("CHAVE_1", []),  # o nome da chave, e não o do app
+    ("s/ VALOR", [2]), ("nada disso", []), ("  ", [0, 1, 2]),
+])
+def test_a_busca_acha_o_que_a_tela_mostra(c: Copias, busca: str, linhas: list[int]) -> None:
+    c.keys.update_pair(c.par["id"], {"nome": "Pela Nota"})
+    run = _de_valores(c)
+    r = c.svc.results(run, search=busca)
+    assert [x["dest_row_id"] for x in r["data"]] == linhas
+    assert r["total"] == len(linhas)
+
+
+def test_a_busca_por_numero_acha_a_linha_como_a_tela_a_conta(c: Copias) -> None:
+    """A tela conta da linha 1. Só o número inteiro: "1" não traz a 10, a 11…"""
+    muitas = [["Nota", "Cor"], *([f"N{x}", "azul"] for x in "abcdefghijkl")]
+    c.fiscal, c.contabil = c.base("FISCAL", muitas), c.base("CONTABIL", muitas)
+    run = c.copiar("cor")
+    assert [x["dest_row_id"] for x in c.svc.results(run, search="1")["data"]] == [0]
+    assert [x["dest_row_id"] for x in c.svc.results(run, search="12")["data"]] == [11]
+
+
+def test_copia_nao_muda_conciliacao_feita_e_reler_traz_o_arquivo_de_volta(c: Copias) -> None:
+    """O que a tela de nova atribuição promete antes de gravar na base."""
+    antes = c.bases.preview(c.contabil)
+    foto = {"base_a": {"tabela": c.store.query_one(
+        "SELECT tabela_sqlite t FROM bases WHERE id=?", (c.contabil,))["t"]}, "base_b": None}
+    with c.store.tx() as con:
+        con.execute("INSERT INTO jobs_conciliacao (nome, status, fotografia) VALUES ('x','DONE',?)",
+                    (json.dumps(foto),))
+    c.copiar("cfop")
+    assert c.bases.preview(c.contabil)["rows"] != antes["rows"]
+    with c.data.ler() as con:
+        colunas = [d[0] for d in con.execute(
+            f'SELECT * FROM "{foto["base_a"]["tabela"]}" LIMIT 0').description]
+    assert colunas == antes["columns"]
+    c.ingerir(c.contabil)
+    assert c.bases.preview(c.contabil)["rows"] == antes["rows"]

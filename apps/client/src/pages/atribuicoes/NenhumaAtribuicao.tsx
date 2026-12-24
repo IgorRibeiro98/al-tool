@@ -7,6 +7,7 @@ import { useImportar } from "@/hooks/useImportar";
 import { BASE_DO_LADO, LADOS, ladoDaBase, linhasDaBase, nomeDaBase, TIPO_DO_LADO, type Lado } from "@/lib/bases";
 import { cn } from "@/lib/utils";
 import { LadoDaConta } from "../conciliacoes/LadoDaConta";
+import { DA_LISTA } from "./textos";
 
 export const PARA_QUE_SERVE =
     "Uma atribuição acha o par de cada linha pela chave e copia para ela as colunas que só a outra base tem, como o CFOP.";
@@ -35,7 +36,7 @@ export function NenhumaAtribuicao({ bases }: { bases: Base[] }) {
                     <h2 className={NOME}>{falta ? `Falta uma ${BASE_DO_LADO[falta]}` : "Nenhuma atribuição ainda"}</h2>
                     <p className="mt-0.5 leading-5 text-muted-foreground">{PARA_QUE_SERVE}</p>
                     {!falta && (
-                        <Link to="/atribuicoes/new" className={cn(ELO, "mt-1 inline-flex min-h-7 items-center")}>
+                        <Link to="/atribuicoes/new" state={DA_LISTA} className={cn(ELO, "mt-1 inline-flex min-h-7 items-center")}>
                             Nova atribuição
                         </Link>
                     )}

@@ -11,7 +11,7 @@ type Opcao = { valor: string; texto: string };
 const tituloDa = (c: BaseColumn) => c.excel_name?.trim() || c.sqlite_name;
 
 /** As de mesmo título dizem em que coluna da planilha cada uma está. */
-function opcoesDeColuna(colunas: BaseColumn[]): Opcao[] {
+export function opcoesDeColuna(colunas: BaseColumn[]): Opcao[] {
     const vezes = new Map<string, number>();
     for (const c of colunas) vezes.set(tituloDa(c), (vezes.get(tituloDa(c)) ?? 0) + 1);
     return colunas.map((c) => {

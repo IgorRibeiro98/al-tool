@@ -273,6 +273,16 @@ it("a tela da conciliação que não rodou também leva a corrigir as regras, e 
     expect(endereco()).toBe("/conciliacoes/5");
 });
 
+it("Nova atribuição leva a criar a chave que falta, e o caminho de volta é para ela", async () => {
+    servidor.listas["/keys-pairs"] = [];
+    const { usuario } = montar("/atribuicoes/new");
+    await usuario.click(await screen.findByRole("link", { name: "Criar chave" }, { timeout: 5_000 }));
+    expect(endereco()).toBe("/regras/chaves/nova");
+    expect(await screen.findByText("A nova atribuição ficou como você deixou.")).toBeInTheDocument();
+    await usuario.click(screen.getByRole("button", { name: "Voltar para a nova atribuição" }));
+    expect(endereco()).toBe("/atribuicoes/new");
+});
+
 it("quem abre Regras sem vir de lá não vê o caminho de volta", async () => {
     await abrir("/regras/estorno/20");
     expect(screen.queryByRole("button", { name: "Voltar para a nova conciliação" })).not.toBeInTheDocument();

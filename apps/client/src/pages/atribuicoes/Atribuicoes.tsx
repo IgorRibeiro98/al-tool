@@ -19,7 +19,7 @@ import { Copias } from "./Copias";
 import { ExcluirAtribuicao } from "./ExcluirAtribuicao";
 import { PARA_QUE_SERVE } from "./NenhumaAtribuicao";
 import { SITUACOES, TODAS } from "./situacoes";
-import { idDoNome } from "./textos";
+import { DA_LISTA, idDoNome } from "./textos";
 import { useAtribuicoes } from "./useAtribuicoes";
 import { useBaixarXlsx } from "./useBaixarXlsx";
 import { useIniciar } from "./useIniciar";
@@ -55,7 +55,7 @@ export default function Atribuicoes() {
             <CabecalhoPagina titulo="Atribuições" apoio="Copiam colunas de uma base para a outra, pela chave.">
                 {!primeiroUso && (
                     <Button asChild className="h-8 px-3">
-                        <Link to="/atribuicoes/new" {...FOCO_DA_LISTA}>
+                        <Link to="/atribuicoes/new" state={DA_LISTA} {...FOCO_DA_LISTA}>
                             Nova atribuição
                         </Link>
                     </Button>
@@ -115,7 +115,7 @@ export default function Atribuicoes() {
             )}
             {avisos && (
                 <PainelLateral titulo="Avisos" aberto={avisos.aberto} aoFechar={() => setAvisos({ ...avisos, aberto: false })}>
-                    <ListaDeAvisos escopo="atribuicao" id={avisos.id} visual="painel" />
+                    <ListaDeAvisos escopo="atribuicao" id={avisos.id} />
                 </PainelLateral>
             )}
             {exclusao && (

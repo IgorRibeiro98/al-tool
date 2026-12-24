@@ -429,6 +429,10 @@ as duas são do mesmo segundo, ou quando a hora da rodada não está guardada (e
 - Uma linha para cada linha do destino que achou par: a linha do destino, a da origem e a chave que
   casou; as colunas copiadas; e as chaves. As outras colunas do destino não entram.
 - Na tela, as copiadas vêm primeiro, depois as chaves e, por fim, as três que dizem de que linha é.
+- A tela conta as linhas a partir da 1, e o XLSX a partir da 0. Ela mostra a chave pelo nome que tinha
+  quando a atribuição rodou.
+- A busca olha o que a tela mostra: o texto das copiadas (nas de dinheiro, também o valor), as chaves,
+  o nome da chave que casou e, para um número inteiro, a linha com exatamente esse número.
 
 ### 3.9 Colunas Reservadas
 

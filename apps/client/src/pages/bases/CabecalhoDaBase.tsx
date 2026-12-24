@@ -47,7 +47,7 @@ export function CabecalhoDaBase({ base, colunas, leitura, aoLer, aoExcluir }: Ca
                 apoio={
                     <>
                         {[NOMES_DOS_LADOS[lado], periodoDaBase(base), linhas != null && quantasLinhas(linhas)].filter(Boolean).join(", ")}.{" "}
-                        {temPlanilha && <EstadoDosDados baseId={base.id} aoAbrir={() => setAberto("avisos")} />}
+                        {temPlanilha && <EstadoDosDados id={base.id} aoAbrir={() => setAberto("avisos")} />}
                     </>
                 }
             >
@@ -78,7 +78,7 @@ export function CabecalhoDaBase({ base, colunas, leitura, aoLer, aoExcluir }: Ca
             </CabecalhoPagina>
 
             <PainelLateral titulo="Avisos" {...painel("avisos")}>
-                <ListaDeAvisos escopo="base" id={base.id} visual="painel" />
+                <ListaDeAvisos escopo="base" id={base.id} />
             </PainelLateral>
             <DialogoRenomear base={base} {...painel("renomear")} />
             <PainelArquivo base={base} colunas={colunas} {...painel("arquivo")} />

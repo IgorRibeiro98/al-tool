@@ -19,6 +19,22 @@ const comoNoExcel = (texto: string) =>
 
 export const ehDinheiro = (coluna: BaseColumn) => Number(coluna.is_monetary) === 1;
 
+/** O texto de cada linha de uma coluna. `numeros`: o de cada uma, se há algum. */
+export function celulasDe(brutas: string[], numeros: Array<number | null> | undefined, dinheiro: boolean) {
+    const cheias = brutas.filter((texto) => texto.trim()).length;
+    const lidas = numeros?.filter((n) => n != null) ?? [];
+    const quaseSoNumeros = lidas.length * 2 >= cheias;
+    return {
+        quaseSoNumeros,
+        // Só inteiros pode ser número de nota ou de documento, que se lê como texto.
+        aDireita: !!numeros && (dinheiro || (quaseSoNumeros && lidas.some((n) => !Number.isInteger(n)))),
+        celulas: brutas.map((texto, i) => {
+            const numero = dinheiro ? numeros?.[i] : null;
+            return numero != null ? valor(numero) : comoNoExcel(texto);
+        }),
+    };
+}
+
 /** As colunas da base, na ordem do arquivo. A tabela pode ter outras, de uma escolha anterior: essas não aparecem. */
 export function colunasNaTela(previa: BasePreview, dinheiroEm: (coluna: BaseColumn) => boolean): ColunaNaTela[] {
     return previa.colunas
@@ -26,25 +42,16 @@ export function colunasNaTela(previa: BasePreview, dinheiroEm: (coluna: BaseColu
         .sort((x, y) => x.col_index - y.col_index)
         .map((coluna) => {
             const nome = coluna.sqlite_name;
-            const numeros = previa.numeros[nome];
-            const brutas = previa.rows.map((linha) => linha[nome] ?? "");
-            const cheias = brutas.filter((texto) => texto.trim()).length;
-            const lidas = numeros?.filter((n) => n != null) ?? [];
-            const quaseSoNumeros = lidas.length * 2 >= cheias;
             const dinheiro = dinheiroEm(coluna);
+            const { quaseSoNumeros, ...naTela } = celulasDe(previa.rows.map((linha) => linha[nome] ?? ""), previa.numeros[nome], dinheiro);
             return {
                 nome,
                 titulo: coluna.excel_name || nome,
                 coluna,
                 dinheiro,
-                // Só inteiros pode ser número de nota ou de documento, que se lê como texto.
-                aDireita: !!numeros && (dinheiro || (quaseSoNumeros && lidas.some((n) => !Number.isInteger(n)))),
+                ...naTela,
                 // Sem nada à vista não dá para saber, então oferece.
                 podeCopiar: dinheiro || quaseSoNumeros,
-                celulas: brutas.map((texto, i) => {
-                    const numero = dinheiro ? numeros?.[i] : null;
-                    return numero != null ? valor(numero) : comoNoExcel(texto);
-                }),
             };
         });
 }

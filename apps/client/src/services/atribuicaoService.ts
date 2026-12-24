@@ -50,12 +50,24 @@ export type AtribuicaoRun = {
         keys_pair_id: number;
         key_identifier: string;
         ordem: number;
-        keys_pair?: { nome?: string | null } | null;
+        /** O que tinha quando rodou ou, antes disso, o de hoje. Nulo se a chave foi excluída e ele não ficou guardado. */
+        nome: string | null;
     }>;
 };
 
 /** `porSituacao`: quantas há em cada `status`, sem contar o filtro. */
 export type PaginaDeAtribuicoes = PaginatedResult<AtribuicaoRun> & { porSituacao: Partial<Record<AtribuicaoRun['status'], number>> };
+
+/** Uma página do resultado. Sem `colunas`, a tabela dele não existe mais. */
+export type ResultadoDaAtribuicao = PaginatedResult<Record<string, string | number | null>> & {
+    columns: string[];
+    /** Na ordem em que se mostram. `linha`: a do destino, a da origem e a chave que casou. */
+    colunas: Array<{ nome: string; titulo: string; tipo: 'copiada' | 'chave' | 'linha' }>;
+    /** Das copiadas, as que são dinheiro. */
+    monetarias: string[];
+    /** Das copiadas com algum: o número de cada linha, lido como ao conciliar. */
+    numeros: Record<string, Array<number | null>>;
+};
 
 /** Já iniciada e ainda não terminou (na fila ou executando). */
 export const isRunActive = (status?: string) => status === 'PENDING' || status === 'RUNNING';
@@ -75,7 +87,7 @@ export function createRun(data: {
     updateOriginalBase?: boolean;
     keysPairs: Array<{ keysPairId: number; keyIdentifier?: string; ordem?: number }>;
 }) {
-    return api.post('/atribuicoes/runs', data);
+    return api.post<AtribuicaoRun>('/atribuicoes/runs', data);
 }
 
 export function getRun(id: number) {
@@ -89,7 +101,7 @@ export function startRun(id: number) {
 export function getResults(id: number, page = 1, pageSize = 50, search?: string) {
     const params: { page: number; pageSize: number; search?: string } = { page, pageSize };
     if (search) params.search = search;
-    return api.get(`/atribuicoes/runs/${id}/results`, { params });
+    return api.get<ResultadoDaAtribuicao>(`/atribuicoes/runs/${id}/results`, { params });
 }
 
 

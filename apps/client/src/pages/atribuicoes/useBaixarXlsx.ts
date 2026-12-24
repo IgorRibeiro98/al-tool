@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { explicarFalha } from "@/hooks/useNotas";
 import { isExportStatusActive, isExportStatusDone } from "@/lib/conciliacaoStatus";
 import { downloadFromResponse } from "@/lib/download";
-import { downloadExportFile, getExportStatus, getRun } from "@/services/atribuicaoService";
+import { downloadExportFile, getExportStatus, getRun, type AtribuicaoRun } from "@/services/atribuicaoService";
 
 const INTERVALO_MS = 2000;
 const NAO_BAIXOU = "Não foi possível baixar o XLSX";
@@ -78,3 +78,7 @@ export function useBaixarXlsx(atualizar: () => Promise<unknown>) {
 
     return { baixar, andamento: (id: number) => andamentos[id], falha: (id: number) => falhas[id] };
 }
+
+/** O que está sendo feito com o XLSX dela, daqui ou de outra janela. */
+export const gerandoXlsx = (run: AtribuicaoRun, xlsx: ReturnType<typeof useBaixarXlsx>) =>
+    xlsx.andamento(run.id) ?? (isExportStatusActive(run.export_status) ? "Gerando o XLSX" : undefined);

@@ -57,6 +57,7 @@ const NaoAbriu = ({ erro, aoTentar }: { erro: unknown; aoTentar: () => void }) =
 const VOLTAS = {
     regra: ["Salve a chave e volte para escolher na regra.", "Voltar para a regra"],
     nova: ["A nova conciliação ficou como você deixou.", "Voltar para a nova conciliação"],
+    atribuicao: ["A nova atribuição ficou como você deixou.", "Voltar para a nova atribuição"],
     rodada: ["A conciliação ainda não rodou.", "Voltar para a conciliação"],
     lista: ["A conciliação que não rodou continua na lista.", "Voltar para Conciliações"],
 };

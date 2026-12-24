@@ -1,7 +1,10 @@
 """A fotografia de uma atribuição: as bases e os títulos das colunas copiadas, como eram.
 
     {"quando": "2026-12-24 12:00:00", "origem": base | None, "destino": base | None,
-     "titulos": {coluna: título na planilha de origem}, "leituras": {"origem": 2, "destino": 1}}
+     "titulos": {coluna: título na planilha de origem}, "leituras": {"origem": 2, "destino": 1},
+     "monetarias": [as copiadas que são dinheiro numa das bases], "chaves": {id do par: nome}}
+
+`monetarias` e `chaves` faltam nas mais antigas, e `chaves` também na que não rodou: vale o de hoje.
 
 `leituras` é `bases.leituras`, que só `BasesService._ler` muda, junto com a tabela e as colunas:
 outro número é outra leitura. A tirada depois da rodada (`tirar_depois`) não o tem, e compara a hora.
@@ -29,7 +32,8 @@ def tirar(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, Any]:
     agora = store.query_one("SELECT datetime('now') t")
     leituras = _leituras(store, {run[f"base_{lado}_id"] for lado in LADOS})
     return {"quando": agora["t"], **_lados(store, run),  # type: ignore[index]
-            "titulos": _titulos(store, run),
+            "titulos": _titulos(store, run), "monetarias": _monetarias(store, run),
+            "chaves": _nomes_das_chaves(store, run),
             "leituras": {lado: leituras[run[f"base_{lado}_id"]]["leituras"] for lado in LADOS
                          if run[f"base_{lado}_id"] in leituras}}
 
@@ -37,12 +41,12 @@ def tirar(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, Any]:
 def tirar_depois(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, Any]:
     """Para a que é de antes de haver fotografia: só o que ainda é certo."""
     foto = {**tirar(store, run), "quando": _hora_da_rodada(store, run)}
-    del foto["leituras"]  # são as de hoje, e não as da rodada
+    del foto["leituras"], foto["chaves"]  # são as de hoje, e não as da rodada
     if foto["quando"] is None:
         foto["entre"] = [run["created_at"], run["updated_at"]]
     # Sem saber a hora, título e contagem só valem se a base não foi lida desde a criação.
     if run["status"] == "DONE" and relida(store, run["base_origem_id"], run["created_at"]):
-        foto["titulos"] = {}
+        foto["titulos"], foto["monetarias"] = {}, []
         if foto["origem"]:
             foto["origem"]["linhas"] = None
     return foto
@@ -91,6 +95,24 @@ def relida(store: MetadataStore, base_id: object, desde: str) -> bool:
         (base_id, desde)) is not None
 
 
+def da_rodada(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, Any]:
+    """A guardada ou, se é de antes de haver fotografia, o que ainda é certo."""
+    guardada = run["fotografia"]
+    return json.loads(guardada) if guardada else tirar_depois(store, run)
+
+
+def nomes_das_chaves(store: MetadataStore, run: Mapping[str, Any]) -> dict[int, str]:
+    """{id do par: nome}. Os da rodada, se já rodou: a chave pode mudar de nome ou ser excluída."""
+    foto = json.loads(run["fotografia"] or "{}").get("chaves", {}) if run["status"] == "DONE" else {}
+    return {int(i): n for i, n in {**_nomes_das_chaves(store, run), **foto}.items()}
+
+
+def monetarias(store: MetadataStore, run: Mapping[str, Any]) -> list[str]:
+    """As copiadas que são dinheiro, na ordem em que foram escolhidas."""
+    foto = da_rodada(store, run)
+    return list(foto["monetarias"] if "monetarias" in foto else _monetarias(store, run))
+
+
 def descrever(store: MetadataStore, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Cada atribuição com `base_origem`, `base_destino` e `colunas`, sem consultar o DuckDB.
 
@@ -107,8 +129,8 @@ def _descrever(
     store: MetadataStore, run: dict[str, Any], hoje: dict[int, dict[str, Any]],
     leituras: dict[int, dict[str, Any]],
 ) -> dict[str, Any]:
-    guardada = run.pop("fotografia", None)
-    foto = json.loads(guardada) if guardada else tirar_depois(store, run)
+    foto = da_rodada(store, run)
+    del run["fotografia"]
     rodou = run["status"] == "DONE"
     for lado in LADOS:
         base_id = run[f"base_{lado}_id"]
@@ -162,3 +184,16 @@ def _titulos(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, str]:
                 "SELECT sqlite_name, excel_name FROM base_columns WHERE base_id=?",
                 (run["base_origem_id"],))
             if r["sqlite_name"] in escolhidas and (titulo := str(r["excel_name"] or "").strip())}
+
+
+def _monetarias(store: MetadataStore, run: Mapping[str, Any]) -> list[str]:
+    dinheiro = {r["sqlite_name"] for r in store.query_all(
+        "SELECT sqlite_name FROM base_columns WHERE base_id IN (?, ?) AND is_monetary = 1",
+        (run["base_origem_id"], run["base_destino_id"]))}
+    return [c for c in _escolhidas(run) if c in dinheiro]
+
+
+def _nomes_das_chaves(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, str]:
+    return {str(r["id"]): r["nome"] for r in store.query_all(
+        "SELECT p.id, p.nome FROM keys_pairs p JOIN atribuicao_run_keys k ON k.keys_pair_id = p.id "
+        "WHERE k.atribuicao_run_id = ?", (run["id"],))}

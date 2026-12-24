@@ -13,7 +13,8 @@ type CampoDeEscolhaProps = {
     rotuloNaEspinha?: boolean;
     /** "": nenhum. */
     valor: string;
-    opcoes: Array<{ valor: string; texto: string; detalhe?: ReactNode }>;
+    /** `desabilitada`: aparece, com o motivo no `detalhe`, mas não dá para escolher. */
+    opcoes: Array<{ valor: string; texto: string; detalhe?: ReactNode; desabilitada?: boolean }>;
     aoEscolher: (valor: string) => void;
     /** O texto da opção de ficar sem, se ela existe. */
     nenhum?: string;
@@ -87,7 +88,13 @@ export function CampoDeEscolha(props: CampoDeEscolhaProps) {
                         {usado && nenhum && <SelectItem value={NENHUM}>{nenhum}</SelectItem>}
                         {usado &&
                             opcoes.map((o) => (
-                                <SelectItem key={o.valor} value={chave(o.valor)} detalhe={o.detalhe}>
+                                <SelectItem
+                                    key={o.valor}
+                                    value={chave(o.valor)}
+                                    detalhe={o.detalhe}
+                                    disabled={o.desabilitada}
+                                    className="data-[disabled]:opacity-70"
+                                >
                                     {o.texto}
                                 </SelectItem>
                             ))}

@@ -15,17 +15,19 @@ import type { PaginaDeNotas } from "@/services/notasService";
 const ESPERA_MS = 300;
 
 type BuscaNotasProps = {
+    /** O nome do campo. */
+    nome?: string;
     refCampo: RefObject<HTMLInputElement>;
     /** A busca que está valendo, sem espaço nas pontas. */
     busca: string;
     aoBuscar: (texto: string) => void;
-    opcoes: PaginaDeNotas["searchColumns"];
+    opcoes?: PaginaDeNotas["searchColumns"];
     onde?: string;
-    aoMudarOnde: (id: string) => void;
+    aoMudarOnde?: (id: string) => void;
 };
 
 /** O campo de busca, com a escolha de onde buscar dentro dele. `/` traz o foco para cá. */
-export function BuscaNotas({ refCampo, busca, aoBuscar, opcoes, onde, aoMudarOnde }: BuscaNotasProps) {
+export function BuscaNotas({ nome = "Buscar nota", refCampo, busca, aoBuscar, opcoes = [], onde, aoMudarOnde }: BuscaNotasProps) {
     const [texto, setTexto] = useState(busca);
     const [anterior, setAnterior] = useState(busca);
     /** O que este campo mandou buscar e o endereço ainda não mostrou. */
@@ -71,9 +73,9 @@ export function BuscaNotas({ refCampo, busca, aoBuscar, opcoes, onde, aoMudarOnd
             <input
                 ref={refCampo}
                 type="search"
-                aria-label="Buscar nota"
+                aria-label={nome}
                 aria-keyshortcuts="/"
-                placeholder="Buscar nota"
+                placeholder={nome}
                 autoComplete="off"
                 spellCheck={false}
                 value={texto}
@@ -130,7 +132,7 @@ export function BuscaNotas({ refCampo, busca, aoBuscar, opcoes, onde, aoMudarOnd
                             value={onde}
                             onValueChange={(id) => {
                                 escolheu.current = true;
-                                aoMudarOnde(id);
+                                aoMudarOnde?.(id);
                             }}
                         >
                             {opcoes.map(({ id, label }) => (

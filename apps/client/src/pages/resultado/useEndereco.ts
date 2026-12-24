@@ -1,4 +1,4 @@
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 
 /** `s` filtro, `q` busca, `c` onde buscar, `o` ordem, `p` página, `l` lado (só em rodada que não comparou as bases). */
 type Parametro = "s" | "q" | "c" | "o" | "p" | "l";
@@ -6,6 +6,7 @@ type Parametro = "s" | "q" | "c" | "o" | "p" | "l";
 /** O que a tela mostra fica no endereço, para Voltar funcionar. */
 export function useEndereco() {
     const [params, setParams] = useSearchParams();
+    const { state } = useLocation();
     const pagina = params.get("p") ?? "";
     return {
         filtro: params.get("s"),
@@ -25,7 +26,8 @@ export function useEndereco() {
                     }
                     return depois;
                 },
-                { replace: substituir },
+                // O `state` diz de onde a pessoa veio, e continua valendo.
+                { replace: substituir, state },
             );
         },
     };
