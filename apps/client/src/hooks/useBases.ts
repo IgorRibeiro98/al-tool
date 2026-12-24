@@ -43,6 +43,7 @@ export function useBaseColumnsQuery(baseId?: number | null) {
         },
         enabled: Number.isFinite(id) && id > 0,
         staleTime: 60_000,
+        retry,
     });
 }
 

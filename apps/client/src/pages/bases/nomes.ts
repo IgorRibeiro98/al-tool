@@ -1,9 +1,4 @@
-import { BASE_DO_LADO, ladoDaBase, nomeDaBase, periodoDaBase } from "@/lib/bases";
-import { criacaoDosRepetidos } from "@/lib/repetidos";
-
-/** Quando foram importadas as que têm nome, período e lado iguais aos de outra: na tela, nada mais as distingue. */
-export const importacaoDasRepetidas = (bases: Base[]) =>
-    criacaoDosRepetidos(bases.map((b) => ({ id: b.id, nome: [nomeDaBase(b), periodoDaBase(b), b.tipo].join("\n"), created_at: b.created_at })));
+import { BASE_DO_LADO, importacaoDasRepetidas, ladoDaBase, nomeDaBase, periodoDaBase } from "@/lib/bases";
 
 /** Para falar de uma base fora da linha dela: só o nome ou, se ele se repete, com o que for preciso para distingui-la. */
 export function nomesUnicos(bases: Base[]): Map<number, string> {

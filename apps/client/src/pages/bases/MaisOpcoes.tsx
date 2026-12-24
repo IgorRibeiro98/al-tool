@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
+import { Campo } from "@/components/razonete/Campo";
+import { CampoDeEscolha } from "@/components/razonete/CampoDeEscolha";
 import { useBasesQuery } from "@/hooks/useBases";
 import { retry } from "@/hooks/useNotas";
 import { TIPO_DO_LADO } from "@/lib/bases";
 import { letraDaColuna } from "@/lib/colunaDaPlanilha";
 import { fetchBaseSubtypes } from "@/services/baseService";
-import { Campo } from "./Campo";
-import { CampoDeEscolha } from "./CampoDeEscolha";
 import { basesDeFormato, serveDeFormato } from "./formato";
 import type { Escrito, ParaImportar, Problemas } from "./paraImportar";
 

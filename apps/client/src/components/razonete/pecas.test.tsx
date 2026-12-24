@@ -7,6 +7,7 @@ import { FOCO_DA_LISTA } from "@/hooks/useDevolverFoco";
 import { motivo, pendentes, SITUACOES, totalDeNotas } from "@/lib/situacao";
 import { AreaTracejada } from "./AreaTracejada";
 import { CabecalhoPagina } from "./CabecalhoPagina";
+import { CampoDeEscolha } from "./CampoDeEscolha";
 import { DialogoConfirmar } from "./DialogoConfirmar";
 import { MenuAcoes } from "./MenuAcoes";
 import { PainelLateral } from "./PainelLateral";
@@ -83,6 +84,8 @@ it("quem chama escolhe o ícone e o tom do que não apaga nada; sem escolher, é
     rerender(dialogo({ icone: Download, tom: "neutro" }));
     expect(icone()).toHaveClass("lucide-download");
     expect(icone()).not.toHaveClass("text-marca-erro");
+    rerender(dialogo({ icone: null }));
+    expect(icone()).toBeNull();
 });
 
 it("clique duplo confirma uma vez", async () => {
@@ -432,6 +435,30 @@ it("o cabeçalho do T diz quantas colunas cada parte cobre", () => {
     render(<RazoneteCabecalho esquerda="Contábil" direita="Fiscal" vaos={[3, 1, 4]} aria-rowindex={1} />);
     expect(screen.getAllByRole("columnheader").map((c) => c.getAttribute("aria-colspan"))).toEqual(["3", "1", "4"]);
     expect(screen.getByRole("row")).toHaveAttribute("aria-rowindex", "1");
+});
+
+it("onde o T é um formulário, ele não é lido como tabela", () => {
+    render(
+        <>
+            <RazoneteCabecalho semTabela esquerda="Contábil" direita="Fiscal" />
+            <RazoneteLinha semTabela esquerda="Razão 223" centro="Base da regra" direita="" />
+        </>,
+    );
+    for (const papel of ["row", "cell", "columnheader"]) expect(screen.queryByRole(papel)).not.toBeInTheDocument();
+    expect(screen.getByText("Base da regra")).toBeInTheDocument();
+});
+
+it("num formulário, as opções que chegam depois do valor não apagam a escolha", () => {
+    const aoEscolher = vi.fn();
+    const campo = (opcoes: Array<{ valor: string; texto: string }>) => (
+        <form>
+            <CampoDeEscolha rotulo="Coluna" valor="valor" sumiu="valor" opcoes={opcoes} aoEscolher={aoEscolher} />
+        </form>
+    );
+    const { rerender } = render(campo([]));
+    rerender(campo([{ valor: "valor", texto: "Valor" }]));
+    expect(screen.getByRole("combobox", { name: "Coluna" })).toHaveTextContent("Valor");
+    expect(aoEscolher).not.toHaveBeenCalled();
 });
 
 it("o cabeçalho da página traz o título e as ações", () => {

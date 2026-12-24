@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, dialog } from 'electron';
 import path from 'path';
 import http from 'http';
 import fs from 'fs';
@@ -40,6 +40,20 @@ function createWindow(url: string) {
         width: DEFAULT_WINDOW_WIDTH,
         height: DEFAULT_WINDOW_HEIGHT,
         webPreferences: { nodeIntegration: false, contextIsolation: true },
+    });
+    // A página segura o fechamento quando há mudança não salva. O Electron não pergunta nada: sem isto, a janela
+    // só não fecharia, sem dizer por quê.
+    win.webContents.on('will-prevent-unload', (event) => {
+        const escolha = dialog.showMessageBoxSync(win, {
+            type: 'question',
+            message: 'Sair sem salvar?',
+            detail: 'O que você mudou aqui não foi salvo e vai se perder.',
+            buttons: ['Continuar editando', 'Descartar'],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+        });
+        if (escolha === 1) event.preventDefault();
     });
     // Em dev, limpa o cache HTTP antes de carregar: garante que um `client:build` novo
     // apareça imediatamente, sem index.html/JS antigos servidos do cache do Chromium.

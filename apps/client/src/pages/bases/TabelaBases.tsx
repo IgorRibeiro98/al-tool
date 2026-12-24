@@ -4,6 +4,7 @@ import { ELO } from "@/components/razonete/estilo";
 import { RazoneteCabecalho, RazoneteLinha } from "@/components/razonete/Razonete";
 import { useLerBase } from "@/hooks/useLerBase";
 import { useLeituraAutomatica } from "@/hooks/usePreferencias";
+import { importacaoDasRepetidas } from "@/lib/bases";
 import { cn } from "@/lib/utils";
 import { agruparPorPeriodo } from "./agrupar";
 import { CelulaBase } from "./CelulaBase";
@@ -11,7 +12,7 @@ import { COLUNAS } from "./colunas";
 import { ExcluirBase } from "./ExcluirBase";
 import { leituraDe } from "./leitura";
 import { LinhaDoPeriodo } from "./LinhaDoPeriodo";
-import { importacaoDasRepetidas, nomesUnicos } from "./nomes";
+import { nomesUnicos } from "./nomes";
 import { RelerBase } from "./RelerBase";
 
 type TabelaBasesProps = {

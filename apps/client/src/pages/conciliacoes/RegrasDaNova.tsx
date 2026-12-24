@@ -5,6 +5,8 @@ import { ELO } from "@/components/razonete/estilo";
 import { Opcao } from "@/components/razonete/Opcao";
 import { ETAPAS } from "@/lib/etapas";
 import { cn } from "@/lib/utils";
+import { enderecoDaRegra } from "../regras/tipos";
+import { DE_NOVA_CONCILIACAO } from "../regras/volta";
 import { ativas, nomeDaRegra, type Escolha, type Regras } from "./escolhaInicial";
 import { EscolhaDeRegra } from "./EscolhaDeRegra";
 import { Problema } from "./Problema";
@@ -46,7 +48,7 @@ export function RegrasDaNova({ regras, escolha, aoMudar, problemas }: RegrasDaNo
                                     <span id={`${doPasso}-motivo`}>
                                         {regras[etapa].length > 0 ? `Nenhuma regra de ${regra} está ativa.` : `Ainda não há regra de ${regra}.`}
                                     </span>{" "}
-                                    <Link to={`/configs/${etapa}/new`} className={cn(ELO, "inline-flex min-h-7 items-center")}>
+                                    <Link to={enderecoDaRegra(etapa, "nova")} state={DE_NOVA_CONCILIACAO} className={cn(ELO, "inline-flex min-h-7 items-center")}>
                                         Criar regra de {regra}
                                     </Link>
                                 </p>
@@ -120,7 +122,7 @@ function Mapeamento({ mapeamentos, escolhido, aoEscolher }: MapeamentoProps) {
                     ) : (
                         <p className="text-[13px] leading-5">
                             Ainda não há mapeamento.{" "}
-                            <Link to="/configs/mapeamento/new" className={cn(ELO, "inline-flex min-h-7 items-center")}>
+                            <Link to={enderecoDaRegra("mapeamento", "nova")} state={DE_NOVA_CONCILIACAO} className={cn(ELO, "inline-flex min-h-7 items-center")}>
                                 Criar mapeamento
                             </Link>
                         </p>

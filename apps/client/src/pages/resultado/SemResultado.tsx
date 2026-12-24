@@ -1,7 +1,8 @@
 import { Loader2 } from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
+import { Falha } from "@/components/razonete/Falha";
 import { Button } from "@/components/ui/button";
 import { erroDaRodada, etapaDaRodada } from "@/lib/conciliacaoStatus";
 
@@ -54,34 +55,6 @@ export function NaoRodou({ job }: { job: JobConciliacao }) {
                 <Link to={`/conciliacoes/new?de=${job.id}`}>Rodar de novo</Link>
             </Button>
         </Corpo>
-    );
-}
-
-/** O pedido falhou, e a conciliação pode estar inteira. */
-export function Falha({ mensagem, aoTentar }: { mensagem?: string; aoTentar: () => void }) {
-    const botao = useRef<HTMLButtonElement>(null);
-    // Entrou no lugar da tabela, e o foco podia estar nela.
-    useEffect(() => {
-        if (document.activeElement === document.body) botao.current?.focus();
-    }, []);
-    return (
-        <div>
-            <p role="alert" className="max-w-[70ch] [overflow-wrap:anywhere]">
-                {mensagem ? `O app respondeu: ${mensagem}` : "O app não respondeu. Veja se ele ainda está aberto e tente de novo."}
-            </p>
-            <Button
-                ref={botao}
-                variant="outline"
-                className="mt-4 h-9 px-3"
-                onClick={(e) => {
-                    // O botão vai sumir: o foco espera o resultado na página.
-                    e.currentTarget.closest("main")?.focus();
-                    aoTentar();
-                }}
-            >
-                Tentar de novo
-            </Button>
-        </div>
     );
 }
 

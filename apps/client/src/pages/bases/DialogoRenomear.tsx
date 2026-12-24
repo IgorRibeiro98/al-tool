@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
+import { Campo } from "@/components/razonete/Campo";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { basesQueryKey } from "@/hooks/useBases";
@@ -8,7 +9,6 @@ import { useDevolverFoco } from "@/hooks/useDevolverFoco";
 import { explicarFalha } from "@/hooks/useNotas";
 import { periodoDaBase } from "@/lib/bases";
 import { patchBase } from "@/services/baseService";
-import { Campo } from "./Campo";
 import { CampoPeriodo } from "./CampoPeriodo";
 
 type DialogoRenomearProps = { base: Base; aberto: boolean; aoFechar: () => void };

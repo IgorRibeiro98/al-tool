@@ -405,9 +405,9 @@ it("sem regra ativa de um tipo, a etapa fica desabilitada, diz por quê e leva a
     expect(etapa("Marcar estornos")).toHaveAccessibleDescription(/Nenhuma regra de estorno está ativa/);
     expect(screen.queryByText("Velha")).not.toBeInTheDocument();
     expect(etapa("Separar notas canceladas")).toHaveAccessibleDescription(/Ainda não há regra de cancelamento/);
-    expect(screen.getByRole("link", { name: "Criar regra de cancelamento" })).toHaveAttribute("href", "/configs/cancelamento/new");
+    expect(screen.getByRole("link", { name: "Criar regra de cancelamento" })).toHaveAttribute("href", "/regras/cancelamento/nova");
     await usuario.click(screen.getByRole("link", { name: "Criar regra de estorno" }));
-    expect(endereco()).toBe("/configs/estorno/new");
+    expect(endereco()).toBe("/regras/estorno/nova");
 });
 
 it("quem volta de criar uma regra encontra as bases marcadas e a regra nova escolhida", async () => {
@@ -744,9 +744,9 @@ it("coluna de mais de uma regra tem um caminho para cada uma, e sai quando nenhu
         within(lado).getAllByRole("link", { name: /Corrigir/ }).map((l) => [l.textContent, l.getAttribute("href")]);
     expect(caminhos(contabil())).toEqual([
         ["Corrigir a regra de conciliação", "/configs/conciliacao/10"],
-        ["Corrigir a regra de estorno", "/configs/estorno/20"],
+        ["Corrigir a regra de estorno", "/regras/estorno/20"],
     ]);
-    expect(caminhos(fiscal())).toEqual([["Corrigir as regras", "/configs/cancelamento/30"]]);
+    expect(caminhos(fiscal())).toEqual([["Corrigir as regras", "/regras/cancelamento/30"]]);
 
     // A de conciliação continua pedindo a coluna.
     await escolher(usuario, "Regra de estorno", "Por valor");

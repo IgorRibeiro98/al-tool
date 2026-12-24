@@ -64,6 +64,8 @@ type RazoneteLinhaProps = LadosDoT &
     AtributosDaLinha & {
         /** Cada parte já traz as suas células, com papel e espaço interno: para telas com várias colunas por lado. */
         dividida?: boolean;
+        /** Como no cabeçalho. */
+        semTabela?: boolean;
     };
 
 /**
@@ -76,14 +78,15 @@ export function RazoneteLinha({
     direita,
     colunas = COLUNAS,
     dividida = false,
+    semTabela = false,
     className,
     ...props
 }: RazoneteLinhaProps) {
-    const papel = dividida ? undefined : "cell";
+    const papel = dividida || semTabela ? undefined : "cell";
     return (
         <div
             {...props}
-            role="row"
+            role={semTabela ? undefined : "row"}
             className={cn(
                 "grid min-h-8 text-sm [&>*]:min-w-0 [&>*]:shadow-[inset_0_-1px_0_hsl(var(--border))]",
                 !dividida && "[&>*]:px-4 [&>*]:py-1.5",

@@ -1,6 +1,8 @@
 import { Link } from "react-router-dom";
 import { ELO } from "@/components/razonete/estilo";
 import { cn } from "@/lib/utils";
+import { enderecoDaRegra } from "../regras/tipos";
+import { DE_NOVA_CONCILIACAO } from "../regras/volta";
 import type { Falta } from "./faltas";
 import { Problema } from "./Problema";
 import { PASSOS } from "./textosDaNova";
@@ -17,7 +19,12 @@ export function ColunasQueFaltam({ id, faltas, className }: { id?: string; falta
                 <p key={f.mensagem}>{f.mensagem}</p>
             ))}
             {pedem.map(({ tipo, id: regraId, regra }) => (
-                <Link key={tipo} to={`/configs/${tipo}/${regraId}`} className={cn(ELO, "mr-4 inline-flex min-h-7 items-center")}>
+                <Link
+                    key={tipo}
+                    to={enderecoDaRegra(tipo, regraId)}
+                    state={DE_NOVA_CONCILIACAO}
+                    className={cn(ELO, "mr-4 inline-flex min-h-7 items-center")}
+                >
                     {pedem.length > 1 ? `Corrigir a regra de ${regra}` : "Corrigir as regras"}
                 </Link>
             ))}

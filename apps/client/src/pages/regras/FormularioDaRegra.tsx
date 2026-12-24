@@ -1,0 +1,147 @@
+import { TriangleAlert } from "lucide-react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
+import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
+import { Campo } from "@/components/razonete/Campo";
+import { DialogoConfirmar } from "@/components/razonete/DialogoConfirmar";
+import { ELO } from "@/components/razonete/estilo";
+import { Opcao } from "@/components/razonete/Opcao";
+import { Button } from "@/components/ui/button";
+import { explicarFalha } from "@/hooks/useNotas";
+import { useSairSemSalvar } from "@/hooks/useSairSemSalvar";
+import { cn } from "@/lib/utils";
+import { NaoExiste } from "./SemRegra";
+import { comGenero, esteTipo, type Gravada } from "./tipos";
+import type { Campos, Formulario, Problema } from "./useFormulario";
+import { nomeDaRegra } from "./useRegras";
+
+type FormularioDaRegraProps<R extends Gravada, C extends Campos> = {
+    form: Formulario<R, C>;
+    /** Na ordem dos campos na tela: o primeiro recebe o foco. O nome vem antes, e já é conferido. */
+    problemas?: Problema<C>[];
+    /** Onde ela é usada. Só para a que já existe. */
+    uso?: string;
+    /** O que acontece com quem a usa, na pergunta de excluir. */
+    aoExcluir: string;
+    children?: ReactNode;
+};
+
+/** O que todo tipo de regra tem: título, Salvar e Excluir sempre à vista, o nome e, embaixo, o que é do tipo. */
+export function FormularioDaRegra<R extends Gravada, C extends Campos>({ form, problemas = [], uso, aoExcluir, children }: FormularioDaRegraProps<R, C>) {
+    const { tipo, id, campos } = form;
+    const [excluindo, setExcluindo] = useState(false);
+    const perguntaAoSair = useSairSemSalvar(form.mudou);
+
+    if (form.sumiu && !form.mudou) return <NaoExiste tipo={tipo} />;
+
+    const existe = id != null && !form.sumiu;
+    const nome = form.regra ? nomeDaRegra(form.regra) : `${comGenero(tipo, "Nov")} ${tipo.oQue}`;
+    return (
+        <>
+            <form
+                noValidate
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    void form.salvar(problemas);
+                }}
+                className="flex min-h-0 flex-1 flex-col text-sm"
+            >
+                <CabecalhoPagina
+                    titulo={nome}
+                    apoio={
+                        <>
+                            <p>{tipo.oQueFaz}</p>
+                            {existe && <p>{uso}</p>}
+                        </>
+                    }
+                >
+                    <div className="flex flex-col items-end">
+                        <div className="flex gap-2.5">
+                            {existe && (
+                                <Button type="button" variant="outline" className="h-9 px-3 font-semibold" onClick={() => setExcluindo(true)}>
+                                    Excluir
+                                </Button>
+                            )}
+                            <Button type="submit" className="h-9 px-3 font-semibold">
+                                Salvar
+                            </Button>
+                        </div>
+                        <p role="status" className="mt-1 min-h-5 text-[13px] leading-5 text-muted-foreground">
+                            {form.situacao}
+                        </p>
+                    </div>
+                </CabecalhoPagina>
+                {form.sumiu && (
+                    <Recado>
+                        {esteTipo(tipo)} foi {comGenero(tipo, "excluíd")} em outra janela. Salvar cria {comGenero(tipo, "outr")} com o que está aqui.
+                    </Recado>
+                )}
+                {form.mudouFora && form.mudou && (
+                    <Recado>
+                        {esteTipo(tipo)} foi {comGenero(tipo, "mudad")} em outra janela depois que você abriu. Salvar troca o que foi mudado lá pelo que está aqui.{" "}
+                        <button type="button" onClick={form.usarGravada} className={cn(ELO, "min-h-7")}>
+                            Descartar minhas mudanças
+                        </button>
+                    </Recado>
+                )}
+                {form.falha && <Recado erro>{form.falha}</Recado>}
+                {/* `relative` prende aqui os campos escondidos do Radix, que são absolutos e esticariam a página. */}
+                <div className="relative min-h-0 flex-1 overflow-y-auto pb-6">
+                    <div className="mb-4 max-w-[340px] px-5">
+                        <Campo {...form.ligar("nome", problemas)} rotulo="Nome" className="mt-0" valor={campos.nome} aoMudar={(nome) => form.mudar({ nome } as Partial<C>)} />
+                    </div>
+                    {children}
+                </div>
+            </form>
+            {existe && <Excluir nome={nome} oQue={tipo.nome} aberto={excluindo} aoFechar={() => setExcluindo(false)} excluir={form.excluir} dito={aoExcluir} />}
+            {perguntaAoSair}
+        </>
+    );
+}
+
+/** O que há a dizer sobre a regra inteira, sempre à vista. */
+const Recado = ({ erro, children }: { erro?: boolean; children: ReactNode }) => (
+    <div role={erro ? "alert" : "status"} className="mx-5 mb-3 flex shrink-0 gap-2 leading-5">
+        <TriangleAlert aria-hidden="true" className={cn("mt-0.5 size-4 shrink-0", erro ? "text-marca-erro" : "text-marca-aviso")} />
+        <p className="min-w-0 max-w-[75ch] [overflow-wrap:anywhere]">{children}</p>
+    </div>
+);
+
+type ExcluirProps = { nome: string; oQue: string; aberto: boolean; aoFechar: () => void; excluir: () => Promise<void>; dito: string };
+
+function Excluir({ nome, oQue, aberto, aoFechar, excluir, dito }: ExcluirProps) {
+    const [falha, setFalha] = useState("");
+    useLayoutEffect(() => {
+        if (aberto) setFalha("");
+    }, [aberto]);
+    return (
+        <DialogoConfirmar
+            aberto={aberto}
+            aoFechar={aoFechar}
+            titulo={`Excluir ${nome}?`}
+            confirmar={`Excluir ${oQue}`}
+            aoConfirmar={async () => {
+                setFalha("");
+                try {
+                    await excluir();
+                } catch (erro) {
+                    setFalha(explicarFalha("Não foi possível excluir", erro));
+                    throw erro;
+                }
+            }}
+        >
+            <p>{dito}</p>
+            {falha && (
+                <p role="alert" className="mt-3 font-semibold [overflow-wrap:anywhere]">
+                    {falha}
+                </p>
+            )}
+        </DialogoConfirmar>
+    );
+}
+
+/** Embaixo do T, nas regras que Nova conciliação oferece. */
+export const RegraAtiva = ({ ativa, aoMudar }: { ativa: boolean; aoMudar: (ativa: boolean) => void }) => (
+    <div className="mx-5 mt-3 max-w-[420px]">
+        <Opcao nome="Regra ativa" detalhe={ativa ? "Aparece em Nova conciliação" : "Não aparece em Nova conciliação"} marcada={ativa} aoMudar={aoMudar} />
+    </div>
+);

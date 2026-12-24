@@ -2,6 +2,7 @@ import * as React from "react";
 import * as SelectPrimitive from "@radix-ui/react-select";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 
+import { contem } from "@/lib/texto";
 import { cn } from "@/lib/utils";
 
 const Select = SelectPrimitive.Root;
@@ -24,7 +25,7 @@ const SelectTrigger = React.forwardRef<
     >
         {children}
         <SelectPrimitive.Icon asChild>
-            <ChevronDown className="h-4 w-4 opacity-50" />
+            <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
         </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
 ));
@@ -59,8 +60,6 @@ const SelectScrollDownButton = React.forwardRef<
 SelectScrollDownButton.displayName = SelectPrimitive.ScrollDownButton.displayName;
 
 type SelectChildProps = { children?: React.ReactNode };
-
-const normalize = (s: unknown) => String(s ?? '').toLowerCase();
 
 const childText = (child: React.ReactNode): string => {
     if (!child) return '';
@@ -102,9 +101,8 @@ const SelectContent = React.forwardRef<
 
     const filteredChildren = React.useMemo(() => {
         if (!comBusca) return children;
-        const q = normalize(query);
-        const serve = (ch: React.ReactNode) =>
-            !q || normalize(childText(React.isValidElement<SelectChildProps>(ch) ? ch.props.children : ch)).includes(q);
+        const q = query.trim();
+        const serve = (ch: React.ReactNode) => !q || contem(childText(React.isValidElement<SelectChildProps>(ch) ? ch.props.children : ch), q);
         // Também sem nada digitado: a primeira letra não pode trocar as `key`, que o `toArray` reescreve.
         return React.Children.toArray(children).map((ch) => {
             if (!React.isValidElement<SelectChildProps>(ch)) return q ? null : ch;

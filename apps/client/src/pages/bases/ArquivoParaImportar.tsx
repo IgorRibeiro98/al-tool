@@ -1,10 +1,10 @@
 import { ChevronRight, FileSpreadsheet, X } from "lucide-react";
 import { memo, useId, useRef } from "react";
+import { Campo } from "@/components/razonete/Campo";
 import { ELO } from "@/components/razonete/estilo";
 import type { Lado } from "@/lib/bases";
 import { chaveDoPeriodo, citaOutroPeriodo, periodoDoNome } from "@/lib/periodo";
 import { cn } from "@/lib/utils";
-import { Campo } from "./Campo";
 import { CampoPeriodo } from "./CampoPeriodo";
 import { MaisOpcoes } from "./MaisOpcoes";
 import { MensagemDaBase } from "./MensagemDaBase";

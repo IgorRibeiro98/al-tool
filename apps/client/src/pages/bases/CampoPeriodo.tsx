@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
+import { Campo, type CampoProps } from "@/components/razonete/Campo";
 import { chaveDoPeriodo, podeVirarPeriodo } from "@/lib/periodo";
-import { Campo, type CampoProps } from "./Campo";
 
 type CampoPeriodoProps = Omit<CampoProps, "rotulo" | "recado" | "aoSair"> & {
     /** Mais o que dizer sob o campo. */

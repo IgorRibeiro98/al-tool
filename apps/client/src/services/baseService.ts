@@ -75,6 +75,10 @@ export function fetchBaseSubtypes() {
     return api.get('/bases/subtypes');
 }
 
+export function getBaseSubtype(id: number) {
+    return api.get(`/bases/subtypes/${id}`);
+}
+
 export function createBaseSubtype(body: { name: string }) {
     return api.post('/bases/subtypes', body);
 }

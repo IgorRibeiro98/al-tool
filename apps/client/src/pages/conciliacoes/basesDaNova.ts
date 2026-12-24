@@ -2,9 +2,11 @@ import {
     falhaDaLeitura,
     lendo,
     linhasDaBase,
+    maisNovaPrimeiro,
     nomeDaBase,
     periodoDaBase,
     porNome,
+    porTipoDePeriodo,
     quantasLinhas,
     RELEITURA_FALHOU,
     releituraFalhou,
@@ -32,22 +34,15 @@ export function impedimento(b: Base): string | null {
     return falhaDaLeitura(b);
 }
 
-type NaOrdem = Pick<Base, "id" | "nome" | "periodo" | "periodoChave">;
-const grupo = (b: NaOrdem) => (b.periodoChave ? 0 : b.periodo?.trim() ? 1 : 2);
-
-/** Do período mais novo ao mais antigo; depois os que não são mês e ano; por fim, as sem período. */
-export function basesDoLado(bases: Base[], lado: Lado): Base[] {
-    return bases
-        .filter((b) => b.tipo === TIPO_DO_LADO[lado])
-        .sort((x, y) => grupo(x) - grupo(y) || (y.periodoChave ?? "").localeCompare(x.periodoChave ?? "") || porNome(x, y) || y.id - x.id);
-}
+/** As do lado, do período mais novo ao mais antigo; depois os que não são mês e ano; por fim, as sem período. */
+export const basesDoLado = (bases: Base[], lado: Lado): Base[] => bases.filter((b) => b.tipo === TIPO_DO_LADO[lado]).sort(maisNovaPrimeiro);
 
 /**
  * Da mais antiga à mais nova, e não na ordem dos cliques: a primeira do pedido dá os títulos das colunas, e as notas
  * do resultado saem nesta ordem.
  */
-export const emOrdemDeEnvio = <T extends NaOrdem>(bases: T[]): T[] =>
-    [...bases].sort((x, y) => grupo(x) - grupo(y) || (x.periodoChave ?? "").localeCompare(y.periodoChave ?? "") || porNome(x, y) || x.id - y.id);
+export const emOrdemDeEnvio = <T extends Pick<Base, "id" | "nome" | "periodo" | "periodoChave">>(bases: T[]): T[] =>
+    [...bases].sort((x, y) => porTipoDePeriodo(x, y) || (x.periodoChave ?? "").localeCompare(y.periodoChave ?? "") || porNome(x, y) || x.id - y.id);
 
 /** O texto está no nome ou no período, sem ligar para acento nem maiúscula. */
 export const achada = (b: Base, texto: string) => contem(`${nomeDaBase(b)} ${b.periodo ?? ""} ${detalheDaBase(b)}`, texto);

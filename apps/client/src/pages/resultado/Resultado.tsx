@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { useParams } from "react-router-dom";
 import { NaBarra } from "@/components/BarraSuperior";
 import { CarregandoPagina } from "@/components/Layout";
+import { Falha } from "@/components/razonete/Falha";
 import { mensagemDoErro, naoExiste, podeExistir, useNotas, useRodada } from "@/hooks/useNotas";
 import { usePainelNota } from "@/hooks/usePreferencias";
 import { LADOS, type Lado } from "@/lib/bases";
@@ -27,7 +28,7 @@ import { FiltrosSituacao } from "./FiltrosSituacao";
 import { colunasNaTela } from "./medidas";
 import { MenuColunas } from "./MenuColunas";
 import { PainelNota } from "./PainelNota";
-import { Falha, NaoAbriu, NaoExiste, NaoRodou, Rodando } from "./SemResultado";
+import { NaoAbriu, NaoExiste, NaoRodou, Rodando } from "./SemResultado";
 import { NomeDoLado, TabelaNotas } from "./TabelaNotas";
 import { TabelaSimples } from "./TabelaSimples";
 import { useEndereco } from "./useEndereco";

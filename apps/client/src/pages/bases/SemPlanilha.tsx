@@ -2,8 +2,8 @@ import { useEffect, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { BarraEmCurso } from "@/components/razonete/BarraEmCurso";
 import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
+import { Falha } from "@/components/razonete/Falha";
 import { Button } from "@/components/ui/button";
-import { Falha } from "../resultado/SemResultado";
 import { LER, LER_DE_NOVO, type Leitura } from "./leitura";
 
 /** O que aparece no lugar da planilha, quando ainda não há ou não vai haver uma. */

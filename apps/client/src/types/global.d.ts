@@ -84,8 +84,18 @@ declare global {
         updated_at?: string | null;
     }
 
+    /** `bases` e `chaves`: quantas têm o nome dele. */
+    interface BaseSubtype {
+        id: number;
+        name: string;
+        bases: number;
+        chaves: number;
+    }
+
+    /** `usos`: quantas conciliações da lista a usam; só vem na lista de regras. */
     interface ConfigCancelamento {
         id: number;
+        usos?: number;
         base_id: number;
         nome?: string | null;
         coluna_indicador: string;
@@ -98,6 +108,7 @@ declare global {
 
     interface ConfigEstorno {
         id: number;
+        usos?: number;
         base_id: number;
         nome?: string | null;
         coluna_a: string;

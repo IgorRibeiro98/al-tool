@@ -22,8 +22,8 @@ type DialogoConfirmarProps = {
     children: ReactNode;
     /** O mesmo verbo do botão que abriu o diálogo. */
     confirmar: string;
-    /** Do botão que confirma. Sem escolher, é a lixeira em vermelho, de quem apaga. */
-    icone?: LucideIcon;
+    /** Do botão que confirma. Sem escolher, é a lixeira em vermelho, de quem apaga. `null`: nenhum. */
+    icone?: LucideIcon | null;
     tom?: "perigo" | "neutro";
     /**
      * O diálogo espera a promessa e fecha quando ela dá certo. Se ela falhar, ele continua aberto para outra
@@ -35,7 +35,7 @@ type DialogoConfirmarProps = {
     digitar?: string;
 };
 
-/** Só para o que não tem volta. O foco começa em Manter. */
+/** Só para o que não tem volta. O foco começa em `manter`. */
 export function DialogoConfirmar(props: DialogoConfirmarProps) {
     const { aberto, aoFechar } = props;
     const [ocupado, setOcupado] = useState(false);
@@ -109,7 +109,7 @@ function Conteudo(props: ConteudoProps) {
                     {manter}
                 </AlertDialogCancel>
                 <Button variant="outline" size="sm" disabled={travado || (!!digitar && texto !== digitar)} onClick={executar}>
-                    <Icone className={ocupado ? "animate-spin" : tom === "perigo" ? "text-marca-erro" : undefined} />
+                    {Icone && <Icone className={ocupado ? "animate-spin" : tom === "perigo" ? "text-marca-erro" : undefined} />}
                     {confirmar}
                 </Button>
             </AlertDialogFooter>

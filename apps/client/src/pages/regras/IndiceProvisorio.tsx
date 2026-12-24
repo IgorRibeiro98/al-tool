@@ -1,14 +1,15 @@
 import { Link } from "react-router-dom";
 import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
+import { enderecoDaRegra } from "./tipos";
 
 const TELAS = [
-    { nome: "Regras de conciliação", para: "/configs/conciliacao" },
-    { nome: "Estorno", para: "/configs/estorno" },
-    { nome: "Cancelamento", para: "/configs/cancelamento" },
-    { nome: "Mapeamento", para: "/configs/mapeamento" },
+    { nome: "Regras de conciliação", para: enderecoDaRegra("conciliacao") },
+    { nome: "Estorno", para: enderecoDaRegra("estorno") },
+    { nome: "Cancelamento", para: enderecoDaRegra("cancelamento") },
+    { nome: "Mapeamento", para: enderecoDaRegra("mapeamento") },
     { nome: "Chaves", para: "/configs/keys" },
-    { nome: "Pares de chaves", para: "/configs/key-pairs" },
-    { nome: "Subtipos", para: "/configs/subtypes" },
+    { nome: "Pares de chaves", para: enderecoDaRegra("chaves") },
+    { nome: "Subtipos", para: enderecoDaRegra("subtipos") },
 ];
 
 /** Leva às telas antigas até a tela nova de Regras ficar pronta. */

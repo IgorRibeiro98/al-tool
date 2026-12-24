@@ -1,8 +1,8 @@
 import { useSearchParams } from "react-router-dom";
 import { CarregandoPagina } from "@/components/Layout";
 import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
+import { Falha } from "@/components/razonete/Falha";
 import { useSoltoFora } from "@/hooks/useSoltoFora";
-import { Falha } from "../resultado/SemResultado";
 import { FormularioDaNova } from "./FormularioDaNova";
 import { useNova } from "./useNova";
 

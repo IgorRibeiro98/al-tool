@@ -1,9 +1,11 @@
-import { useId, type ReactNode, type RefObject } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 export type CampoProps = {
     rotulo: string;
+    /** Na conta em T, o nome já está na espinha: aqui, só o leitor de tela o ouve. */
+    rotuloNaEspinha?: boolean;
     valor: string;
     aoMudar: (texto: string) => void;
     /** Ao lado do rótulo, o formato que se espera. */
@@ -13,7 +15,7 @@ export type CampoProps = {
     recado?: ReactNode;
     erro?: string;
     aoSair?: () => void;
-    refCampo?: RefObject<HTMLInputElement>;
+    refCampo?: Ref<HTMLInputElement>;
     className?: string;
 };
 
@@ -21,26 +23,29 @@ export type CampoProps = {
  * Rótulo, campo e, embaixo, o que há a dizer. São dois elementos soltos: num `flex-wrap` com vários campos, as frases
  * ficam depois de todos, com a largura inteira, e não espremidas sob um campo estreito.
  */
-export function Campo({ rotulo, valor, aoMudar, dica, exemplo, recado, erro, aoSair, refCampo, className }: CampoProps) {
+export function Campo({ rotulo, rotuloNaEspinha, valor, aoMudar, dica, exemplo, recado, erro, aoSair, refCampo, className }: CampoProps) {
     const id = useId();
     const explicado = [dica && `${id}-dica`, recado && `${id}-recado`, erro && `${id}-erro`].filter(Boolean).join(" ");
     return (
         <>
-            <div className={cn("mt-3 min-w-0", className)}>
-                <div className="flex items-baseline justify-between gap-3">
-                    <label htmlFor={id} className="font-semibold leading-5">
-                        {rotulo}
-                    </label>
-                    {dica && (
-                        <span id={`${id}-dica`} className="text-[13px] text-muted-foreground">
-                            {dica}
-                        </span>
-                    )}
-                </div>
+            <div className={cn("min-w-0", !rotuloNaEspinha && "mt-3", className)}>
+                {!rotuloNaEspinha && (
+                    <div className="flex items-baseline justify-between gap-3">
+                        <label htmlFor={id} className="font-semibold leading-5">
+                            {rotulo}
+                        </label>
+                        {dica && (
+                            <span id={`${id}-dica`} className="text-[13px] text-muted-foreground">
+                                {dica}
+                            </span>
+                        )}
+                    </div>
+                )}
                 <Input
                     ref={refCampo}
                     id={id}
-                    className="mt-1.5 h-9 aria-[invalid=true]:border-marca-erro"
+                    aria-label={rotuloNaEspinha ? rotulo : undefined}
+                    className={cn("h-9 aria-[invalid=true]:border-marca-erro", !rotuloNaEspinha && "mt-1.5")}
                     autoComplete="off"
                     required
                     placeholder={exemplo}

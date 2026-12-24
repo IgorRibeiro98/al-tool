@@ -1,7 +1,8 @@
 import api from '@/services/api';
 
+/** Todos: sem dizer quantos, viriam só os 100 primeiros. */
 export function fetchKeysPairs() {
-    return api.get('/keys-pairs');
+    return api.get('/keys-pairs', { params: { pageSize: 1000 } });
 }
 
 export function getKeysPair(id: number) {
