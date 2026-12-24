@@ -11,15 +11,6 @@ export type Column = {
   index?: string;
 };
 
-export type KeyDefinition = {
-  id: number;
-  nome?: string;
-  key_identifier?: string;
-  base_tipo?: string | null;
-  base_subtipo?: string | null;
-  columns?: string[] | string | null;
-};
-
 export type KeyPair = {
   id?: number;
   nome?: string;

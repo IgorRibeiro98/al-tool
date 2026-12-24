@@ -17,15 +17,15 @@ export type Tipo = {
     /** "regra de estorno", como em "Criar regra de estorno". */
     oQue: string;
     feminino: boolean;
+    /** "o estorno", para o tipo que só olha uma das bases. */
+    soUmLado?: string;
     oQueFaz: string;
     /** A mesma chave e os mesmos dados, uma lista de registros, em todas as telas que leem este tipo. */
     chave: string;
     buscar: () => Promise<{ data: unknown }>;
-    /** Onde ficam as telas antigas: `/configs/...`. */
+    /** Onde ficavam as telas antigas: `/configs/...`. */
     antigo: string;
-    /** As telas antigas deste tipo são uma só, sem endereço para cada regra. */
-    umaTela?: boolean;
-    /** Sem formulário, o tipo ainda abre nas telas antigas. Com ele, o endereço antigo leva ao novo. */
+    /** Sem formulário, o tipo ainda abre na tela antiga, uma só para todos. Com ele, o endereço antigo leva ao novo. */
     Formulario?: LazyExoticComponent<FormularioRegra>;
 };
 
@@ -41,6 +41,7 @@ export const TIPOS: Tipo[] = [
         chave: "configsConciliacao",
         buscar: fetchConfigsConciliacao,
         antigo: "conciliacao",
+        Formulario: lazy(() => import("./Conciliacao")),
     },
     {
         id: "estorno",
@@ -48,6 +49,7 @@ export const TIPOS: Tipo[] = [
         nome: "regra",
         oQue: "regra de estorno",
         feminino: true,
+        soUmLado: "o estorno",
         oQueFaz: "Marca os lançamentos que outro documento zera.",
         chave: "configsEstorno",
         buscar: fetchConfigsEstorno,
@@ -60,6 +62,7 @@ export const TIPOS: Tipo[] = [
         nome: "regra",
         oQue: "regra de cancelamento",
         feminino: true,
+        soUmLado: "o cancelamento",
         oQueFaz: "Separa as notas canceladas antes de conciliar.",
         chave: "configsCancelamento",
         buscar: fetchConfigsCancelamento,
@@ -76,6 +79,7 @@ export const TIPOS: Tipo[] = [
         chave: "configsMapeamento",
         buscar: fetchConfigsMapeamento,
         antigo: "mapeamento",
+        Formulario: lazy(() => import("./Mapeamento")),
     },
     {
         id: "chaves",
@@ -87,7 +91,6 @@ export const TIPOS: Tipo[] = [
         chave: "keysPairs",
         buscar: fetchKeysPairs,
         antigo: "key-pairs",
-        umaTela: true,
     },
     {
         id: "subtipos",
@@ -99,7 +102,6 @@ export const TIPOS: Tipo[] = [
         chave: "baseSubtypes",
         buscar: fetchBaseSubtypes,
         antigo: "subtypes",
-        umaTela: true,
         Formulario: lazy(() => import("./Subtipo")),
     },
 ];
@@ -108,13 +110,15 @@ export const oTipo = (id: Tipo["id"]) => TIPOS.find((t) => t.id === id)!;
 
 /** Onde uma regra abre; `nova`, para criar uma; sem `id`, a primeira do tipo. */
 export function enderecoDaRegra(tipo: Tipo | Tipo["id"], id?: number | string): string {
-    const { id: nome, Formulario, antigo, umaTela } = typeof tipo === "string" ? oTipo(tipo) : tipo;
-    if (Formulario) return ["/regras", nome, id].filter((parte) => parte != null).join("/");
-    if (umaTela || id == null) return `/configs/${antigo}`;
-    return `/configs/${antigo}/${id === "nova" ? "new" : id}`;
+    const { id: nome, Formulario, antigo } = typeof tipo === "string" ? oTipo(tipo) : tipo;
+    return Formulario ? ["/regras", nome, id].filter((parte) => parte != null).join("/") : `/configs/${antigo}`;
 }
 
 /** O artigo, o pronome ou o particípio no gênero do tipo: `comGenero(tipo, "Nov")` é "Nova" ou "Novo". */
 export const comGenero = ({ feminino }: Tipo, comeco: string) => `${comeco}${feminino ? "a" : "o"}`;
 /** "Esta regra", "Este subtipo" */
 export const esteTipo = ({ nome, feminino }: Tipo) => `${feminino ? "Esta" : "Este"} ${nome}`;
+/** "desta regra", "deste subtipo" */
+export const deste = ({ nome, feminino }: Tipo) => `${feminino ? "desta" : "deste"} ${nome}`;
+/** "A", para começar a frase com a regra. */
+export const oArtigo = ({ feminino }: Tipo) => (feminino ? "A" : "O");

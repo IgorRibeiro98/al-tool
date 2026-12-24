@@ -289,6 +289,10 @@ A rodada lê a regra de conciliação uma vez, ao começar: o que for salvo depo
   não é excluída sozinha. O que já foi feito continua abrindo.
 - **Onde é usado:** as listas de pares dizem quais regras e atribuições usam cada um; as de regras,
   quantas conciliações da lista foram feitas, ou estão sendo feitas, com cada uma.
+- **Excluir uma regra:** o que já foi feito continua abrindo. A conciliação que espera na fila com ela
+  falha. As feitas antes da fotografia ainda a leem ao exportar: sem a regra de conciliação, não geram
+  mais o ZIP; sem o mapeamento, o Comparativo sai sem os pares dele. As listas dizem quantas são
+  (`usos_sem_copia`).
 - **Colunas ausentes:** ao criar a conciliação, e de novo ao iniciar, o app confere chaves, valor,
   estorno e cancelamento. Se falta alguma coluna, não roda e diz qual e em que base.
 - **Regra excluída:** se a configuração de estorno, cancelamento ou mapeamento escolhida não existe

@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type Ref } from "react";
+import { useId, useState, type ReactNode, type Ref } from "react";
 import { ELO } from "@/components/razonete/estilo";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
@@ -13,7 +13,7 @@ type CampoDeEscolhaProps = {
     rotuloNaEspinha?: boolean;
     /** "": nenhum. */
     valor: string;
-    opcoes: Array<{ valor: string; texto: string }>;
+    opcoes: Array<{ valor: string; texto: string; detalhe?: ReactNode }>;
     aoEscolher: (valor: string) => void;
     /** O texto da opção de ficar sem, se ela existe. */
     nenhum?: string;
@@ -25,6 +25,10 @@ type CampoDeEscolhaProps = {
     refCampo?: Ref<HTMLButtonElement>;
     recado?: ReactNode;
     erro?: string;
+    /** Há algo errado com a escolha, dito em outro lugar: o `id` do texto. */
+    erradoPor?: string;
+    /** O que foi escolhido aparece como um elo, sem a moldura de campo. */
+    comoElo?: boolean;
     /** As opções não carregaram. */
     falha?: { mensagem: string; aoTentar: () => void };
     className?: string;
@@ -32,10 +36,12 @@ type CampoDeEscolhaProps = {
 
 /** Como o `Campo`, com uma lista no lugar do texto. */
 export function CampoDeEscolha(props: CampoDeEscolhaProps) {
-    const { rotulo, rotuloNaEspinha, valor, opcoes, aoEscolher, nenhum, convite, sumiu, desabilitado, refCampo, recado, erro, falha, className } = props;
+    const { rotulo, rotuloNaEspinha, valor, opcoes, aoEscolher, nenhum, convite, sumiu, desabilitado, refCampo, recado, erro, erradoPor, comoElo, falha, className } = props;
     const id = useId();
     const escolhida = opcoes.find((o) => o.valor === valor);
-    const explicado = [recado && `${id}-recado`, falha && `${id}-falha`, erro && `${id}-erro`].filter(Boolean).join(" ");
+    const explicado = [recado && `${id}-recado`, falha && `${id}-falha`, erro && `${id}-erro`, erradoPor].filter(Boolean).join(" ");
+    // Numa tela com cem destes, montar as opções de todos levaria segundos: só as de quem recebe o foco ou é aberto.
+    const [usado, setUsado] = useState(false);
     return (
         <>
             <div className={cn("min-w-0", !rotuloNaEspinha && "mt-3", className)}>
@@ -46,6 +52,7 @@ export function CampoDeEscolha(props: CampoDeEscolhaProps) {
                 )}
                 <Select
                     disabled={desabilitado}
+                    onOpenChange={(aberto) => aberto && setUsado(true)}
                     value={escolhida ? chave(valor) : !valor && nenhum ? NENHUM : ""}
                     onValueChange={(nova) => {
                         // Dentro de um `form`, o Radix manda "" sozinho quando as opções chegam depois do valor.
@@ -57,23 +64,26 @@ export function CampoDeEscolha(props: CampoDeEscolhaProps) {
                         ref={refCampo}
                         id={id}
                         aria-label={rotuloNaEspinha ? rotulo : undefined}
+                        onFocus={() => setUsado(true)}
                         // O texto quebra em vez de ser cortado: o período, no fim, é o que separa bases de mesmo nome.
                         className={cn(
                             "h-auto min-h-9 py-1.5 text-left leading-5 [overflow-wrap:anywhere] aria-[invalid=true]:border-marca-erro [&>span]:line-clamp-none",
                             !rotuloNaEspinha && "mt-1.5",
+                            comoElo && cn(ELO, "inline-flex min-h-7 w-auto max-w-full justify-center border-0 bg-transparent px-1 py-1 text-center disabled:opacity-100 aria-[invalid=true]:decoration-marca-erro [&>svg]:hidden"),
                         )}
                         aria-describedby={explicado || undefined}
-                        aria-invalid={erro ? true : undefined}
+                        aria-invalid={erro || erradoPor ? true : undefined}
                     >
-                        <SelectValue placeholder={valor ? sumiu : convite} />
+                        <SelectValue placeholder={valor ? sumiu : convite}>{escolhida ? escolhida.texto : nenhum}</SelectValue>
                     </SelectTrigger>
                     <SelectContent className="max-w-[min(28rem,90vw)] [overflow-wrap:anywhere]">
-                        {nenhum && <SelectItem value={NENHUM}>{nenhum}</SelectItem>}
-                        {opcoes.map((o) => (
-                            <SelectItem key={o.valor} value={chave(o.valor)}>
-                                {o.texto}
-                            </SelectItem>
-                        ))}
+                        {usado && nenhum && <SelectItem value={NENHUM}>{nenhum}</SelectItem>}
+                        {usado &&
+                            opcoes.map((o) => (
+                                <SelectItem key={o.valor} value={chave(o.valor)} detalhe={o.detalhe}>
+                                    {o.texto}
+                                </SelectItem>
+                            ))}
                     </SelectContent>
                 </Select>
             </div>

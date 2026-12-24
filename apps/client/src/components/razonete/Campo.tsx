@@ -14,6 +14,8 @@ export type CampoProps = {
     /** O que há a dizer sobre o que está escrito, sem ser erro. */
     recado?: ReactNode;
     erro?: string;
+    /** O `id` de um texto que explica o campo e fica em outro lugar. */
+    explicadoPor?: string;
     aoSair?: () => void;
     refCampo?: Ref<HTMLInputElement>;
     className?: string;
@@ -23,9 +25,9 @@ export type CampoProps = {
  * Rótulo, campo e, embaixo, o que há a dizer. São dois elementos soltos: num `flex-wrap` com vários campos, as frases
  * ficam depois de todos, com a largura inteira, e não espremidas sob um campo estreito.
  */
-export function Campo({ rotulo, rotuloNaEspinha, valor, aoMudar, dica, exemplo, recado, erro, aoSair, refCampo, className }: CampoProps) {
+export function Campo({ rotulo, rotuloNaEspinha, valor, aoMudar, dica, exemplo, recado, erro, explicadoPor, aoSair, refCampo, className }: CampoProps) {
     const id = useId();
-    const explicado = [dica && `${id}-dica`, recado && `${id}-recado`, erro && `${id}-erro`].filter(Boolean).join(" ");
+    const explicado = [dica && `${id}-dica`, recado && `${id}-recado`, erro && `${id}-erro`, explicadoPor].filter(Boolean).join(" ");
     return (
         <>
             <div className={cn("min-w-0", !rotuloNaEspinha && "mt-3", className)}>

@@ -31,9 +31,9 @@ const Estorno: FormularioRegra = (props) => {
     const form = useFormulario(ESTORNO, props);
     const { campos, mudar } = form;
     const contabil = useLadoDaRegra("a", campos.base_id);
-    const problemas = contabil.problemas(campos, "o estorno", "base_id", ["coluna_a", "coluna_b", "coluna_soma"]);
+    const problemas = contabil.problemas(campos, ESTORNO.tipo, "base_id", ["coluna_a", "coluna_b", "coluna_soma"]);
     return (
-        <FormularioDaRegra form={form} problemas={problemas} uso={ondeSeUsa(form.regra?.usos)} aoExcluir={aoExcluirRegra(form.regra?.usos)}>
+        <FormularioDaRegra form={form} problemas={problemas} uso={ondeSeUsa(ESTORNO.tipo, form.regra)} aoExcluir={aoExcluirRegra(ESTORNO.tipo, form.regra)}>
             <RegraNoT>
                 <LinhaCampo
                     nome="Base da regra"

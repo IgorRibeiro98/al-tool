@@ -14,14 +14,8 @@ import { ThemeProvider } from "next-themes";
 const Bases = lazy(() => import("./pages/bases/Bases"));
 const ImportarBases = lazy(() => import("./pages/bases/ImportarBases"));
 const UmaBase = lazy(() => import("./pages/bases/UmaBase"));
-const ConfigConciliacao = lazy(() => import("./pages/ConfigConciliacao"));
-const NewConfigConciliacao = lazy(() => import("./pages/NewConfigConciliacao"));
-const EditConfigConciliacao = lazy(() => import("./pages/EditConfigConciliacao"));
-const ConfigMapeamento = lazy(() => import("./pages/ConfigMapeamento"));
 const ConfigKeys = lazy(() => import("./pages/ConfigKeys"));
 const KeysPairs = lazy(() => import("./pages/KeysPairs"));
-const NewConfigMapeamento = lazy(() => import("./pages/NewConfigMapeamento"));
-const EditConfigMapeamento = lazy(() => import("./pages/EditConfigMapeamento"));
 const Conciliacoes = lazy(() => import("./pages/conciliacoes/Conciliacoes"));
 const NovaConciliacao = lazy(() => import("./pages/conciliacoes/NovaConciliacao"));
 const Resultado = lazy(() => import("./pages/resultado/Resultado"));
@@ -105,14 +99,8 @@ export const Rotas = () => (
                     <Route key={tipo.id} path={`configs/${tipo.antigo}/:id?`} element={<EnderecoAntigo tipo={tipo} />} />
                 ))}
                 <Route element={<MargemDasTelasAntigas />}>
-                    <Route path="configs/conciliacao" element={<ConfigConciliacao />} />
-                    <Route path="configs/conciliacao/new" element={<NewConfigConciliacao />} />
-                    <Route path="configs/conciliacao/:id" element={<EditConfigConciliacao />} />
-                    <Route path="configs/mapeamento" element={<ConfigMapeamento />} />
                     <Route path="configs/keys" element={<ConfigKeys />} />
                     <Route path="configs/key-pairs" element={<KeysPairs />} />
-                    <Route path="configs/mapeamento/new" element={<NewConfigMapeamento />} />
-                    <Route path="configs/mapeamento/:id" element={<EditConfigMapeamento />} />
                     <Route path="atribuicoes" element={<Atribuicoes />} />
                     <Route path="atribuicoes/new" element={<NewAtribuicao />} />
                     <Route path="atribuicoes/:id" element={<AtribuicaoDetails />} />

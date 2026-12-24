@@ -40,12 +40,12 @@ const Cancelamento: FormularioRegra = (props) => {
     const semValor = (campo: "valor_cancelado" | "valor_nao_cancelado", qual: string): Problema<CamposDoCancelamento>[] =>
         campos[campo].trim() ? [] : [{ campo, texto: `Diga o que está escrito na nota ${qual}.` }];
     const problemas = [
-        ...fiscal.problemas(campos, "o cancelamento", "base_id", ["coluna_indicador"]),
+        ...fiscal.problemas(campos, CANCELAMENTO.tipo, "base_id", ["coluna_indicador"]),
         ...semValor("valor_cancelado", "cancelada"),
         ...semValor("valor_nao_cancelado", "válida"),
     ];
     return (
-        <FormularioDaRegra form={form} problemas={problemas} uso={ondeSeUsa(form.regra?.usos)} aoExcluir={aoExcluirRegra(form.regra?.usos)}>
+        <FormularioDaRegra form={form} problemas={problemas} uso={ondeSeUsa(CANCELAMENTO.tipo, form.regra)} aoExcluir={aoExcluirRegra(CANCELAMENTO.tipo, form.regra)}>
             <RegraNoT>
                 <LinhaCampo
                     nome="Base da regra"

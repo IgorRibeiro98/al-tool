@@ -1,4 +1,5 @@
-import type { ReactNode, Ref } from "react";
+import { TriangleAlert } from "lucide-react";
+import { forwardRef, type ComponentPropsWithoutRef, type ReactNode, type Ref } from "react";
 import { Link } from "react-router-dom";
 import { Campo } from "@/components/razonete/Campo";
 import { CampoDeEscolha } from "@/components/razonete/CampoDeEscolha";
@@ -28,7 +29,7 @@ export function RegraNoT({ children }: { children: ReactNode }) {
 }
 
 /** O nome do campo na espinha, e de cada lado o que se escolhe nele. */
-export function LinhaCampo({ nome, detalhe, a, b }: { nome: string; detalhe?: ReactNode; a?: ReactNode; b?: ReactNode }) {
+export function LinhaCampo({ nome, detalhe, a, b }: { nome?: string; detalhe?: ReactNode; a?: ReactNode; b?: ReactNode }) {
     return (
         <RazoneteLinha
             semTabela
@@ -37,7 +38,7 @@ export function LinhaCampo({ nome, detalhe, a, b }: { nome: string; detalhe?: Re
             esquerda={a}
             centro={
                 <div className="text-center [overflow-wrap:anywhere]">
-                    <p className="font-[650]">{nome}</p>
+                    {nome && <p className="font-[650]">{nome}</p>}
                     {detalhe && <div className="text-[13px] text-muted-foreground">{detalhe}</div>}
                 </div>
             }
@@ -86,17 +87,25 @@ export function SeletorBase({ nome, lado, aoEscolher, ...ligado }: SeletorBasePr
     );
 }
 
-type SeletorColunaProps = Ligado<HTMLButtonElement> & { nome: string; lado: LadoDaRegra; valor: string; aoEscolher: (coluna: string) => void };
+type SeletorColunaProps = Ligado<HTMLButtonElement> & {
+    nome: string;
+    lado: LadoDaRegra;
+    valor: string;
+    aoEscolher: (coluna: string) => void;
+    /** As que não se oferecem, por já estarem em outra linha. A escolhida nunca sai. */
+    fora?: Set<string>;
+    recado?: ReactNode;
+};
 
 /** Uma coluna da base escolhida. A que a base não tem continua à vista, até a pessoa escolher outra. */
-export function SeletorColuna({ nome, lado, valor, aoEscolher, ...ligado }: SeletorColunaProps) {
+export function SeletorColuna({ nome, lado, valor, aoEscolher, fora, ...ligado }: SeletorColunaProps) {
     return (
         <CampoDeEscolha
             {...ligado}
             rotuloNaEspinha
             rotulo={comLado(nome, lado.lado)}
             valor={valor}
-            opcoes={lado.opcoesDeColuna}
+            opcoes={fora ? lado.opcoesDeColuna.filter((o) => o.valor === valor || !fora.has(o.valor)) : lado.opcoesDeColuna}
             aoEscolher={aoEscolher}
             convite={lado.baseId == null ? "Escolha a base antes" : lado.colunasChegando ? "Carregando" : "Escolha a coluna"}
             sumiu={lado.nomeDaColuna(valor)}
@@ -109,3 +118,17 @@ type TextoDaRegraProps = Ligado<HTMLInputElement> & { nome: string; lado: Lado; 
 
 /** Um texto que a regra procura na planilha. */
 export const TextoDaRegra = ({ nome, lado, ...campo }: TextoDaRegraProps) => <Campo {...campo} rotuloNaEspinha rotulo={comLado(nome, lado)} />;
+
+/** Algo a saber sobre um campo, que não impede de salvar. */
+export const Aviso = ({ children }: { children: ReactNode }) => (
+    <>
+        <TriangleAlert aria-hidden="true" className="mr-1.5 inline size-4 align-text-bottom text-marca-aviso" />
+        {children}
+    </>
+);
+
+/** Um botão que é só o texto, como "Adicionar chave". */
+export const Acao = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<"button">>(({ className, ...props }, ref) => (
+    <button ref={ref} type="button" {...props} className={cn(ELO, "min-h-7 px-1", className)} />
+));
+Acao.displayName = "Acao";

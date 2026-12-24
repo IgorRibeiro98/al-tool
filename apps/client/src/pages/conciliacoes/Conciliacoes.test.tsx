@@ -306,7 +306,7 @@ it("a que falhou mantém o nome, diz o motivo e leva à regra", async () => {
     const { espinha } = await linha("Fornecedores");
     expect(within(espinha).getByRole("link", { name: "Fornecedores 11/2025" })).toHaveAttribute("href", "/conciliacoes/1");
     expect(espinha).toHaveTextContent("Não rodouFalta a coluna Nota Fiscal na base Razão 224.");
-    expect(within(espinha).getByRole("link", { name: "Corrigir as regras" })).toHaveAttribute("href", "/configs/conciliacao/7");
+    expect(within(espinha).getByRole("link", { name: "Corrigir as regras" })).toHaveAttribute("href", "/regras/conciliacao/7");
 });
 
 it("sem regra de conciliação, não há o que corrigir; sem motivo, a linha diz isso", async () => {

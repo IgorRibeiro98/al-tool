@@ -309,6 +309,13 @@ def test_regra_conta_as_conciliacoes_que_a_usam() -> None:
     assert usos("estorno") == [6, 0]
     assert usos("conciliacao") == usos("cancelamento") == usos("mapeamento") == [5, 0]
 
+    # Feitas antes de o app guardar a cópia das regras: as que perdem algo se a regra for excluída.
+    with store.tx() as con:
+        con.execute("UPDATE jobs_conciliacao SET fotografia='{}' WHERE id=3")
+    for tipo in ("conciliacao", "mapeamento"):
+        do_tipo = {x["id"]: x["usos_sem_copia"] for x in client.get(f"/api/configs/{tipo}").json()}
+        assert [do_tipo[i] for i in ids[tipo]] == [1, 0]
+
     with store.tx() as con:  # excluída da lista, deixa de contar
         con.execute("DELETE FROM jobs_conciliacao")
     assert usos("estorno") == [0, 0]

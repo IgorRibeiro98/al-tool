@@ -22,7 +22,7 @@ export default function Regras() {
         <div className="grid h-full min-h-[420px] grid-cols-[236px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
             <ListaDeRegras tipo={tipo} aberta={id} />
             <section aria-label="Regra aberta" className="flex min-h-0 min-w-0 flex-col">
-                <VoltaParaNova />
+                <CaminhoDeVolta />
                 {tipo ? (
                     <RegraAberta key={tipo.id} tipo={tipo} id={id} />
                 ) : (
@@ -35,15 +35,21 @@ export default function Regras() {
     );
 }
 
-function VoltaParaNova() {
-    const { volta } = (useLocation().state as EstadoDaVolta) ?? {};
+const VOLTAS = {
+    nova: ["A nova conciliação ficou como você deixou.", "Voltar para a nova conciliação"],
+    lista: ["A conciliação que não rodou continua na lista.", "Voltar para Conciliações"],
+};
+
+function CaminhoDeVolta() {
+    const { volta, de = "nova" } = (useLocation().state as EstadoDaVolta) ?? {};
     const navegar = useNavigate();
     if (!volta) return null;
+    const [recado, voltar] = VOLTAS[de];
     return (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b bg-muted px-5 py-2 text-sm leading-5">
-            <p>A nova conciliação ficou como você deixou.</p>
+            <p>{recado}</p>
             <Button {...SAI_DA_PAGINA} variant="outline" className="h-8 px-3" onClick={() => navegar(-volta)}>
-                Voltar para a nova conciliação
+                {voltar}
             </Button>
         </div>
     );

@@ -50,10 +50,13 @@ def _com_usos(tabela: str, coluna: str, etapa: str) -> str:
     """As regras, cada uma com quantas conciliações da lista a usam.
 
     A etapa que ficou de fora não usou a regra escolhida; sem "etapas" (versão antiga), usou.
+    `usos_sem_copia`: as já feitas que não têm fotografia, e ainda precisam da regra para exportar.
     """
+    usam = (f"(SELECT count(*) FROM jobs_conciliacao j WHERE j.{coluna} = c.id "
+            f"""AND (coalesce(j.etapas, '') = '' OR instr(j.etapas, '"{etapa}"') > 0)""")
     return (
-        f"SELECT c.*, (SELECT count(*) FROM jobs_conciliacao j WHERE j.{coluna} = c.id "
-        f"""AND (coalesce(j.etapas, '') = '' OR instr(j.etapas, '"{etapa}"') > 0)) AS usos """
+        f"SELECT c.*, {usam}) AS usos, "
+        f"{usam} AND j.status = 'DONE' AND coalesce(j.fotografia, '') = '') AS usos_sem_copia "
         f"FROM {tabela} c ORDER BY c.id DESC"
     )
 
@@ -72,7 +75,7 @@ class ConfigsService:
         rows = self._store.query_all(
             _com_usos("configs_conciliacao", "config_conciliacao_id", "conciliacao"))
         # Sem a regra: outra janela a excluiu depois de a lista ser lida.
-        return [{**regra, "usos": r["usos"]}
+        return [{**regra, "usos": r["usos"], "usos_sem_copia": r["usos_sem_copia"]}
                 for r in rows if (regra := self.get_conciliacao(int(r["id"])))]
 
     def get_conciliacao(

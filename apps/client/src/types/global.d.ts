@@ -120,15 +120,17 @@ declare global {
         updated_at?: string | null;
     }
 
+    /** `usos_sem_copia`: das que a usam, as feitas antes de o app guardar uma cópia da regra; só vem na lista. */
     interface ConfigConciliacao {
         id: number;
+        usos?: number;
+        usos_sem_copia?: number;
         nome?: string | null;
-        base_contabil_id: number;
-        base_fiscal_id: number;
-        // agora é um mapa de identificadores para array de nomes de colunas
-        // (pode chegar como string JSON dependendo do backend)
-        chaves_contabil: Record<string, string[]> | string | null;
-        chaves_fiscal: Record<string, string[]> | string | null;
+        base_contabil_id: number | null;
+        base_fiscal_id: number | null;
+        // por identificador, as colunas que valem hoje
+        chaves_contabil: Record<string, string[]> | null;
+        chaves_fiscal: Record<string, string[]> | null;
         coluna_conciliacao_contabil: string | null;
         coluna_conciliacao_fiscal: string | null;
         inverter_sinal_fiscal?: boolean;
@@ -139,9 +141,11 @@ declare global {
 
     interface ConfigMapeamento {
         id: number;
-        nome: string;
-        base_contabil_id: number;
-        base_fiscal_id: number;
+        usos?: number;
+        usos_sem_copia?: number;
+        nome?: string | null;
+        base_contabil_id: number | null;
+        base_fiscal_id: number | null;
         mapeamentos: Array<{ coluna_contabil: string; coluna_fiscal: string }>;
         created_at?: string | null;
         updated_at?: string | null;

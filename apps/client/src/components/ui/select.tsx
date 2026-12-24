@@ -196,25 +196,32 @@ SelectLabel.displayName = SelectPrimitive.Label.displayName;
 
 const SelectItem = React.forwardRef<
     React.ElementRef<typeof SelectPrimitive.Item>,
-    React.ComponentPropsWithoutRef<typeof SelectPrimitive.Item>
->(({ className, children, ...props }, ref) => (
-    <SelectPrimitive.Item
-        ref={ref}
-        className={cn(
-            "relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm -outline-offset-2 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 focus:bg-accent focus:text-accent-foreground",
-            className,
-        )}
-        {...props}
-    >
-        <span className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
-            <SelectPrimitive.ItemIndicator>
-                <Check className="h-4 w-4" />
-            </SelectPrimitive.ItemIndicator>
-        </span>
+    // `detalhe`: embaixo do texto. Não entra no campo, no nome da opção nem na busca.
+    React.ComponentPropsWithoutRef<typeof SelectPrimitive.Item> & { detalhe?: React.ReactNode }
+>(({ className, children, detalhe, ...props }, ref) => {
+    const id = React.useId();
+    return (
+        <SelectPrimitive.Item
+            ref={ref}
+            aria-describedby={detalhe ? id : undefined}
+            className={cn(
+                "relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm -outline-offset-2 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 focus:bg-accent focus:text-accent-foreground",
+                detalhe && "flex-col items-stretch",
+                className,
+            )}
+            {...props}
+        >
+            <span className={cn("absolute left-2 flex h-3.5 w-3.5 items-center justify-center", detalhe && "top-2")}>
+                <SelectPrimitive.ItemIndicator>
+                    <Check className="h-4 w-4" />
+                </SelectPrimitive.ItemIndicator>
+            </span>
 
-        <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-    </SelectPrimitive.Item>
-));
+            <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+            {detalhe && <span id={id}>{detalhe}</span>}
+        </SelectPrimitive.Item>
+    );
+});
 SelectItem.displayName = SelectPrimitive.Item.displayName;
 
 const SelectSeparator = React.forwardRef<

@@ -20,6 +20,7 @@ const SUBTIPO: Definicao<BaseSubtype, CamposDoSubtipo> = {
     excluir: deleteBaseSubtype,
     // Bases e chaves guardam o nome do subtipo.
     tambem: [basesQueryKey, ["keys"], ["keysPairs"]],
+    campoDoConflito: "nome",
 };
 
 const mesmoNome = (x: string, y: string) => x.trim().toLocaleLowerCase("pt-BR") === y.trim().toLocaleLowerCase("pt-BR");

@@ -601,7 +601,7 @@ it("sem mapeamento nenhum, leva a criar", async () => {
     const abre = screen.getByRole("button", { name: /Mapeamento do Comparativo/ });
     expect(abre).toHaveTextContent("Nenhum");
     await usuario.click(abre);
-    expect(screen.getByRole("link", { name: "Criar mapeamento" })).toHaveAttribute("href", "/configs/mapeamento/new");
+    expect(screen.getByRole("link", { name: "Criar mapeamento" })).toHaveAttribute("href", "/regras/mapeamento/nova");
 });
 
 // ---------------------------------------------------------------- nome
@@ -716,7 +716,7 @@ it("coluna que falta aparece junto da base, do lado certo, com o caminho para a 
     expect(opcao(fiscal(), /^11\/2025/)).toHaveFocus();
     expect(opcao(fiscal(), /^11\/2025/)).toHaveAccessibleDescription(/A coluna "Nota Fiscal"/);
     expect(opcao(fiscal(), /^10\/2025/)).not.toHaveAccessibleDescription(/Nota Fiscal/);
-    expect(within(fiscal()).getByRole("link", { name: "Corrigir as regras" })).toHaveAttribute("href", "/configs/conciliacao/10");
+    expect(within(fiscal()).getByRole("link", { name: "Corrigir as regras" })).toHaveAttribute("href", "/regras/conciliacao/10");
     // Só isto: a recusa não se repete em cima do rodapé.
     expect(screen.queryByText(/A conciliação não começou/)).not.toBeInTheDocument();
     expect(endereco()).toContain("/conciliacoes/new");
@@ -743,14 +743,14 @@ it("coluna de mais de uma regra tem um caminho para cada uma, e sai quando nenhu
     const caminhos = (lado: HTMLElement) =>
         within(lado).getAllByRole("link", { name: /Corrigir/ }).map((l) => [l.textContent, l.getAttribute("href")]);
     expect(caminhos(contabil())).toEqual([
-        ["Corrigir a regra de conciliação", "/configs/conciliacao/10"],
+        ["Corrigir a regra de conciliação", "/regras/conciliacao/10"],
         ["Corrigir a regra de estorno", "/regras/estorno/20"],
     ]);
     expect(caminhos(fiscal())).toEqual([["Corrigir as regras", "/regras/cancelamento/30"]]);
 
     // A de conciliação continua pedindo a coluna.
     await escolher(usuario, "Regra de estorno", "Por valor");
-    expect(caminhos(contabil())).toEqual([["Corrigir as regras", "/configs/conciliacao/10"]]);
+    expect(caminhos(contabil())).toEqual([["Corrigir as regras", "/regras/conciliacao/10"]]);
     await escolher(usuario, "Regra de conciliação", "Razão x Saídas");
     expect(screen.queryByText(/A coluna "Documento"/)).not.toBeInTheDocument();
     await usuario.click(etapa("Separar notas canceladas"));
