@@ -7,15 +7,22 @@ import type { quemMaisMuda, UsosDaChave } from "./usosDaChave";
 import { paraOutraRegra } from "./volta";
 
 /** Na pergunta de salvar uma chave que divide um lado com outras. */
-export const QuemMaisMuda = ({ onde, nomes, alcance }: NonNullable<ReturnType<typeof quemMaisMuda>>) => (
+export const QuemMaisMuda = ({ onde, quem, lados, alcance }: NonNullable<ReturnType<typeof quemMaisMuda>>) => (
     <>
         <p>O que muda {onde} vale também para:</p>
-        <ul className="my-1.5 max-h-40 list-disc overflow-y-auto pl-5">
-            {nomes.map((nome, i) => (
-                <li key={i}>{nome}</li>
+        <ul className="my-1.5 max-h-52 list-disc overflow-y-auto pl-5 [overflow-wrap:anywhere]">
+            {quem.map(({ nome, dito }, i) => (
+                <li key={i}>
+                    <b className="font-semibold">{nome}</b>
+                    {dito && ` ${dito}`}
+                </li>
             ))}
         </ul>
-        {alcance && <p>Ao todo, chega a {alcance}. Vale a partir da próxima.</p>}
+        <p>
+            Mudar só esta cria {lados.length === 2 ? "dois lados novos" : `um lado ${NOME_DO_LADO[lados[0]]} novo`} para ela e deixa {quem.length === 1 ? "a outra" : "as outras"} como{" "}
+            {quem.length === 1 ? "está" : "estão"}.
+        </p>
+        {alcance && <p className="mt-1.5">Mudar todas chega a {alcance}. Vale a partir da próxima.</p>}
     </>
 );
 

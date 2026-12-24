@@ -5,6 +5,7 @@ import { criacaoDosRepetidos } from "./repetidos";
 /** Os dois lados da conta: `a` é a contábil, `b` é a fiscal. */
 export type Lado = "a" | "b";
 export const LADOS: Lado[] = ["a", "b"];
+export const outroLado = (lado: Lado) => LADOS.find((l) => l !== lado)!;
 
 export const TIPO_DO_LADO = { a: "CONTABIL", b: "FISCAL" } as const satisfies Record<Lado, BaseType>;
 /** Como o lado aparece no nome dos campos e nas frases. */

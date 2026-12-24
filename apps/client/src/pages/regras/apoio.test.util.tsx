@@ -37,6 +37,8 @@ export let servidor: {
     pedidos: Pedido[];
     /** Antes de responder: pode demorar ou recusar. */
     antes: (pedido: Pedido) => unknown;
+    /** Depois de gravar: a resposta pode se perder. */
+    depois: (pedido: Pedido) => unknown;
 };
 export const recusa = (status: number, error?: string) => Object.assign(new Error("recusado"), { response: { status, data: { error } } });
 export const COM_ENVELOPE = ["/bases/subtypes", "/keys-pairs", "/keys", "/conciliacoes"];
@@ -72,13 +74,16 @@ export async function atender(pedido: Pedido): Promise<{ data: unknown }> {
     };
     if (url === caminho && metodo === "get") return responder(lista);
     if (metodo === "post") {
-        const novo = { id: 100 + lista.length, ...(corpo as object) };
+        const criada = caminho === "/keys" && { created_at: new Date().toISOString().slice(0, 19).replace("T", " ") };
+        const novo = { id: 100 + lista.length, ...criada, ...(corpo as object) };
         servidor.listas[caminho] = [novo, ...lista];
         return responder(novo);
     }
     const id = Number(url.slice(caminho.length + 1));
     const achado = lista.find((r) => r.id === id);
     if (metodo === "delete") {
+        const par = caminho === "/keys" && servidor.listas["/keys-pairs"].find((p) => ladosDe(p).includes(id));
+        if (par) throw recusa(409, `Não dá para excluir: em uso por par "${par.nome}".`);
         servidor.listas[caminho] = lista.filter((r) => r.id !== id);
         if (caminho === "/keys-pairs") apagarLados(achado);
         return { data: "" };
@@ -141,11 +146,17 @@ export function prepararServidor() {
         },
         pedidos: [],
         antes: () => undefined,
+        depois: () => undefined,
     };
-    vi.mocked(api.get).mockImplementation((url) => atender({ metodo: "get", url }) as never);
-    vi.mocked(api.post).mockImplementation((url, corpo) => atender({ metodo: "post", url, corpo }) as never);
-    vi.mocked(api.put).mockImplementation((url, corpo) => atender({ metodo: "put", url, corpo }) as never);
-    vi.mocked(api.delete).mockImplementation((url) => atender({ metodo: "delete", url }) as never);
+    const pedir = async (pedido: Pedido) => {
+        const resposta = await atender(pedido);
+        await servidor.depois(pedido);
+        return resposta;
+    };
+    vi.mocked(api.get).mockImplementation((url) => pedir({ metodo: "get", url }) as never);
+    vi.mocked(api.post).mockImplementation((url, corpo) => pedir({ metodo: "post", url, corpo }) as never);
+    vi.mocked(api.put).mockImplementation((url, corpo) => pedir({ metodo: "put", url, corpo }) as never);
+    vi.mocked(api.delete).mockImplementation((url) => pedir({ metodo: "delete", url }) as never);
 }
 
 // ---------------------------------------------------------------- a tela

@@ -30,6 +30,8 @@ type DialogoConfirmarProps = {
      * tentativa, e quem mostra o erro é quem chama.
      */
     aoConfirmar: () => Promise<unknown> | void;
+    /** Outro modo de seguir, com a mesma espera. Havendo dois, o de `confirmar` é o recomendado, e se destaca. */
+    outro?: { texto: string; aoConfirmar: () => Promise<unknown> | void };
     manter?: string;
     /** Texto exato que a pessoa precisa digitar para liberar a confirmação. */
     digitar?: string;
@@ -38,23 +40,24 @@ type DialogoConfirmarProps = {
 /** Só para o que não tem volta. O foco começa em `manter`. */
 export function DialogoConfirmar(props: DialogoConfirmarProps) {
     const { aberto, aoFechar } = props;
-    const [ocupado, setOcupado] = useState(false);
+    /** O texto do botão clicado, enquanto a promessa dele não termina. */
+    const [ocupado, setOcupado] = useState("");
     const conteudo = useRef<HTMLDivElement>(null);
     const manter = useRef<HTMLButtonElement>(null);
     const foco = useDevolverFoco();
 
-    const executar = async () => {
+    const executar = async (texto: string, fazer: DialogoConfirmarProps["aoConfirmar"]) => {
         conteudo.current?.focus(); // os botões vão travar, e um botão travado perde o foco
-        setOcupado(true);
+        setOcupado(texto);
         try {
-            await props.aoConfirmar();
+            await fazer();
         } catch (erro) {
-            console.error(`"${props.confirmar}" falhou`, erro);
-            flushSync(() => setOcupado(false)); // travado, o botão não recebe o foco
+            console.error(`"${texto}" falhou`, erro);
+            flushSync(() => setOcupado("")); // travado, o botão não recebe o foco
             manter.current?.focus();
             return;
         }
-        setOcupado(false);
+        setOcupado("");
         aoFechar();
     };
 
@@ -62,26 +65,26 @@ export function DialogoConfirmar(props: DialogoConfirmarProps) {
         <AlertDialog open={aberto} onOpenChange={(abre) => !abre && !ocupado && aoFechar()}>
             <AlertDialogContent {...foco} ref={conteudo} className="max-w-[430px] gap-0 bg-card px-6 py-5 outline-none">
                 {/* Fechado, ele ainda fica 120ms na tela: o segundo clique de um clique duplo não pode valer. */}
-                <Conteudo {...props} ocupado={ocupado} travado={ocupado || !aberto} executar={executar} refManter={manter} />
+                <Conteudo {...props} ocupado={ocupado} travado={!!ocupado || !aberto} executar={executar} refManter={manter} />
             </AlertDialogContent>
         </AlertDialog>
     );
 }
 
 type ConteudoProps = DialogoConfirmarProps & {
-    ocupado: boolean;
+    ocupado: string;
     travado: boolean;
-    executar: () => void;
+    executar: (texto: string, fazer: DialogoConfirmarProps["aoConfirmar"]) => void;
     refManter: RefObject<HTMLButtonElement>;
 };
 
 /** À parte para o texto digitado sumir quando o diálogo fecha. */
 function Conteudo(props: ConteudoProps) {
-    const { titulo, children, confirmar, icone = Trash2, tom = "perigo", manter = "Manter", digitar } = props;
+    const { titulo, children, confirmar, icone = Trash2, tom = "perigo", manter = "Manter", digitar, outro, aoConfirmar } = props;
     const { ocupado, travado, executar, refManter } = props;
     const [texto, setTexto] = useState("");
     const idCampo = useId();
-    const Icone = ocupado ? Loader2 : icone;
+    const Icone = ocupado === confirmar ? Loader2 : icone;
     return (
         <>
             <AlertDialogTitle className="text-balance leading-6 [overflow-wrap:anywhere]">{titulo}</AlertDialogTitle>
@@ -98,7 +101,7 @@ function Conteudo(props: ConteudoProps) {
                         className="mt-1.5 h-9"
                         autoComplete="off"
                         spellCheck={false}
-                        disabled={ocupado}
+                        disabled={!!ocupado}
                         value={texto}
                         onChange={(e) => setTexto(e.target.value)}
                     />
@@ -108,8 +111,19 @@ function Conteudo(props: ConteudoProps) {
                 <AlertDialogCancel ref={refManter} className="h-9 px-3" disabled={travado}>
                     {manter}
                 </AlertDialogCancel>
-                <Button variant="outline" size="sm" disabled={travado || (!!digitar && texto !== digitar)} onClick={executar}>
-                    {Icone && <Icone className={ocupado ? "animate-spin" : tom === "perigo" ? "text-marca-erro" : undefined} />}
+                {outro && (
+                    <Button variant="outline" size="sm" disabled={travado} onClick={() => executar(outro.texto, outro.aoConfirmar)}>
+                        {ocupado === outro.texto && <Loader2 className="animate-spin" />}
+                        {outro.texto}
+                    </Button>
+                )}
+                <Button
+                    variant={outro ? "default" : "outline"}
+                    size="sm"
+                    disabled={travado || (!!digitar && texto !== digitar)}
+                    onClick={() => executar(confirmar, aoConfirmar)}
+                >
+                    {Icone && <Icone className={ocupado === confirmar ? "animate-spin" : tom === "perigo" ? "text-marca-erro" : undefined} />}
                     {confirmar}
                 </Button>
             </AlertDialogFooter>

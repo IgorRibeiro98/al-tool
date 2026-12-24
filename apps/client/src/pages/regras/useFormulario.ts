@@ -27,8 +27,8 @@ export type Definicao<R extends Gravada, C extends Campos> = {
     /** A regra nova. */
     vazia: C;
     abrir: (regra: R) => C;
-    /** O corpo do pedido. `gravada`: a regra como está no banco, para o que a tela não mostra. */
-    paraEnviar: (campos: C, gravada?: R) => unknown;
+    /** O corpo do pedido. `gravada`: a regra como está no banco, para o que a tela não mostra. `escolha`: o que a pessoa respondeu antes de salvar. */
+    paraEnviar: (campos: C, gravada?: R, escolha?: unknown) => unknown;
     ler: (id: number) => Promise<{ data: unknown }>;
     criar: (corpo: unknown) => Promise<{ data: unknown }>;
     mudar: (id: number, corpo: unknown) => Promise<{ data: unknown }>;
@@ -75,8 +75,11 @@ function valorEm<C extends Campos>(campos: C, onde: string): Valor | Linha[] {
     return linha == null || !Array.isArray(valor) ? valor : valor.find((l) => l.id === linha)?.[parte];
 }
 
+/** `message` já diz à pessoa o que houve, inteiro. */
+export class JaExplicado extends Error {}
+
 /** Para o tipo que salva em mais de um pedido: uma parte foi gravada, e `message` diz o quê. */
-export class SalvaEmParte extends Error {
+export class SalvaEmParte extends JaExplicado {
     /** `gravada`: como a regra ficou no banco, se ela já existia. */
     constructor(
         message: string,
@@ -118,7 +121,7 @@ export function useFormulario<R extends Gravada, C extends Campos>(definicao: De
     const [recusado, setRecusado] = useState<Problema<C> | null>(null);
     const [falha, setFalha] = useState("");
     const [nadaMudou, setNadaMudou] = useState(false);
-    const [salvando, setSalvando] = useState(false);
+    const [ocupado, setOcupado] = useState<"" | "Salvando" | "Conferindo">("");
     // O estado só chega na próxima renderização, e o segundo clique de um duplo vem antes dela.
     const emCurso = useRef(false);
     const naTela = useRef(true);
@@ -179,19 +182,35 @@ export function useFormulario<R extends Gravada, C extends Campos>(definicao: De
         return false;
     };
 
-    /** `perguntar`: abre uma confirmação no lugar de gravar. Quem confirma chama `gravar`. */
-    const salvar = async (problemas: Problema<C>[], perguntar?: () => void) => {
+    /** Lê do banco o que decide uma pergunta. Se não dá para ler, a tela diz isso, e a resposta é `undefined`. */
+    const consultar = async <T,>(ler: () => Promise<T>, seFalhar: string): Promise<T | undefined> => {
+        if (emCurso.current) return undefined;
+        emCurso.current = true;
+        setOcupado("Conferindo");
+        setFalha("");
+        try {
+            return await ler();
+        } catch (erro) {
+            setFalha(erro instanceof JaExplicado ? erro.message : explicarFalha(seFalhar, erro));
+            return undefined;
+        } finally {
+            emCurso.current = false;
+            setOcupado("");
+        }
+    };
+
+    /** `antes`: diz se pode gravar já. Se não pode, ele abriu uma pergunta, e quem confirma chama `gravar`. */
+    const salvar = async (problemas: Problema<C>[], antes?: () => Promise<boolean>) => {
         if (emCurso.current) return;
         setFalha("");
         if (!nova && !mudou) return setNadaMudou(true);
         if (!conferir(problemas)) return;
-        if (perguntar) perguntar();
-        else await gravar();
+        if (!antes || (await antes())) await gravar();
     };
 
-    const gravar = async () => {
+    const gravar = async (escolha?: unknown) => {
         emCurso.current = true;
-        setSalvando(true);
+        setOcupado("Salvando");
         const trocar = (nela: R) => (todas: R[]) =>
             todas.some((r) => r.id === nela.id) ? todas.map((r) => (r.id === nela.id ? { ...r, ...nela } : r)) : [nela, ...todas];
         try {
@@ -199,7 +218,7 @@ export function useFormulario<R extends Gravada, C extends Campos>(definicao: De
             // Outra janela a mudou, e esta ainda não disse: agora ela diz, e quem decide é a pessoa.
             if (noBanco && gravada && !iguais(abrir(noBanco), gravada)) return await mudarLista(trocar(noBanco));
 
-            const corpo = definicao.paraEnviar(limpos(campos), noBanco ?? regra);
+            const corpo = definicao.paraEnviar(limpos(campos), noBanco ?? regra, escolha);
             const salva = semEnvelope<R>(await (nova ? definicao.criar(corpo) : definicao.mudar(id, corpo)));
             await mudarLista(trocar(salva), tambem);
             const aSalva = comAsLinhasDe(abrir(salva), campos);
@@ -228,7 +247,7 @@ export function useFormulario<R extends Gravada, C extends Campos>(definicao: De
             }
         } finally {
             emCurso.current = false;
-            setSalvando(false);
+            setOcupado("");
         }
     };
 
@@ -245,7 +264,7 @@ export function useFormulario<R extends Gravada, C extends Campos>(definicao: De
     };
 
     const situacao = () => {
-        if (salvando) return "Salvando";
+        if (ocupado) return ocupado;
         if (mudou) return "Mudanças não salvas";
         if (id == null) return "";
         return nadaMudou ? "Nada mudou, não há o que salvar" : "Tudo salvo";
@@ -267,6 +286,7 @@ export function useFormulario<R extends Gravada, C extends Campos>(definicao: De
         mudouFora,
         usarGravada: () => gravada && recomecar(gravada),
         salvar,
+        consultar,
         gravar,
         excluir,
         situacao: situacao(),

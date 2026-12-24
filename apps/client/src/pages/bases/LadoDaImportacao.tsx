@@ -3,9 +3,9 @@ import { AreaTracejada } from "@/components/razonete/AreaTracejada";
 import { ConviteParaSoltar } from "@/components/razonete/ConviteParaSoltar";
 import { useSoltar } from "@/hooks/useSoltar";
 import { ACEITOS } from "@/lib/arquivosAceitos";
-import type { Lado } from "@/lib/bases";
+import { outroLado, type Lado } from "@/lib/bases";
 import { cn } from "@/lib/utils";
-import { NOME_DO_LADO, outroLado, type Fora } from "./importacao";
+import { NOME_DO_LADO, type Fora } from "./importacao";
 import { NaoEntraram } from "./NaoEntraram";
 
 type LadoDaImportacaoProps = {

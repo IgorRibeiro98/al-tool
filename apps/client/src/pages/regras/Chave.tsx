@@ -1,26 +1,24 @@
-import { useId, useState } from "react";
+import { useId, useState, type ComponentType } from "react";
 import { Link } from "react-router-dom";
 import { Campo } from "@/components/razonete/Campo";
-import { CampoDeEscolha } from "@/components/razonete/CampoDeEscolha";
-import { ELO, ficha } from "@/components/razonete/estilo";
+import { ELO } from "@/components/razonete/estilo";
+import { explicarFalha } from "@/hooks/useNotas";
 import { LADOS, NOME_DO_LADO, type Lado } from "@/lib/bases";
 import { cn } from "@/lib/utils";
-import { Acao, Aviso, LadoSemUso, LinhaCampo, RegraNoT } from "./CamposDaRegra";
+import { Aviso, LinhaCampo, RegraNoT } from "./CamposDaRegra";
 import { CAMPO_DO_LADO, completadaEm, ehAvulsa, excluirChave, ladoCerto, lerChave, type ChaveCadastrada, type ChaveDoLado } from "./chavesCadastradas";
 import { colunasDesiguais, quaisColunas } from "./chavesDaRegra";
-import { FormularioDaRegra } from "./FormularioDaRegra";
-import { AcoesDaLinha, Fichas } from "./LinhaDaChave";
-import { PainelDeColunas } from "./PainelDeColunas";
+import { FormularioDaRegra, type PerguntaAoSalvar } from "./FormularioDaRegra";
+import { ColunaNaLinha, ColunasEscolhidas, EscolhaDasColunas, ValePara, type Coluna, type LadoNaTela } from "./PartesDoLado";
 import { OndeEhUsada, QuemMaisMuda } from "./QuemUsaAChave";
-import { API_CHAVES, salvarChave, type RascunhoChave } from "./salvarChave";
-import { algunsNomes, ondeSeUsaAChave } from "./textos";
+import { API_CHAVES, ladosQueMudam, salvarChave, type RascunhoChave } from "./salvarChave";
+import { ondeSeUsaAChave, quantosUsam } from "./textos";
 import { enderecoDaRegra, oTipo, type FormularioRegra } from "./tipos";
-import { naLinha, novaLinha, useFormulario, type Definicao, type Problema } from "./useFormulario";
+import { JaExplicado, naLinha, novaLinha, useFormulario, type Definicao, type Problema } from "./useFormulario";
 import { useLadoDaChave } from "./useLadoDaChave";
-import { nomeDaRegra, useRegrasDoTipo } from "./useRegras";
+import { nomeDaRegra, useRegrasDoTipo, useReler } from "./useRegras";
 import { aoExcluirChave, quemMaisMuda, usosDaChave, type RegraQueCita } from "./usosDaChave";
 
-type Coluna = { id: string; coluna: string };
 type CamposDaChave = {
     nome: string;
     descricao: string;
@@ -37,17 +35,18 @@ type CamposDaChave = {
 const subtipoDe = (chave?: ChaveDoLado | null) => chave?.base_subtipo ?? "";
 const colunasDe = (chave?: ChaveDoLado | null): Coluna[] => (chave?.columns ?? []).map((coluna, i) => ({ id: String(i), coluna }));
 
-function rascunhoDe(campos: CamposDaChave, gravada?: ChaveCadastrada): RascunhoChave {
+/** `separar`: os lados que ganham uma chave nova, para a de agora continuar como está para quem mais a usa. */
+function rascunhoDe(campos: CamposDaChave, gravada?: ChaveCadastrada, separar: Lado[] = []): RascunhoChave {
     const lado = (l: Lado) => {
         if (campos[`falta_${l}`]) return null;
         const chave = gravada?.[CAMPO_DO_LADO[l]];
-        const serve = !!chave && (ehAvulsa(gravada) || ladoCerto(chave, l));
+        const serve = !!chave && !separar.includes(l) && (ehAvulsa(gravada) || ladoCerto(chave, l));
         return { chaveId: serve ? chave.id : null, subtipo: campos[`subtipo_${l}`] || null, colunas: campos[`colunas_${l}`].map((c) => c.coluna) };
     };
     return { nome: campos.nome, descricao: campos.descricao || null, a: lado("a"), b: lado("b") };
 }
 
-type Corpo = { campos: CamposDaChave; gravada?: ChaveCadastrada };
+type Corpo = { campos: CamposDaChave; gravada?: ChaveCadastrada; separar?: Lado[] };
 
 const CHAVE: Definicao<ChaveCadastrada, CamposDaChave> = {
     tipo: oTipo("chaves"),
@@ -62,15 +61,18 @@ const CHAVE: Definicao<ChaveCadastrada, CamposDaChave> = {
         colunas_a: colunasDe(a),
         colunas_b: colunasDe(b),
     }),
-    paraEnviar: (campos, gravada): Corpo => ({ campos, gravada }),
+    paraEnviar: (campos, gravada, separar): Corpo => ({ campos, gravada, separar: separar as Lado[] | undefined }),
     ler: lerChave,
     // Sem a gravada: se outra janela a excluiu, os lados dela podem ter ido junto.
     criar: async ({ campos }: Corpo) => ({ data: await salvarChave(null, rascunhoDe(campos), API_CHAVES) }),
-    mudar: async (id, { campos, gravada }: Corpo) => ({ data: await salvarChave(id > 0 ? id : null, rascunhoDe(campos, gravada), API_CHAVES, gravada) }),
+    mudar: async (id, { campos, gravada, separar }: Corpo) => ({ data: await salvarChave(id > 0 ? id : null, rascunhoDe(campos, gravada, separar), API_CHAVES, gravada) }),
     excluir: excluirChave,
     // As de Nova atribuição, quantas chaves há em cada subtipo e as colunas que as regras mostram.
     tambem: [["keysPairs"], ["baseSubtypes"], ["configsConciliacao"]],
 };
+
+/** Mudou em outra janela desde que esta a leu? */
+const mudouDesde = (antes: ChaveCadastrada, agora: ChaveCadastrada) => JSON.stringify(CHAVE.abrir(antes)) !== JSON.stringify(CHAVE.abrir(agora));
 
 const PLURAL = { a: "contábeis", b: "fiscais" };
 
@@ -100,13 +102,42 @@ const Chave: FormularioRegra = (props) => {
     const lados = { a: contabil, b: fiscal };
     const subtipos = useRegrasDoTipo<BaseSubtype>(oTipo("subtipos"));
     const { data: todas = [] } = useRegrasDoTipo<ChaveCadastrada>(CHAVE.tipo);
-    const { data: regras = [] } = useRegrasDoTipo<RegraQueCita>(oTipo("conciliacao"));
+    const deConciliacao = useRegrasDoTipo<RegraQueCita>(oTipo("conciliacao"));
+    const reler = useReler();
 
-    const usos = regra && usosDaChave(regra, todas, regras);
+    const usos = regra && usosDaChave(regra, todas, deConciliacao.data ?? []);
+    // Sem as regras, não se sabe se alguma cita um lado sozinho: não saber não é ninguém usar.
+    const sabeOnde = !!deConciliacao.data;
     const avulsa = !!regra && ehAvulsa(regra);
     const completada = regra && form.sumiu ? completadaEm(regra, todas) : undefined;
 
-    const mudaMais = usos && !form.sumiu ? quemMaisMuda(rascunhoDe(campos, regra), regra, usos) : null;
+    const lerQuemUsa = async () => {
+        const [chaves, regrasDeAgora] = await Promise.all([reler<ChaveCadastrada>(CHAVE.tipo), reler<RegraQueCita>(oTipo("conciliacao"))]);
+        return { chaves, regras: regrasDeAgora, atual: chaves.find((c) => c.id === props.id) };
+    };
+    const antesDeSalvar = async (): Promise<PerguntaAoSalvar | "parar" | null> => {
+        // Só o que muda num lado que já existe chega a mais alguém.
+        if (!regra || form.sumiu || ladosQueMudam(rascunhoDe(campos, regra), regra).length === 0) return null;
+        const { chaves, regras, atual } = await lerQuemUsa();
+        if (!atual || mudouDesde(regra, atual)) return "parar";
+        const muda = quemMaisMuda(rascunhoDe(campos, atual), atual, chaves, regras, (l, coluna) => lados[l].tituloDaColuna(coluna) ?? coluna);
+        if (!muda) return null;
+        const [todasElas, soEsta] = [{ texto: "Mudar todas" }, { texto: "Mudar só esta", escolha: muda.lados }];
+        return {
+            titulo: muda.titulo,
+            texto: <QuemMaisMuda {...muda} />,
+            opcoes: muda.quebra ? [soEsta, todasElas] : [todasElas, soEsta],
+            assinatura: JSON.stringify(muda),
+        };
+    };
+    const antesDeExcluir = async () => {
+        const { chaves, regras, atual } = await lerQuemUsa();
+        // A que não existe mais já sai da tela com a lista nova.
+        if (!atual) throw new JaExplicado("Esta chave já foi excluída em outra janela.");
+        const deAgora = usosDaChave(atual, chaves, regras);
+        if (deAgora.usos.length > 0) throw new JaExplicado(`Esta chave passou a ser usada em ${quantosUsam(deAgora.usos)}, e não pode ser excluída enquanto estiver em uso.`);
+        return aoExcluirChave(atual, deAgora);
+    };
 
     // ------------------------------------------------------------ o que há de errado
 
@@ -167,162 +198,39 @@ const Chave: FormularioRegra = (props) => {
         abrirOuFechar(l, sim);
     };
 
-    // ------------------------------------------------------------ cada parte de um lado
-
-    const dosDois = (parte: (l: Lado) => JSX.Element | null) => ({ a: parte("a"), b: parte("b") });
-
-    const valePara = (l: Lado) => {
-        if (campos[`falta_${l}`]) return null;
-        const subtipo = campos[`subtipo_${l}`];
-        const existe = !subtipos.data || !subtipo || subtipos.data.some((s) => s.name === subtipo);
-        return (
-            <CampoDeEscolha
-                {...form.ligar(`subtipo_${l}`)}
-                rotuloNaEspinha
-                rotulo={`Vale para, ${NOME_DO_LADO[l]}`}
-                valor={subtipo}
-                nenhum="Todos os subtipos"
-                opcoes={(subtipos.data ?? []).map(({ name }) => ({ valor: name, texto: name }))}
-                sumiu={subtipo}
-                aoEscolher={(novo) => mudar({ [`subtipo_${l}`]: novo })}
-                recado={!existe && "Este subtipo foi excluído. Vale para as bases que ainda têm esse nome."}
-            />
-        );
-    };
-
-    const erroDas = (l: Lado) => {
-        const erro = form.ditos(`colunas_${l}`, problemas)[0]?.texto;
-        return (
-            erro && (
-                <p id={`${id}-${l}`} className="my-1.5 text-[13px] [overflow-wrap:anywhere]">
-                    {erro}
-                </p>
-            )
-        );
-    };
-    /** O que mais há a dizer das colunas de um lado, com a lista aberta ou fechada. */
-    const recados = (l: Lado) => {
+    const naTela = (l: Lado): LadoNaTela => {
         const chave = regra?.[CAMPO_DO_LADO[l]];
-        const trocada = chave && !avulsa && !ladoCerto(chave, l);
-        const deQuem = usos?.divide[l].map((c) => nomeDaRegra(c, CHAVE.tipo)) ?? [];
-        return (
-            <div className="text-[13px] [overflow-wrap:anywhere]">
-                {trocada && (
-                    <p className="mt-1.5">
-                        <Aviso>
-                            Este lado aponta para uma chave {ladoCerto(chave, l === "a" ? "b" : "a") ? NOME_DO_LADO[l === "a" ? "b" : "a"] : "sem lado"}. Ela funciona
-                            assim. Se você mudar este lado, uma {NOME_DO_LADO[l]} entra no lugar.
-                        </Aviso>
-                    </p>
-                )}
-                {deQuem.length > 0 && (
-                    <p className="mt-1.5 text-muted-foreground">
-                        O lado {NOME_DO_LADO[l]} também é de {algunsNomes(deQuem)}.
-                    </p>
-                )}
-            </div>
-        );
+        return {
+            l,
+            lado: lados[l],
+            falta: campos[`falta_${l}`],
+            faltava: !!regra && !form.sumiu && !chave,
+            aberto: abertos[l],
+            subtipo: campos[`subtipo_${l}`],
+            subtipos: subtipos.data,
+            ligadoAoSubtipo: form.ligar(`subtipo_${l}`),
+            colunas: campos[`colunas_${l}`],
+            linhas: Math.max(quantasA, quantasB),
+            erro: form.ditos(`colunas_${l}`, problemas)[0]?.texto,
+            idDoErro: `${id}-${l}`,
+            trocada: chave && !avulsa && !ladoCerto(chave, l) ? chave : undefined,
+            deQuem: usos?.divide[l].map((c) => nomeDaRegra(c, CHAVE.tipo)) ?? [],
+            tituloDa: (coluna) => tituloDa(l, coluna),
+            refColunas: form.refDe(`colunas_${l}`),
+            refDaAcao: (coluna, qual) => form.refDe(acao(l, coluna, qual)),
+            aoEscolherSubtipo: (novo) => mudar({ [`subtipo_${l}`]: novo }),
+            aoAbrir: (aberto) => abrirOuFechar(l, aberto),
+            aoCompletar: (sim) => completar(l, sim),
+            aoMarcar: (coluna, sim) => marcar(l, coluna, sim),
+            aoMover: (i, passo) => mover(l, i, passo),
+            aoRemover: (i) => {
+                const vizinha = remover(l, i);
+                form.focarDepois(...(vizinha ? [acao(l, vizinha, "remover")] : []), `colunas_${l}`);
+            },
+        };
     };
-
-    /** O botão que recebe o foco quando há algo errado nas colunas deste lado, e a lista está fechada. */
-    const botaoDasColunas = (l: Lado) => {
-        const falta = campos[`falta_${l}`];
-        const erradoPor = form.ditos(`colunas_${l}`, problemas).length > 0 ? `${id}-${l}` : undefined;
-        const texto = falta ? "Completar" : campos[`colunas_${l}`].length > 0 ? "Mudar colunas" : "Escolher colunas";
-        return (
-            <Acao
-                ref={form.refDe(`colunas_${l}`)}
-                aria-label={falta ? `Completar o lado ${NOME_DO_LADO[l]}` : `${texto}, ${NOME_DO_LADO[l]}`}
-                aria-describedby={erradoPor}
-                className="-ml-1 mt-1.5"
-                onClick={() => (falta ? completar(l, true) : abrirOuFechar(l, true))}
-            >
-                {texto}
-            </Acao>
-        );
-    };
-    const oQueFalta = (l: Lado) => <p>Falta o lado {NOME_DO_LADO[l]}. Só com os dois lados a chave pode ser escolhida numa regra.</p>;
-
-    const ladoFechado = (l: Lado) => (
-        <>
-            {campos[`falta_${l}`] ? (
-                oQueFalta(l)
-            ) : campos[`colunas_${l}`].length === 0 ? (
-                <LadoSemUso>Nenhuma coluna escolhida</LadoSemUso>
-            ) : (
-                <Fichas numeradas={Math.max(quantasA, quantasB) > 2} rotulo={`Colunas, ${NOME_DO_LADO[l]}`} lado={lados[l]} colunas={nomesDas(l)} />
-            )}
-            {erroDas(l)}
-            {recados(l)}
-            {botaoDasColunas(l)}
-        </>
-    );
-
-    const naPosicao = (l: Lado, i: number) => {
-        const atuais = campos[`colunas_${l}`];
-        const atual = atuais[i];
-        const oQue = `${i + 1}ª coluna`;
-        if (campos[`falta_${l}`]) return null;
-        if (!atual) return <LadoSemUso>{Math.max(quantasA, quantasB) === 0 ? "Nenhuma coluna escolhida" : `Falta a ${oQue}`}</LadoSemUso>;
-        return (
-            <div className="flex flex-wrap items-center gap-x-3">
-                <p className={cn("my-1", ficha(lados[l].faltam([atual.coluna]).length > 0))}>
-                    <span className="sr-only">
-                        {oQue} {NOME_DO_LADO[l]}:{" "}
-                    </span>
-                    {tituloDa(l, atual.coluna)}
-                </p>
-                {abertos[l] && (
-                    <AcoesDaLinha
-                        oQue={`a ${oQue} ${NOME_DO_LADO[l]}`}
-                        lugar={i + 1}
-                        quantas={atuais.length}
-                        refDe={(qual) => form.refDe(acao(l, atual, qual))}
-                        aoMover={(passo) => mover(l, i, passo)}
-                        aoRemover={() => {
-                            const vizinha = remover(l, i);
-                            form.focarDepois(...(vizinha ? [acao(l, vizinha, "remover")] : []), `colunas_${l}`);
-                        }}
-                        className="-ml-1"
-                    />
-                )}
-            </div>
-        );
-    };
-
-    const deOndeVem = (l: Lado) => {
-        if (!abertos[l] || campos[`falta_${l}`]) {
-            return (
-                <>
-                    {campos[`falta_${l}`] && oQueFalta(l)}
-                    {erroDas(l)}
-                    {recados(l)}
-                    {botaoDasColunas(l)}
-                </>
-            );
-        }
-        const faltava = !!regra && !form.sumiu && !regra[CAMPO_DO_LADO[l]];
-        return (
-            <>
-                {/* Em cima: embaixo de uma lista comprida, ninguém o veria. */}
-                {erroDas(l)}
-                <PainelDeColunas
-                    lado={lados[l]}
-                    subtipo={campos[`subtipo_${l}`]}
-                    escolhidas={nomesDas(l)}
-                    aoMarcar={(coluna, sim) => marcar(l, coluna, sim)}
-                    refPainel={form.refDe(`colunas_${l}`)}
-                    erradoPor={form.ditos(`colunas_${l}`, problemas).length > 0 ? `${id}-${l}` : undefined}
-                >
-                    <Acao aria-label={`Pronto, ${NOME_DO_LADO[l]}`} className="-ml-1" onClick={() => abrirOuFechar(l, false)}>
-                        Pronto
-                    </Acao>
-                    {faltava && <Acao onClick={() => completar(l, false)}>Deixar sem o lado {NOME_DO_LADO[l]}</Acao>}
-                </PainelDeColunas>
-                {recados(l)}
-            </>
-        );
-    };
+    const daTela = { a: naTela("a"), b: naTela("b") };
+    const dosDois = (Parte: ComponentType<LadoNaTela>) => ({ a: <Parte {...daTela.a} />, b: <Parte {...daTela.b} /> });
 
     const desiguais = colunasDesiguais({ colunas: { a: nomesDas("a"), b: nomesDas("b") } });
     const algumAberto = LADOS.some((l) => abertos[l] && !campos[`falta_${l}`]);
@@ -332,10 +240,23 @@ const Chave: FormularioRegra = (props) => {
         <FormularioDaRegra
             form={form}
             problemas={problemas}
-            uso={usos && ondeSeUsaAChave(usos.usos, [...usos.sozinho.a, ...usos.sozinho.b])}
+            uso={
+                sabeOnde ? (
+                    usos && ondeSeUsaAChave(usos.usos, [...usos.sozinho.a, ...usos.sozinho.b])
+                ) : deConciliacao.isError ? (
+                    <>
+                        {explicarFalha("Não foi possível ver onde ela é usada", deConciliacao.error)}{" "}
+                        <button type="button" onClick={() => void deConciliacao.refetch()} className={cn(ELO, "min-h-7")}>
+                            Tentar de novo
+                        </button>
+                    </>
+                ) : (
+                    "Vendo onde ela é usada"
+                )
+            }
             presa={!!usos?.usos.length}
-            aoExcluir={usos ? aoExcluirChave(regra, usos) : ""}
-            perguntaAoSalvar={mudaMais && { titulo: mudaMais.titulo, confirmar: "Mudar todas", texto: <QuemMaisMuda {...mudaMais} /> }}
+            aoExcluir={antesDeExcluir}
+            antesDeSalvar={antesDeSalvar}
             sumiuPorque={
                 completada && (
                     <>
@@ -360,17 +281,17 @@ const Chave: FormularioRegra = (props) => {
             }
         >
             <RegraNoT>
-                <LinhaCampo nome="Vale para" {...dosDois(valePara)} />
+                <LinhaCampo nome="Vale para" {...dosDois(ValePara)} />
                 {algumAberto ? (
                     <>
                         {/* Antes das escolhidas: marcar uma põe uma linha embaixo, e a lista não foge do mouse. */}
                         <LinhaCampo
                             nome="Base das colunas"
                             detalhe={`só para escolher: a chave vale para qualquer base ${campos.subtipo_a || campos.subtipo_b ? "do subtipo " : ""}que tenha as colunas`}
-                            {...dosDois(deOndeVem)}
+                            {...dosDois(EscolhaDasColunas)}
                         />
                         {Array.from({ length: Math.max(quantasA, quantasB, 1) }, (_, i) => (
-                            <LinhaCampo key={i} nome={`${i + 1}ª coluna`} detalhe={i === 0 && NA_MESMA_ORDEM} {...dosDois((l) => naPosicao(l, i))} />
+                            <LinhaCampo key={i} nome={`${i + 1}ª coluna`} detalhe={i === 0 && NA_MESMA_ORDEM} a={<ColunaNaLinha {...daTela.a} i={i} />} b={<ColunaNaLinha {...daTela.b} i={i} />} />
                         ))}
                     </>
                 ) : (
@@ -386,11 +307,11 @@ const Chave: FormularioRegra = (props) => {
                                 )}
                             </>
                         }
-                        {...dosDois(ladoFechado)}
+                        {...dosDois(ColunasEscolhidas)}
                     />
                 )}
             </RegraNoT>
-            {usos && <OndeEhUsada {...usos} avulsa={avulsa} />}
+            {usos && sabeOnde && <OndeEhUsada {...usos} avulsa={avulsa} />}
             <p role="status" className="sr-only">
                 {dito}
             </p>

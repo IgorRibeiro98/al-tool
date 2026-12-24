@@ -1,4 +1,4 @@
-import { LADOS, type Lado } from "@/lib/bases";
+import { outroLado, type Lado } from "@/lib/bases";
 import { aceito, extensao } from "@/lib/arquivosAceitos";
 import { periodoDoNome } from "@/lib/periodo";
 import { problemaNasOpcoes, problemasDe, type Escrito, type ParaImportar } from "./paraImportar";
@@ -34,7 +34,6 @@ export type Acao =
     | { tipo: "recusar"; mensagem: string; ids?: number[] };
 
 export const NOME_DO_LADO = { a: "Contábil", b: "Fiscal" } as const satisfies Record<Lado, string>;
-export const outroLado = (lado: Lado) => LADOS.find((l) => l !== lado)!;
 export const doLado = (itens: ParaImportar[], lado: Lado) => itens.filter((i) => i.lado === lado);
 const mesmo = (x: File, y: File) => x.name === y.name && x.size === y.size && x.lastModified === y.lastModified;
 

@@ -14,20 +14,24 @@ import { comGenero, esteTipo, type Gravada } from "./tipos";
 import type { Campos, Formulario, Problema } from "./useFormulario";
 import { nomeDaRegra } from "./useRegras";
 
+/** Antes de salvar o que muda mais do que esta. As opções vão para `paraEnviar`; a primeira é a recomendada. */
+export type PerguntaAoSalvar = { titulo: string; texto: ReactNode; opcoes: [OpcaoAoSalvar, OpcaoAoSalvar]; /** Muda quando muda o que a pessoa precisa saber. */ assinatura: string };
+type OpcaoAoSalvar = { texto: string; escolha?: unknown };
+
 type FormularioDaRegraProps<R extends Gravada, C extends Campos> = {
     form: Formulario<R, C>;
     /** Na ordem dos campos na tela: o primeiro recebe o foco. O nome vem antes, e já é conferido. */
     problemas?: Problema<C>[];
     /** Onde ela é usada. Só para a que já existe. */
-    uso?: string;
-    /** O que acontece com quem a usa, na pergunta de excluir. */
-    aoExcluir: string;
+    uso?: ReactNode;
+    /** O que acontece com quem a usa, na pergunta de excluir. Uma função confere no banco antes de a pergunta abrir. */
+    aoExcluir: string | (() => Promise<string>);
     /** Há quem não viva sem ela: não se oferece excluir, e a tela diz quem é. */
     presa?: boolean;
     /** Ao lado do nome, o que mais a descreve. */
     descricao?: ReactNode;
-    /** Salvar muda mais do que esta: pergunta antes. Nulo: não há o que perguntar. */
-    perguntaAoSalvar?: { titulo: string; confirmar: string; texto: ReactNode } | null;
+    /** Confere no banco se salvar muda mais do que esta. Nulo: só ela. "parar": ela mesma mudou, e a tela já diz. */
+    antesDeSalvar?: () => Promise<PerguntaAoSalvar | "parar" | null>;
     /** Por que ela não existe mais, se não foi excluída. */
     sumiuPorque?: ReactNode;
     children?: ReactNode;
@@ -35,15 +39,37 @@ type FormularioDaRegraProps<R extends Gravada, C extends Campos> = {
 
 /** O que todo tipo de regra tem: título, Salvar e Excluir sempre à vista, o nome e, embaixo, o que é do tipo. */
 export function FormularioDaRegra<R extends Gravada, C extends Campos>(props: FormularioDaRegraProps<R, C>) {
-    const { form, problemas = [], uso, aoExcluir, presa, descricao, perguntaAoSalvar, sumiuPorque, children } = props;
+    const { form, problemas = [], uso, aoExcluir, presa, descricao, antesDeSalvar, sumiuPorque, children } = props;
     const { tipo, id, campos } = form;
     const [excluindo, setExcluindo] = useState(false);
-    // Como era ao abrir: enquanto ela salva, o que a pergunta diz já mudou.
-    const [pergunta, setPergunta] = useState(perguntaAoSalvar);
+    const [ditoAoExcluir, setDitoAoExcluir] = useState("");
+    const pedirParaExcluir = async () => {
+        const dito = typeof aoExcluir === "string" ? aoExcluir : await form.consultar(aoExcluir, `Não foi possível conferir quem usa ${esteTipo(tipo).toLowerCase()}, e nada foi excluído`);
+        if (dito == null) return;
+        setDitoAoExcluir(dito);
+        setExcluindo(true);
+    };
+
+    const [pergunta, setPergunta] = useState<PerguntaAoSalvar | null>(null);
     const [perguntando, setPerguntando] = useState(false);
-    const perguntar = () => {
-        setPergunta(perguntaAoSalvar);
-        setPerguntando(true);
+    const decidir = () => form.consultar(antesDeSalvar!, `Não foi possível conferir quem mais usa ${esteTipo(tipo).toLowerCase()}, e nada foi salvo`);
+    const perguntarOuSeguir = async () => {
+        const agora = await decidir();
+        if (agora && agora !== "parar") {
+            setPergunta(agora);
+            setPerguntando(true);
+        }
+        return agora === null;
+    };
+    /** A resposta vale para o que a pessoa leu: se outra janela mudou isso enquanto ela lia, a pergunta é outra. */
+    const responder = (qual: 0 | 1) => async () => {
+        const agora = await decidir();
+        if (agora === undefined || agora === "parar") return;
+        if (agora && agora.assinatura !== pergunta!.assinatura) {
+            setPergunta(agora);
+            throw new Error("quem mais usa a chave mudou enquanto a pergunta estava aberta");
+        }
+        await form.gravar(agora?.opcoes[qual].escolha);
     };
     const perguntaAoSair = useSairSemSalvar(form.mudou);
 
@@ -57,7 +83,7 @@ export function FormularioDaRegra<R extends Gravada, C extends Campos>(props: Fo
                 noValidate
                 onSubmit={(e) => {
                     e.preventDefault();
-                    void form.salvar(problemas, perguntaAoSalvar ? perguntar : undefined);
+                    void form.salvar(problemas, antesDeSalvar && perguntarOuSeguir);
                 }}
                 className="flex min-h-0 flex-1 flex-col text-sm"
             >
@@ -66,14 +92,14 @@ export function FormularioDaRegra<R extends Gravada, C extends Campos>(props: Fo
                     apoio={
                         <>
                             <p>{tipo.oQueFaz}</p>
-                            {existe && <p>{uso}</p>}
+                            {existe && uso && <p>{uso}</p>}
                         </>
                     }
                 >
                     <div className="flex flex-col items-end">
                         <div className="flex gap-2.5">
                             {existe && !presa && (
-                                <Button type="button" variant="outline" className="h-9 px-3 font-semibold" onClick={() => setExcluindo(true)}>
+                                <Button type="button" variant="outline" className="h-9 px-3 font-semibold" onClick={() => void pedirParaExcluir()}>
                                     Excluir
                                 </Button>
                             )}
@@ -111,15 +137,16 @@ export function FormularioDaRegra<R extends Gravada, C extends Campos>(props: Fo
                     {children}
                 </div>
             </form>
-            {existe && <Excluir nome={nome} oQue={tipo.nome} aberto={excluindo} aoFechar={() => setExcluindo(false)} excluir={form.excluir} dito={aoExcluir} />}
+            {existe && <Excluir nome={nome} oQue={tipo.nome} aberto={excluindo} aoFechar={() => setExcluindo(false)} excluir={form.excluir} dito={ditoAoExcluir} />}
             <DialogoConfirmar
                 aberto={perguntando}
                 aoFechar={() => setPerguntando(false)}
                 titulo={pergunta?.titulo ?? ""}
                 manter="Cancelar"
-                confirmar={pergunta?.confirmar ?? ""}
+                confirmar={pergunta?.opcoes[0].texto ?? ""}
+                outro={pergunta ? { texto: pergunta.opcoes[1].texto, aoConfirmar: responder(1) } : undefined}
                 icone={null}
-                aoConfirmar={form.gravar}
+                aoConfirmar={responder(0)}
             >
                 {pergunta?.texto}
             </DialogoConfirmar>

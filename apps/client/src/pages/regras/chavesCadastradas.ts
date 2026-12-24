@@ -47,12 +47,20 @@ export function avulsa(chave: ChaveDoLado): ChaveCadastrada {
 
 const cita = (par: ChaveCadastrada, chave: number) => par.contabil_key_id === chave || par.fiscal_key_id === chave;
 
+export type Listas = { pares: ChaveCadastrada[]; chaves: ChaveDoLado[] };
+
+/** O que está no banco agora: os pares e as chaves de cada lado. */
+export async function lerListas(): Promise<Listas> {
+    const [pares, chaves] = await Promise.all([fetchKeysPairs(), fetchKeys()]);
+    return { pares: semEnvelope<ChaveCadastrada[] | undefined>(pares) ?? [], chaves: semEnvelope<ChaveDoLado[] | undefined>(chaves) ?? [] };
+}
+
+export const soltas = ({ pares, chaves }: Listas) => chaves.filter(({ id }) => !pares.some((par) => cita(par, id)));
+
 /** Os pares e as avulsas, uma lista só. */
 export async function buscarChaves(): Promise<{ data: ChaveCadastrada[] }> {
-    const [pares, chaves] = await Promise.all([fetchKeysPairs(), fetchKeys()]);
-    const dosPares = semEnvelope<ChaveCadastrada[] | undefined>(pares) ?? [];
-    const soltas = (semEnvelope<ChaveDoLado[] | undefined>(chaves) ?? []).filter(({ id }) => !dosPares.some((par) => cita(par, id)));
-    return { data: [...dosPares.map(montada), ...soltas.map(avulsa)] };
+    const listas = await lerListas();
+    return { data: [...listas.pares.map(montada), ...soltas(listas).map(avulsa)] };
 }
 
 /** O par em que uma avulsa entrou, se outra janela já a completou. */

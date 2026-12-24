@@ -19,6 +19,15 @@ export const useRegrasDoTipo = <R extends Gravada>(tipo: Tipo) => useQuery(consu
 
 export const useTodasAsRegras = () => useQueries({ queries: TIPOS.map((tipo) => consulta(tipo)) });
 
+/** O que está no banco agora, e não o que a tela já tinha. Um pedido que já estava a caminho pode ter saído antes de uma mudança. */
+export function useReler() {
+    const cache = useQueryClient();
+    return async <R extends Gravada>(tipo: Tipo): Promise<R[]> => {
+        await cache.cancelQueries({ queryKey: [tipo.chave] });
+        return cache.fetchQuery(consulta<R>(tipo));
+    };
+}
+
 /** A que foi gravada sem nome é "Regra 12", como em Nova conciliação, ou "Chave 12". */
 export const nomeDaRegra = ({ id, nome, name }: Gravada, tipo?: Tipo) => (nome ?? name)?.trim() || `${tipo?.id === "chaves" ? "Chave" : "Regra"} ${Math.abs(id)}`;
 

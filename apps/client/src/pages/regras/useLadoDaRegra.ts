@@ -41,6 +41,12 @@ const tem = (colunas: BaseColumn[], coluna: string) => colunas.some((c) => c.sql
 export const asQueFaltam = (colunas: BaseColumn[], daChave: string[]) =>
     daChave.filter((c) => !tem(colunas, c) && !(DERIVADA.test(c) && tem(colunas, c.replace(DERIVADA, ""))));
 
+/** "ABS de Valor": o nome da que ainda não foi criada, a partir do título da coluna de onde ela sai. */
+const tituloDaDerivada = (coluna: string, titulos: Map<string, string>) => {
+    const origem = DERIVADA.test(coluna) && titulos.get(coluna.replace(DERIVADA, ""));
+    return origem ? `${coluna.startsWith("abs_") ? "ABS" : "Inverter"} de ${origem}` : undefined;
+};
+
 /** Um lado da regra: as bases que servem de fonte e as colunas da escolhida. `serve`: quais das lidas daquele lado se oferecem. */
 export function useLadoDaRegra(lado: Lado, baseId: number | null, serve: (base: Base) => boolean = () => true) {
     const bases = useBasesQuery();
@@ -60,7 +66,7 @@ export function useLadoDaRegra(lado: Lado, baseId: number | null, serve: (base: 
     const chegando = dasVistas.some((q) => q.isPending);
     const semResposta = vistas.length === 0 ? "Escolha a base antes" : chegando ? "Carregando" : dasVistas.some((q) => !q.data) ? "Não carregou" : null;
     /** Nulo antes de haver base, ou enquanto uma que ainda não respondeu pode ter o título. Só a coluna que não tem mesmo um sai com o nome interno. */
-    const tituloDaColuna = (coluna: string) => titulos.get(coluna) ?? (semResposta ? null : coluna);
+    const tituloDaColuna = (coluna: string) => titulos.get(coluna) ?? (semResposta ? null : (tituloDaDerivada(coluna, titulos) ?? coluna));
 
     /** A coluna escolhida não está na base. Sem as colunas dela, não dá para saber. */
     const naoTem = (coluna: string) => !!colunas && !!coluna && !tem(colunas, coluna);

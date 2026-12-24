@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from "vitest";
-import { avulsa, montada, type ChaveCadastrada, type ChaveDoLado } from "./chavesCadastradas";
+import { avulsa, montada, type ChaveCadastrada, type ChaveDoLado, type Listas } from "./chavesCadastradas";
 import { outrosPares, salvarChave, type ApiChaves, type RascunhoChave } from "./salvarChave";
 import { SalvaEmParte } from "./useFormulario";
 
@@ -14,18 +14,25 @@ const rascunho = (mudancas: Partial<RascunhoChave> = {}): RascunhoChave => ({
 });
 const semIds = (r = rascunho()): RascunhoChave => ({ ...r, a: { ...r.a!, chaveId: null }, b: { ...r.b!, chaveId: null } });
 
+const recusa = (status: number, error = "caiu") => Object.assign(new Error(error), { response: { status, data: { error } } });
+const AGORA = "2999-01-01 00:00:00";
+
+let erro: () => unknown;
+let listas: Listas;
 let pedidos: unknown[][];
 let falha: (pedido: string) => boolean;
 let api: ApiChaves;
 beforeEach(() => {
     pedidos = [];
     falha = () => false;
+    erro = () => recusa(500);
+    listas = { pares: [], chaves: [] };
     let id = 100;
     const pedir =
         <T,>(nome: string, resposta: (...args: never[]) => T) =>
         async (...args: never[]) => {
             pedidos.push([nome, ...args]);
-            if (falha(`${nome} ${args.map((a) => JSON.stringify(a)).join(" ")}`)) throw new Error("caiu");
+            if (falha(`${nome} ${args.map((a) => JSON.stringify(a)).join(" ")}`)) throw erro();
             return resposta(...args);
         };
     api = {
@@ -34,6 +41,7 @@ beforeEach(() => {
         excluirLado: pedir("excluirLado", () => undefined),
         criarPar: pedir("criarPar", (corpo: object) => ({ id: 900, ...corpo }) as ChaveCadastrada),
         mudarPar: pedir("mudarPar", (qual: number, corpo: object) => ({ ...NOTA, id: qual, ...corpo }) as ChaveCadastrada),
+        ler: pedir("ler", () => listas),
     } as ApiChaves;
 });
 
@@ -59,11 +67,11 @@ it.each([
 
 it("se nem apagar dá certo, diz o que sobrou", async () => {
     falha = (pedido) => /criarPar|excluirLado 101/.test(pedido);
-    const erro = await salvarChave(null, semIds(), api).catch((e) => e);
-    expect(erro).toBeInstanceOf(SalvaEmParte);
-    expect(erro.message).toContain("O lado contábil ficou na lista");
-    expect(erro.message).not.toContain("fiscal ficou");
-    expect(erro.gravada).toBeUndefined();
+    const dito = await salvarChave(null, semIds(), api).catch((e) => e);
+    expect(dito).toBeInstanceOf(SalvaEmParte);
+    expect(dito.message).toContain("O lado contábil ficou na lista");
+    expect(dito.message).not.toContain("fiscal ficou");
+    expect(dito.gravada).toBeUndefined();
 });
 
 it("editar manda só o que mudou", async () => {
@@ -80,14 +88,14 @@ it("editar manda só o que mudou", async () => {
 it("salva pela metade: diz o que foi e o que não foi, e devolve como ficou no banco", async () => {
     falha = (pedido) => pedido.startsWith("mudarLado 2");
     const r = rascunho({ nome: "Outra", a: { chaveId: 1, subtipo: null, colunas: ["nota", "valor"] }, b: { chaveId: 2, subtipo: null, colunas: ["nf", "vl"] } });
-    const erro = await salvarChave(50, r, api, NOTA).catch((e) => e);
-    expect(erro).toBeInstanceOf(SalvaEmParte);
-    expect(erro.message).toMatch(/^O lado contábil já foi salvo\. Falta salvar o lado fiscal e o nome\. O app não respondeu/);
-    expect(erro.gravada).toMatchObject({ id: 50, nome: "Nota", contabil_key: { columns: ["nota", "valor"] }, fiscal_key: { columns: ["nf"] } });
+    const dito = await salvarChave(50, r, api, NOTA).catch((e) => e);
+    expect(dito).toBeInstanceOf(SalvaEmParte);
+    expect(dito.message).toBe("O lado contábil já foi salvo. Falta salvar o lado fiscal e o nome: caiu");
+    expect(dito.gravada).toMatchObject({ id: 50, nome: "Nota", contabil_key: { columns: ["nota", "valor"] }, fiscal_key: { columns: ["nf"] } });
     // De novo, a partir do que ficou: só o que faltava.
     pedidos = [];
     falha = () => false;
-    await salvarChave(50, r, api, erro.gravada);
+    await salvarChave(50, r, api, dito.gravada);
     expect(pedidos).toEqual([
         ["mudarLado", 2, { columns: ["nf", "vl"] }],
         ["mudarPar", 50, { nome: "Outra" }],
@@ -135,4 +143,97 @@ it("outrosPares: quem mais usa uma das chaves de lado, ou só a do lado que inte
     expect(outrosPares(nota, pares, ["b"])).toEqual(["Só fiscal"]);
     expect(outrosPares(nota, pares, [])).toEqual([]);
     expect(outrosPares(pares[4], pares)).toEqual([]);
+});
+
+// ---------------------------------------------------------------- a resposta que se perde
+
+const semResposta = () => new Error("Network Error");
+const nomes = () => pedidos.map(([nome]) => nome);
+const PAR_CRIADO = { id: 900, nome: "Nota", descricao: null, contabil_key_id: 101, fiscal_key_id: 102 };
+const criada = (id: number, base_tipo: string, columns: string[], created_at = AGORA) => ({ ...lado(id, base_tipo, columns), created_at });
+
+it("o par foi criado e a resposta se perdeu: ele é reconhecido, e nada é apagado", async () => {
+    erro = semResposta;
+    falha = (pedido) => pedido.startsWith("criarPar");
+    listas = { pares: [PAR_CRIADO], chaves: [] };
+    await expect(salvarChave(null, semIds(), api)).resolves.toMatchObject({ id: 900, contabil_key: { id: 101 } });
+    expect(nomes()).toEqual(["criarLado", "criarLado", "criarPar", "ler"]);
+});
+
+it("o par foi criado e o app respondeu com erro: a recusa de apagar o lado é que conta, e ele é reconhecido", async () => {
+    falha = (pedido) => pedido.startsWith("criarPar");
+    listas = { pares: [PAR_CRIADO], chaves: [] };
+    api.excluirLado = async () => {
+        throw recusa(409, "em uso");
+    };
+    await expect(salvarChave(null, semIds(), api)).resolves.toMatchObject({ id: 900 });
+});
+
+it("sem poder ler nem apagar, diz que ela pode ter sido criada, e não que sobraram lados", async () => {
+    erro = semResposta;
+    falha = (pedido) => /criarPar|ler|excluirLado/.test(pedido);
+    const dito = await salvarChave(null, semIds(), api).catch((e) => e);
+    expect(dito).toBeInstanceOf(SalvaEmParte);
+    expect(dito.message).toContain("A chave pode ter sido criada mesmo assim. Confira na lista antes de tentar de novo.");
+    expect(dito.message).not.toContain("ficou na lista");
+});
+
+it("o primeiro lado foi criado e a resposta se perdeu: segue com ele", async () => {
+    erro = semResposta;
+    falha = (pedido) => pedido.includes("CONTABIL");
+    listas = { pares: [], chaves: [criada(77, "CONTABIL", ["nota"]), criada(76, "CONTABIL", ["valor"]), criada(5, "CONTABIL", ["nota"], "2025-01-01 00:00:00")] };
+    await salvarChave(null, semIds(), api);
+    expect(pedidos.at(-1)).toEqual(["criarPar", { nome: "Nota", descricao: null, contabil_key_id: 77, fiscal_key_id: 101 }]);
+});
+
+it.each([
+    ["a lista diz que ele não foi criado", [criada(5, "CONTABIL", ["nota"], "2025-01-01 00:00:00")], false],
+    ["há dois iguais, e não dá para saber qual é", [criada(77, "CONTABIL", ["nota"]), criada(78, "CONTABIL", ["nota"])], true],
+])("o primeiro lado fica sem resposta e %s", async (_, chaves, duvida) => {
+    erro = semResposta;
+    falha = (pedido) => pedido.includes("CONTABIL");
+    listas = { pares: [], chaves };
+    const dito = await salvarChave(null, semIds(), api).catch((e) => e);
+    expect(nomes()).toEqual(["criarLado", "ler"]);
+    expect(dito.message.includes("O lado contábil pode ter sido criado mesmo assim. Confira na lista")).toBe(duvida);
+});
+
+it("a mudança de um lado que ficou sem resposta, mas foi gravada, não é uma falha", async () => {
+    erro = semResposta;
+    falha = (pedido) => pedido.startsWith("mudarLado");
+    listas = { pares: [], chaves: [lado(2, "FISCAL", ["nf", "vl"])] };
+    const salva = await salvarChave(50, rascunho({ b: { chaveId: 2, subtipo: null, colunas: ["nf", "vl"] } }), api, NOTA);
+    expect(salva.fiscal_key!.columns).toEqual(["nf", "vl"]);
+});
+
+it("o lado que outra janela excluiu é dito em português, e a chave não passa por excluída", async () => {
+    erro = () => recusa(404, "Not found");
+    falha = (pedido) => pedido.startsWith("mudarLado 2");
+    const r = rascunho({ a: { chaveId: 1, subtipo: null, colunas: ["nota", "valor"] }, b: { chaveId: 2, subtipo: null, colunas: ["nf", "vl"] } });
+    const dito = await salvarChave(50, r, api, NOTA).catch((e) => e);
+    expect(dito.message).toBe("O lado contábil já foi salvo. Falta salvar o lado fiscal, porque o lado fiscal foi excluído em outra janela.");
+    const so = await salvarChave(50, { ...r, a: rascunho().a }, api, NOTA).catch((e) => e);
+    expect(so).toBeInstanceOf(SalvaEmParte);
+    expect(so.message).toBe("Não foi possível salvar, porque o lado fiscal foi excluído em outra janela.");
+});
+
+// ---------------------------------------------------------------- mudar só esta
+
+const SO_ESTA = rascunho({ a: { chaveId: null, subtipo: null, colunas: ["valor"] } });
+
+it("mudar só esta cria o lado novo, aponta o par para ele e não toca no antigo", async () => {
+    await salvarChave(50, SO_ESTA, api, NOTA);
+    expect(pedidos).toEqual([
+        ["criarLado", { nome: "Nota", descricao: null, base_tipo: "CONTABIL", base_subtipo: null, columns: ["valor"] }],
+        ["mudarPar", 50, { contabil_key_id: 101 }],
+    ]);
+});
+
+it("mudar só esta: se o par não muda, o lado novo é apagado; se mudou sem resposta, é reconhecido", async () => {
+    falha = (pedido) => pedido.startsWith("mudarPar");
+    await expect(salvarChave(50, SO_ESTA, api, NOTA)).rejects.toThrow("caiu");
+    expect(pedidos.at(-1)).toEqual(["excluirLado", 101]);
+    erro = semResposta;
+    listas = { pares: [{ ...NOTA, contabil_key_id: 102 }], chaves: [] };
+    await expect(salvarChave(50, SO_ESTA, api, NOTA)).resolves.toMatchObject({ id: 50, contabil_key: { id: 102, columns: ["valor"] } });
 });

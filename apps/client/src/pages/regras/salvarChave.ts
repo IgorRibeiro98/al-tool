@@ -1,10 +1,10 @@
-import { explicarFalha } from "@/hooks/useNotas";
+import { explicarFalha, naoExiste } from "@/hooks/useNotas";
 import { LADOS, NOME_DO_LADO, TIPO_DO_LADO, type Lado } from "@/lib/bases";
 import { semEnvelope } from "@/lib/envelope";
 import { emLista } from "@/lib/periodo";
 import { createKeysPair, updateKeysPair } from "@/services/keysPairsService";
 import { createKey, deleteKey, updateKey } from "@/services/keysService";
-import { avulsa, CAMPO_DO_LADO, ladoCerto, montada, type ChaveCadastrada, type ChaveDoLado } from "./chavesCadastradas";
+import { avulsa, CAMPO_DO_LADO, ladoCerto, lerListas, montada, soltas, type ChaveCadastrada, type ChaveDoLado, type Listas } from "./chavesCadastradas";
 import { oTipo } from "./tipos";
 import { SalvaEmParte } from "./useFormulario";
 import { nomeDaRegra } from "./useRegras";
@@ -23,6 +23,8 @@ export type ApiChaves = {
     excluirLado: (id: number) => Promise<unknown>;
     criarPar: (corpo: CorpoDoPar) => Promise<ChaveCadastrada>;
     mudarPar: (id: number, corpo: Partial<CorpoDoPar>) => Promise<ChaveCadastrada>;
+    /** O que está no banco agora, para saber de um pedido que ficou sem resposta. */
+    ler: () => Promise<Listas>;
 };
 
 export const API_CHAVES: ApiChaves = {
@@ -31,6 +33,7 @@ export const API_CHAVES: ApiChaves = {
     excluirLado: deleteKey,
     criarPar: async (corpo) => semEnvelope(await createKeysPair(corpo)),
     mudarPar: async (id, corpo) => semEnvelope(await updateKeysPair(id, corpo)),
+    ler: lerListas,
 };
 
 /** Do que se quer gravar, só o que é diferente do gravado. Vazio e nulo são o mesmo. */
@@ -50,17 +53,38 @@ export const outrosPares = (par: KeysPair, pares: KeysPair[], lados: Lado[] = LA
 export const paresQueDividem = <P extends KeysPair>(par: KeysPair, pares: P[], lados: Lado[] = LADOS): P[] =>
     pares.filter((outro) => outro.id !== par.id && lados.some((l) => par[`${CAMPO_DO_LADO[l]}_id`] != null && outro[`${CAMPO_DO_LADO[l]}_id`] === par[`${CAMPO_DO_LADO[l]}_id`]));
 
+const semResposta = (erro: unknown) => !(erro as { response?: unknown }).response;
+const emUso = (erro: unknown) => (erro as { response?: { status?: number } }).response?.status === 409;
+/** Agora, como o app grava: em UTC, até o segundo. */
+const agora = () => new Date().toISOString().slice(0, 19).replace("T", " ");
+
 /**
  * Grava a chave: a contábil, a fiscal e o par, nesta ordem, e só o que mudou. `parId` nulo cria o par, ou muda só a
  * avulsa, se um lado continua faltando. `gravada`: como ela está no banco. Devolve como ficou, sem reler: uma leitura
  * que falhasse depois de tudo salvo pareceria uma recusa.
  *
  * São vários pedidos, e um deles pode falhar. O que foi criado é apagado; o que foi mudado fica, e o erro diz o quê.
+ * Um pedido pode também dar certo e a resposta se perder: aí o banco diz se deu, e tentar de novo não cria outra.
  */
 export async function salvarChave(parId: number | null, r: RascunhoChave, api: ApiChaves, gravada?: ChaveCadastrada): Promise<ChaveCadastrada> {
     const lados: Record<Lado, ChaveDoLado | null> = { a: gravada?.contabil_key ?? null, b: gravada?.fiscal_key ?? null };
     const dados = { nome: r.nome, descricao: r.descricao };
     const soUmLado = parId == null && !(r.a && r.b);
+
+    /** `achar`: nas listas de agora, o que este pedido teria deixado. `duvida`: o que dizer se não der para saber. */
+    let talvez = "";
+    const pedir = async <T>(pedido: () => Promise<T>, achar: (listas: Listas) => T[], duvida = ""): Promise<T> => {
+        try {
+            return await pedido();
+        } catch (erro) {
+            if (!semResposta(erro)) throw erro;
+            const listas = await api.ler().catch(() => null);
+            const achados = listas ? achar(listas) : [];
+            if (achados.length === 1) return achados[0];
+            if (!listas || achados.length > 1) talvez = duvida;
+            throw erro;
+        }
+    };
 
     const criados: Lado[] = [];
     const passos = LADOS.flatMap((l) => {
@@ -71,47 +95,75 @@ export async function salvarChave(parId: number | null, r: RascunhoChave, api: A
         if (novo.chaveId == null) {
             // Do outro tipo, mas ninguém mexeu: o par continua valendo com ela.
             if (parId != null && antes && !temAlgo(diferente(corpoDe(novo), antes))) return [];
-            const criar = async () => {
-                lados[l] = await api.criarLado({ ...dados, descricao: soUmLado ? r.descricao : null, base_tipo: TIPO_DO_LADO[l], ...corpoDe(novo) });
+            const fazer = async () => {
+                const corpo = { ...dados, descricao: soUmLado ? r.descricao : null, base_tipo: TIPO_DO_LADO[l], ...corpoDe(novo) };
+                const inicio = agora();
+                const esta = (k: ChaveDoLado) => (k.created_at ?? "") >= inicio && !temAlgo(diferente(corpo, k));
+                lados[l] = await pedir(
+                    () => api.criarLado(corpo),
+                    (listas) => soltas(listas).filter(esta),
+                    `O${oQue.slice(1)} pode ter sido criado mesmo assim. Confira na lista antes de tentar de novo.`,
+                );
                 criados.push(l);
             };
-            return [{ oQue, fazer: criar, desfaz: true }];
+            return [{ oQue, fazer, desfaz: true }];
         }
         // A avulsa sem tipo, de uma versão antiga, não entraria no par.
         const tipo = antes && !ladoCerto(antes, l) && { base_tipo: TIPO_DO_LADO[l] };
         const corpo = diferente({ ...(soUmLado && dados), ...tipo, ...corpoDe(novo) }, antes);
-        const mudar = async () => {
-            lados[l] = await api.mudarLado(novo.chaveId!, corpo);
+        const id = novo.chaveId;
+        const fazer = async () => {
+            lados[l] = await pedir(
+                () => api.mudarLado(id, corpo),
+                ({ chaves }) => chaves.filter((k) => k.id === id && !temAlgo(diferente(corpo, k))),
+            );
         };
-        return temAlgo(corpo) ? [{ oQue, fazer: mudar, desfaz: false }] : [];
+        return temAlgo(corpo) ? [{ oQue, fazer, desfaz: false }] : [];
     });
 
     const antes = { ...lados };
     let feitos = 0;
-    let par = gravada;
     const doPar = diferente(dados, gravada);
+    /** O que o par passa a ser, quando os lados já estão prontos. */
+    const mudancas = () => ({ ...doPar, ...Object.fromEntries(criados.map((l) => [`${CAMPO_DO_LADO[l]}_id`, lados[l]!.id])) });
+    // Os lados criados agora são só deste par: quem os tem é ele.
+    const oPar = ({ pares }: Listas) =>
+        pares.filter((p) =>
+            parId == null ? p.contabil_key_id === lados.a!.id && p.fiscal_key_id === lados.b!.id : p.id === parId && !temAlgo(diferente(mudancas(), p)),
+        );
+    const pronta = (par: ChaveCadastrada) => montada({ ...par, contabil_key: lados.a, fiscal_key: lados.b });
     try {
         for (const { fazer } of passos) {
             await fazer();
             feitos++;
         }
         if (soUmLado) return avulsa((lados.a ?? lados.b)!);
-        const novosIds = Object.fromEntries(criados.map((l) => [`${CAMPO_DO_LADO[l]}_id`, lados[l]!.id]));
-        if (parId == null) par = await api.criarPar({ ...dados, contabil_key_id: lados.a!.id, fiscal_key_id: lados.b!.id });
-        else if (temAlgo({ ...doPar, ...novosIds })) par = await api.mudarPar(parId, { ...doPar, ...novosIds });
-        return montada({ ...par!, contabil_key: lados.a, fiscal_key: lados.b });
+        if (parId == null) return pronta(await pedir(() => api.criarPar({ ...dados, contabil_key_id: lados.a!.id, fiscal_key_id: lados.b!.id }), oPar));
+        return pronta(temAlgo(mudancas()) ? await pedir(() => api.mudarPar(parId, mudancas()), oPar) : gravada!);
     } catch (erro) {
+        const noPar = feitos === passos.length;
         const sobraram: Lado[] = [];
-        for (const l of criados.reverse()) {
+        for (const l of [...criados].reverse()) {
             try {
                 await api.excluirLado(lados[l]!.id);
-            } catch {
+            } catch (recusa) {
+                if (noPar && emUso(recusa)) {
+                    // Só este par pode usá-la: ele foi gravado, e a resposta é que não chegou.
+                    const [par] = await api.ler().then(oPar, () => []);
+                    if (par) return pronta(par);
+                }
+                if (noPar && (emUso(recusa) || semResposta(erro))) {
+                    talvez = `${parId == null ? "A chave pode ter sido criada" : "A mudança pode ter sido gravada"} mesmo assim. Confira na lista antes de tentar de novo.`;
+                }
                 sobraram.push(l);
             }
-            lados[l] = antes[l];
         }
+        for (const l of criados) lados[l] = antes[l];
+
         const mudados = passos.slice(0, feitos).filter((p) => !p.desfaz);
-        if (mudados.length === 0 && sobraram.length === 0) throw erro;
+        // Um lado que não existe mais não é a chave que não existe mais.
+        const semOLado = !noPar && !soUmLado && naoExiste(erro);
+        if (mudados.length === 0 && sobraram.length === 0 && !talvez && !semOLado) throw erro;
 
         const faltam = [
             ...passos.filter((p) => !mudados.includes(p)).map((p) => p.oQue),
@@ -122,7 +174,10 @@ export async function salvarChave(parId: number | null, r: RascunhoChave, api: A
             mudados.length === 0
                 ? "Não foi possível salvar"
                 : `${mudados.length === 2 ? "Os dois lados já foram salvos" : `O${mudados[0].oQue.slice(1)} já foi salvo`}. Falta salvar ${emLista(faltam)}`;
+        const motivo = naoExiste(erro)
+            ? `${oQueHouve}, porque ${noPar ? "a chave foi excluída" : `${passos[feitos].oQue} foi excluído`} em outra janela.`
+            : explicarFalha(oQueHouve, erro);
         const sobra = sobraram.sort().map((l) => `O lado ${NOME_DO_LADO[l]} ficou na lista como uma chave sem o outro lado. Abra essa chave para completar ou excluir.`);
-        throw new SalvaEmParte([explicarFalha(oQueHouve, erro), ...sobra].join(" "), mudados.length > 0 ? montada({ ...gravada!, contabil_key: lados.a, fiscal_key: lados.b }) : undefined);
+        throw new SalvaEmParte([motivo, ...(talvez ? [talvez] : sobra)].join(" "), mudados.length > 0 ? pronta(gravada!) : undefined);
     }
 }

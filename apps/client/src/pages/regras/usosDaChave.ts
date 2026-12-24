@@ -48,19 +48,65 @@ export function aoExcluirChave(chave: ChaveCadastrada, { divide, sozinho }: Usos
         .join(" ");
 }
 
+type Colunas = Record<Lado, string[]>;
+type Titulo = (lado: Lado, coluna: string) => string;
+
+const quantas = (n: number) => `${n} ${n === 1 ? "coluna" : "colunas"}`;
+/** Cada coluna contábil com a fiscal do mesmo lugar: é assim que o motor as junta. */
+const comparacoes = ({ a, b }: Colunas) => a.slice(0, b.length).map((coluna, i) => ({ a: coluna, b: b[i], chave: JSON.stringify([coluna, b[i]]) }));
+
+/** O que muda numa chave que divide um lado com esta. Vazio: compara o mesmo que antes. */
+function efeito(antes: Colunas, depois: Colunas, titulo: Titulo): string {
+    if (!depois.a.length || !depois.b.length) return "";
+    if (depois.a.length !== depois.b.length) return `fica com ${quantas(depois.a.length)} na contábil e ${depois.b.length} na fiscal, e quase nunca vai casar`;
+    const so = (estas: Colunas, sem: Colunas) => comparacoes(estas).filter((x) => !comparacoes(sem).some((y) => y.chave === x.chave));
+    const dizer = (quais: ReturnType<typeof comparacoes>) => algunsNomes(quais.map((x) => `${titulo("a", x.a)} com ${titulo("b", x.b)}`));
+    const [novas, perdidas] = [so(depois, antes), so(antes, depois)];
+    return novas.length > 0 ? `passa a comparar ${dizer(novas)}` : perdidas.length > 0 ? `deixa de comparar ${dizer(perdidas)}` : "";
+}
+
+const mesmas = (x: Colunas, y: Colunas) => JSON.stringify([x.a, x.b]) === JSON.stringify([y.a, y.b]);
+
 /** Salvar mudaria um lado que é também de outras chaves, ou que uma regra cita sozinho: a pergunta. Nulo: só esta muda. */
-export function quemMaisMuda(r: RascunhoChave, chave: ChaveCadastrada, { usos, divide, sozinho }: UsosDaChave) {
-    if (ehAvulsa(chave)) return null;
+export function quemMaisMuda(r: RascunhoChave, chave: ChaveCadastrada, todas: ChaveCadastrada[], regras: RegraQueCita[], titulo: Titulo) {
+    const { usos, divide, sozinho } = usosDaChave(chave, todas, regras);
     const lados = ladosQueMudam(r, chave).filter((l) => divide[l].length + sozinho[l].length > 0);
     if (lados.length === 0) return null;
+
+    // As colunas novas valem para quem cita a mesma chave de lado; o outro lado de cada um fica como está.
+    const cadastradas = new Map(todas.flatMap((c) => LADOS.map((l) => c[CAMPO_DO_LADO[l]])).map((k) => [k?.id, k?.columns]));
+    const oQueMuda = (outra: Pick<ChaveCadastrada, "contabil_key_id" | "fiscal_key_id">) => {
+        const colunas = (novas: boolean) => {
+            const de = (l: Lado) => {
+                const id = outra[`${CAMPO_DO_LADO[l]}_id`];
+                return (novas && id != null && lados.includes(l) && id === chave[CAMPO_DO_LADO[l]]!.id ? r[l]!.colunas : cadastradas.get(id ?? undefined)) ?? [];
+            };
+            return { a: de("a"), b: de("b") };
+        };
+        const depois = colunas(true);
+        const dito = efeito(colunas(false), depois, titulo);
+        // Com os dois lados desta, ela vira a mesma que a pessoa acabou de montar.
+        const igualAEsta = !!r.a && !!r.b && mesmas(depois, { a: r.a.colunas, b: r.b.colunas });
+        return { dito, quebra: !!dito && !igualAEsta };
+    };
+
     const outras = [...new Set(lados.flatMap((l) => divide[l]))];
-    const regras = lados.flatMap((l) => sozinho[l]);
-    const alcanca = new Map([...usos, ...outras.flatMap((c) => c.usos ?? []), ...regras].map((u) => [`${u.tipo} ${u.id}`, u]));
-    const nomes = [...outras.map(nomeDaChave), ...new Set(regras.map((u) => `a regra ${u.nome}`))];
+    const citadas = [...new Set(lados.flatMap((l) => sozinho[l].map((u) => u.id)))].map((id) => regras.find((x) => x.id === id)!);
+    const linhasDela = (regra: RegraQueCita) => regra.keys!.filter((k) => !k.keys_pair_id && lados.some((l) => k[`${CAMPO_DO_LADO[l]}_id`] === chave[CAMPO_DO_LADO[l]]!.id));
+    const quem = [
+        ...outras.map((outra) => ({ nome: nomeDaChave(outra), ...oQueMuda(outra) })),
+        ...citadas.map((regra) => {
+            const cada = linhasDela(regra).map(oQueMuda);
+            return { nome: `a regra ${nomeDaRegra(regra)}`, dito: emLista([...new Set(cada.map((c) => c.dito).filter(Boolean))]), quebra: cada.some((c) => c.quebra) };
+        }),
+    ];
+    const alcanca = new Map([...usos, ...outras.flatMap((c) => c.usos ?? []), ...lados.flatMap((l) => sozinho[l])].map((u) => [`${u.tipo} ${u.id}`, u]));
     return {
-        titulo: `Mudar também ${algunsNomes(nomes)}?`,
+        titulo: `Mudar também ${algunsNomes(quem.map((q) => q.nome))}?`,
+        lados,
         onde: lados.length === 2 ? "nos dois lados" : `no lado ${NOME_DO_LADO[lados[0]]}`,
-        nomes,
+        quem,
+        quebra: quem.some((q) => q.quebra),
         alcance: alcanca.size > 0 ? quantosUsam([...alcanca.values()]) : null,
     };
 }
