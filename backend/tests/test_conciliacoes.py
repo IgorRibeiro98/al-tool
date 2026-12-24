@@ -768,3 +768,42 @@ def test_falha_na_pasta_da_conciliacao_vai_para_o_log(c, monkeypatch, caplog) ->
     c.concil.delete(jid)
 
     assert str(zip_) in caplog.text and "em uso" in caplog.text
+
+
+def _negar_stat(monkeypatch, caminho: Path, erro: type[OSError] = PermissionError) -> None:
+    """O sistema recusa olhar o arquivo. No 3.12 `Path.exists` levanta; no 3.14 diz que não há."""
+    original = os.stat
+
+    def stat(alvo, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if str(alvo) == str(caminho):
+            raise erro(5, "simulado", str(alvo))  # 5 (EIO): `OSError(13)` viraria PermissionError
+        return original(alvo, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+
+
+@pytest.mark.parametrize("erro,esquece", [
+    (PermissionError, False), (OSError, False), (FileNotFoundError, True), (NotADirectoryError, True)])
+def test_limpeza_so_esquece_o_zip_que_sumiu(c, monkeypatch, erro, esquece) -> None:  # type: ignore[no-untyped-def]
+    from altool.services.maintenance import MaintenanceService
+
+    jid = c.rodar()
+    zip_ = c.exportar(jid)
+    with monkeypatch.context() as m:
+        _negar(m, "iterdir", str(jid))
+        _negar_stat(m, zip_, erro)
+        r = MaintenanceService(c.store, c.data).cleanup_storage()
+
+    assert r["failedFiles"] == 1 and zip_.exists()
+    gravado = c.concil.export_status(jid)["arquivo_exportado"]
+    assert gravado == (None if esquece else str(zip_))
+
+
+def test_zip_que_nao_se_deixa_ver_nao_quebra_o_download(c, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    jid = c.rodar()
+    zip_ = c.exportar(jid)
+    _negar(monkeypatch, "exists", zip_.name)  # o que o `Path.exists` do 3.12 faz
+    _negar_stat(monkeypatch, zip_)
+
+    assert c.concil.download_info(jid) is None
+    assert c.concil.exportar(jid)[0] == 202

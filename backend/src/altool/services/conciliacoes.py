@@ -309,7 +309,7 @@ class ConciliacaoService:
         if job.get("status") != "DONE":
             return 409, {"error": "job not completed yet"}
         arq = job.get("arquivo_exportado")
-        if sheets is None and arq and Path(arq).exists():
+        if sheets is None and arq and os.path.exists(arq):
             return 200, {"path": arq, "filename": Path(arq).name}
         sel = normalize_sheets(sheets)
         with self._store.tx() as con:
@@ -390,7 +390,7 @@ class ConciliacaoService:
     def download_info(self, job_id: int) -> dict[str, Any] | None:
         job = self._job(job_id)
         arq = job.get("arquivo_exportado") if job else None
-        if not arq or not Path(arq).exists():
+        if not arq or not os.path.exists(arq):
             return None
         p = Path(arq)
         return {"path": str(p), "filename": p.name,

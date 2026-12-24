@@ -74,6 +74,20 @@ def _remover_se_vazia(pasta: Path) -> None:
         pass
 
 
+def _continua_no_disco(caminho: str) -> bool:
+    """Só quem diz que sumiu é o sistema; não conseguir olhar não é sumir.
+
+    `Path.exists` não serve: sem permissão, levanta no Python 3.12 e responde False no 3.14.
+    """
+    try:
+        os.stat(caminho)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def _clear_exports() -> tuple[int, int]:
     """Como `_clear_dir`, mais as pastas das conciliações (`EXPORT_DIR/{id}`), e só elas."""
     apagados, falhas = _clear_dir("EXPORT_DIR")
@@ -147,7 +161,7 @@ class MaintenanceService:
                     f"UPDATE {table} SET arquivo_exportado=NULL, export_status=CASE "
                     "WHEN export_status IN ('READY', 'DONE', 'FAILED') THEN NULL ELSE export_status END "
                     "WHERE id=?",
-                    [(r["id"],) for r in gravados if not Path(r["arquivo_exportado"]).exists()],
+                    [(r["id"],) for r in gravados if not _continua_no_disco(r["arquivo_exportado"])],
                 )
 
     def _drop_tables(self, prefixes: tuple[str, ...]) -> list[str]:
