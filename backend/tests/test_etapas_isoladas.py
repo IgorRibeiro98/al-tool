@@ -101,7 +101,8 @@ def test_tela_recebe_etapas_colunas_e_busca(c: Cenario) -> None:
     job = _so_estorno(c)
     dados = c.concil.get_with_metrics(job)["job"]  # type: ignore[index]
     assert dados["etapas"] == ["estorno"]
-    assert dados["bases"] == {"a": [{"id": 1, "nome": "CONTABIL 1", "periodo": None}], "b": []}
+    assert dados["bases"] == {"a": [{"id": 1, "nome": "CONTABIL 1", "periodo": None,
+                                    "periodoChave": None}], "b": []}
     assert c.concil.list_jobs()["data"][0]["etapas"] == ["estorno"]
     r = c.concil.resultado(job, search="92", search_column="col:Doc")
     assert r["total"] == 1 and r["keys"] == []  # type: ignore[index]

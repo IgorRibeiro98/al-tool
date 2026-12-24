@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import { nomeSugerido, periodoDoNome, rotuloPeriodo, rotuloPeriodos } from "./periodo";
+
+it("rotuloPeriodo", () => {
+    expect(rotuloPeriodo("2025-12")).toBe("12/2025");
+});
+
+describe("rotuloPeriodos", () => {
+    it.each<[string[], string]>([
+        [[], ""],
+        [["2025-12"], "12/2025"],
+        [["2025-11", "2025-10", "2025-11"], "10 e 11/2025"],
+        [["2025-12", "2025-10", "2025-11"], "10, 11 e 12/2025"],
+        [["2026-01", "2025-12"], "12/2025 e 01/2026"],
+        [["2025-11", "2025-12", "2026-01"], "11/2025, 12/2025 e 01/2026"],
+        [["2025-01", "2025-02", "2025-03", "2025-04", "2025-05", "2025-06", "2025-07", "2025-08"], "01/2025 a 08/2025"],
+        [["2025-10", "2025-11", "2025-12", "2026-01", "2026-02"], "10/2025 a 02/2026"],
+        [["2025-08", "2025-01", "2025-02", "2025-03", "2025-04", "2025-05"], "6 períodos, de 01/2025 a 08/2025"],
+    ])("%j", (chaves, texto) => expect(rotuloPeriodos(chaves)).toBe(texto));
+});
+
+it.each([
+    ["razao_122025.xlsx", "12/2025"], ["livro 2025-12.csv", "12/2025"], ["razao 12-2025 final.xlsx", "12/2025"],
+    ["razao_202512.txt", "12/2025"], ["razao_20122025.xlsx", ""], ["razao_132025.xlsx", ""],
+    ["102025_112025.xlsx", ""], ["razao.xlsx", ""],
+    ["livro 12.2025.xlsx", "12/2025"], ["livro_2025_12.xlsx", "12/2025"], ["livro 12 2025.xlsx", "12/2025"],
+    ["razao 12-2025 (122025).xlsx", "12/2025"], ["livro_189912.csv", ""], ["livro_210001.csv", ""],
+    ["nota 1122025.csv", ""], ["parte_1_2025.csv", ""], ["razao 223 12-2025.xlsx", "12/2025"],
+    // data completa: só quando não dá para ler de outro jeito
+    ["razao 20-12-2025.xlsx", "12/2025"], ["razao 2025-12-20.xlsx", "12/2025"], ["razao 2025-12-01.xlsx", "12/2025"],
+    ["razao 12.12.2025.xlsx", "12/2025"], ["razao 05-12-2025.xlsx", ""], ["razao 12-20-2025.xlsx", ""],
+    // intervalo de meses não é o último deles
+    ["razao 10 e 11-2025.xlsx", ""], ["razao 01 a 12 2025.xlsx", ""], ["razao_10_11_2025.xlsx", ""],
+    ["razao 2025-01 a 12.xlsx", ""], ["razao 01 até 122025.xlsx", ""],
+])("período de %s", (nome, p) => expect(periodoDoNome(nome)).toBe(p));
+
+describe("nomeSugerido", () => {
+    const base = (nome: string, periodoChave: string | null = null) => ({ nome, periodoChave });
+
+    it("junta os nomes distintos, na ordem, e os períodos", () => {
+        expect(nomeSugerido([base("Razão 223 Fornecedores", "2025-11"), base("Razão 223 Fornecedores", "2025-10")]))
+            .toBe("Razão 223 Fornecedores 10 e 11/2025");
+        expect(nomeSugerido([base("Razão", "2025-12"), base("Livro", "2025-12")])).toBe("Razão + Livro 12/2025");
+    });
+
+    it("não repete o período que o nome já traz", () => {
+        for (const escrito of ["12/2025", "12-2025", "2025-12", "122025", "202512", "12.2025", "12 2025", "(12/2025)", "- 12/2025"]) {
+            expect(nomeSugerido([base(`Razão ${escrito}`, "2025-12")])).toBe("Razão 12/2025");
+        }
+        expect(nomeSugerido([base("Razão 10/2025", "2025-10"), base("Razão 11/2025", "2025-11")])).toBe("Razão 10 e 11/2025");
+        expect(nomeSugerido([base("12/2025", "2025-12")])).toBe("12/2025");
+    });
+
+    it("mantém o que é de outro período", () => {
+        expect(nomeSugerido([base("Saldo de 11/2025", "2025-12")])).toBe("Saldo de 11/2025 12/2025");
+    });
+
+    it("corta o nome em até 80, na palavra, e nunca o período", () => {
+        const longo = nomeSugerido([base("Fornecedores ".repeat(10), "2025-12")]);
+        expect(longo).toBe(`${"Fornecedores ".repeat(5)}12/2025`);
+        expect(longo.length).toBeLessThanOrEqual(80);
+        expect(nomeSugerido([base("x".repeat(100), "2025-12")])).toBe(`${"x".repeat(72)} 12/2025`);
+        expect(nomeSugerido([base("x".repeat(100))])).toBe("x".repeat(80));
+    });
+
+    it("sem período, só o nome; sem base, nada", () => {
+        expect(nomeSugerido([base("Razão"), base("Livro", "2025-12")])).toBe("Razão + Livro 12/2025");
+        expect(nomeSugerido([base("Razão")])).toBe("Razão");
+        expect(nomeSugerido([])).toBe("");
+    });
+});

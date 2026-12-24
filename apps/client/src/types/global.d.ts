@@ -6,6 +6,8 @@ declare global {
         tipo: BaseType;
         nome?: string | null;
         periodo?: string | null;
+        // "2025-12"; nulo se o período não é mês e ano
+        periodoChave?: string | null;
         arquivo_caminho?: string | null;
         tabela_sqlite?: string | null;
         created_at?: string | null;
@@ -134,7 +136,8 @@ declare global {
 
     type EtapaConciliacao = 'estorno' | 'cancelamento' | 'conciliacao';
     // `linhas`: só na lista; as de hoje, nulo se a base foi excluída ou não foi contada
-    type BaseDoJob = { id: number; nome: string; periodo?: string | null; linhas?: number | null };
+    // `periodo`: como foi digitado; `periodoChave`: "2025-12", nulo se não é mês e ano
+    type BaseDoJob = { id: number; nome: string; periodo?: string | null; periodoChave?: string | null; linhas?: number | null };
 
     interface JobConciliacao {
         id: number;

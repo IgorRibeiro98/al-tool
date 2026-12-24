@@ -21,6 +21,7 @@ import duckdb
 
 from ..domain.avisos import ALERTA, Aviso
 from ..domain.chaves import normalizar_parte
+from ..domain.periodo import normalizar_periodo
 from ..engine.conciliacao import KeyDef
 from ..engine.data_store import DuckDBStore
 from ..engine.export_combined import (
@@ -40,6 +41,7 @@ from .avisos import AvisosService
 from .configs import ConfigsService
 from .jobs import EM_ANDAMENTO, latest_job, mark
 from .maintenance import apagar_pasta
+from .pendencias import o_que_falta
 
 TABLE = "jobs_conciliacao"
 _log = logging.getLogger(__name__)
@@ -215,7 +217,8 @@ class ConciliacaoService:
     def _bases_da_lista(self, jobs: list[dict[str, Any]]) -> dict[int, dict[str, list[Any]]]:
         """Por job, as bases de cada lado: as da fotografia ou, antes de rodar, as de hoje.
 
-        `linhas` é sempre a de hoje; None se a base foi excluída ou ainda não foi contada. Um job estragado fica com os lados vazios; não derruba a lista.
+        `linhas` é sempre a de hoje; None se a base foi excluída ou ainda não foi contada. Um job
+        estragado fica com os lados vazios; não derruba a lista.
         """
         out: dict[int, dict[str, list[Any]]] = {j["id"]: {"a": [], "b": []} for j in jobs}
         previstas: dict[int, dict[str, list[int]]] = {}
@@ -254,6 +257,30 @@ class ConciliacaoService:
                 for r in self._store.query_all(
                     "SELECT id, nome, periodo, linhas FROM bases "
                     f"WHERE id IN ({', '.join('?' * len(unicos))})", unicos)}
+
+    def pendencias(self) -> list[dict[str, Any]]:
+        """O que falta conciliar (`o_que_falta`). Só o SQLite: o DuckDB pode estar ocupado."""
+        lendo = {r["base_id"] for r in self._store.query_all(
+            f"SELECT base_id FROM ingest_jobs WHERE status IN {EM_ANDAMENTO}")}
+        bases = [
+            {"id": r["id"], "tipo": r["tipo"], "nome": str(r["nome"] or f"Base {r['id']}"),
+             "periodo": r["periodo"], "linhas": r["linhas"],
+             "pronta": bool(r["tabela_sqlite"]) or r["id"] in lendo}
+            for r in self._store.query_all(
+                "SELECT id, tipo, nome, periodo, linhas, tabela_sqlite FROM bases")]
+        jobs = [dict(r) for r in self._store.query_all(
+            f"SELECT * FROM {TABLE} WHERE status IN {('DONE', *EM_ANDAMENTO)}")]
+        jobs = [j for j in jobs if fotografia.CONCILIACAO in _etapas_gravadas(j)]
+        das_rodadas = self._bases_da_lista(jobs)
+        hoje = {b["id"]: b["periodo"] for b in bases}
+        concluidas: list[dict[str, list[Any]]] = []
+        em_andamento: list[dict[str, list[Any]]] = []
+        for job in jobs:
+            # A pessoa pode ter corrigido o período; o da fotografia vale para a base excluída.
+            (concluidas if job["status"] == "DONE" else em_andamento).append(
+                {x: [hoje.get(b["id"], b["periodo"]) for b in das_rodadas[job["id"]][x]]
+                 for x in "ab"})
+        return o_que_falta(bases, concluidas, em_andamento=em_andamento)
 
     def existe(self, job_id: int) -> bool:
         return self._store.query_one(f"SELECT 1 FROM {TABLE} WHERE id = ?", (job_id,)) is not None
@@ -621,10 +648,14 @@ def _bases_da_foto(foto: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
 def _completar_periodo(
     bases: dict[str, list[dict[str, Any]]], hoje: dict[int, dict[str, Any]]
 ) -> None:
-    """Fotografia sem período (as de antes de "partes"): vale o de hoje, se a base existe."""
+    """Fotografia sem período (as de antes de "partes"): vale o de hoje, se a base existe.
+
+    `periodoChave` é para a tela juntar e comparar períodos escritos de jeitos diferentes.
+    """
     for base in (*bases["a"], *bases["b"]):
         if base["periodo"] is None and base["id"] in hoje:
             base["periodo"] = hoje[base["id"]]["periodo"]
+        base["periodoChave"] = normalizar_periodo(base["periodo"])
 
 
 def _planilhas(foto: dict[str, Any], pedidas: list[str] | None) -> list[str]:

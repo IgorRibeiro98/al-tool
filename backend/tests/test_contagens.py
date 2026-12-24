@@ -109,8 +109,10 @@ def test_rodada_guarda_o_resumo_e_a_lista_o_devolve_como_objeto(c) -> None:  # t
     assert item["resumo"]["situacao"] == contagem["situacao"]
     assert item["resumo"]["linhas"] == {"a": 4, "b": 3}
     assert item["bases"] == {
-        "a": [{"id": a, "nome": "Razão", "periodo": "11/2025", "linhas": 4}],
-        "b": [{"id": b, "nome": "Livro", "periodo": "11/2025", "linhas": 3}]}
+        "a": [{"id": a, "nome": "Razão", "periodo": "11/2025", "periodoChave": "2025-11",
+               "linhas": 4}],
+        "b": [{"id": b, "nome": "Livro", "periodo": "11/2025", "periodoChave": "2025-11",
+               "linhas": 3}]}
     assert c.concil.get_with_metrics(job)["job"]["bases"] == {
         x: [{k: v for k, v in base.items() if k != "linhas"} for base in lado]
         for x, lado in item["bases"].items()}
@@ -195,8 +197,10 @@ def test_pendente_ja_traz_as_bases(c) -> None:  # type: ignore[no-untyped-def]
     item = _item(c, job)
     assert item["status"] == "PENDING" and item["resumo"] is None and item["avisos"] == 0
     assert item["bases"] == {
-        "a": [{"id": a, "nome": "Razão", "periodo": "11/2025", "linhas": 4}],
-        "b": [{"id": b, "nome": "Livro", "periodo": "11/2025", "linhas": 3}]}
+        "a": [{"id": a, "nome": "Razão", "periodo": "11/2025", "periodoChave": "2025-11",
+               "linhas": 4}],
+        "b": [{"id": b, "nome": "Livro", "periodo": "11/2025", "periodoChave": "2025-11",
+               "linhas": 3}]}
 
 
 def test_pendente_com_base_excluida_fica_com_o_lado_vazio(c) -> None:  # type: ignore[no-untyped-def]
@@ -242,7 +246,8 @@ def test_rodada_feita_mantem_o_nome_da_base_excluida(c) -> None:  # type: ignore
     job = _conciliar(c, a, b)
     c.bases.delete_base(a)
     assert _item(c, job)["bases"]["a"] == [
-        {"id": a, "nome": "Razão", "periodo": "11/2025", "linhas": None}]
+        {"id": a, "nome": "Razão", "periodo": "11/2025", "periodoChave": "2025-11",
+               "linhas": None}]
 
 
 def test_lista_diz_as_linhas_de_hoje_sem_resumo(c) -> None:  # type: ignore[no-untyped-def]
@@ -283,6 +288,19 @@ def test_fotografia_sem_periodo_usa_o_de_hoje(c) -> None:  # type: ignore[no-unt
     c.bases.delete_base(a)
     assert _item(c, job)["bases"]["a"][0]["periodo"] is None
     assert c.concil.get_with_metrics(job)["job"]["bases"]["a"][0]["periodo"] is None
+
+
+def test_bases_dizem_a_chave_do_periodo_sem_mudar_o_texto(c) -> None:  # type: ignore[no-untyped-def]
+    a, b = _bases(c)
+    job = _conciliar(c, a, b)
+    c.bases.patch_base(a, {"periodo": "1º tri 2025"})
+    pendente, _ = _pendente(c, a, b)
+    for bases in (_item(c, pendente)["bases"],):
+        assert [(x["periodo"], x["periodoChave"]) for lado in "ab" for x in bases[lado]] == [
+            ("1º tri 2025", None), ("11/2025", "2025-11")]
+    for bases in (_item(c, job)["bases"], c.concil.get_with_metrics(job)["job"]["bases"]):
+        assert [(x["periodo"], x["periodoChave"]) for lado in "ab" for x in bases[lado]] == [
+            ("11/2025", "2025-11"), ("11/2025", "2025-11")]
 
 
 def test_aviso_da_base_e_o_mais_grave(c) -> None:  # type: ignore[no-untyped-def]
@@ -574,3 +592,11 @@ def test_app_preenche_em_segundo_plano(c, monkeypatch) -> None:  # type: ignore[
             time.sleep(0.05)
     assert linhas[a] == 4
     assert vistas[0].daemon and not vistas[0].is_alive()
+
+
+def test_base_do_cadastro_diz_a_chave_do_periodo(c) -> None:  # type: ignore[no-untyped-def]
+    a, b = _bases(c)
+    c.bases.patch_base(b, {"periodo": "dez/25"})
+    assert {x["id"]: x["periodoChave"] for x in c.bases.list_bases()["data"]} == {
+        a: "2025-11", b: None}
+    assert c.bases.get_base(a)["periodoChave"] == "2025-11"

@@ -37,6 +37,11 @@ def list_jobs(
     return _svc(request).list_jobs(page=page, page_size=pageSize or limit or 20, status=status)
 
 
+@router.get("/pendencias")
+def pendencias(request: Request) -> dict:
+    return {"data": _svc(request).pendencias()}
+
+
 @router.get("/{job_id:int}")
 def get_job(job_id: int, request: Request):  # type: ignore[no-untyped-def]
     res = _svc(request).get_with_metrics(job_id)

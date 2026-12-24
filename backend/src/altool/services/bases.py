@@ -18,6 +18,7 @@ import duckdb
 
 from ..engine.data_store import DuckDBStore
 from ..domain.avisos import ALERTA, INFO, Aviso, numero
+from ..domain.periodo import normalizar_periodo
 from ..engine.ingest import IngestSpec, ResultadoIngestao, ingest
 from ..metadata.store import MetadataStore
 from . import colunas_valor, versoes
@@ -382,6 +383,7 @@ class BasesService:
         for row in rows:
             base = dict(row)
             base["rowCount"] = base.pop("linhas")
+            base["periodoChave"] = normalizar_periodo(base["periodo"])
             job = jobs.get(int(row["id"]))
             base["ingest_job"] = job
             base["ingest_status"] = job["status"] if job else None
