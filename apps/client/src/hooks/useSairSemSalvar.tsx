@@ -45,6 +45,13 @@ export function useSairSemSalvar(mudou: boolean): JSX.Element {
         };
     }, [mudou, aberta]);
 
+    // Quem saiu enquanto salvava: salvou, não há mais o que perder, e a pergunta seria mentira.
+    useEffect(() => {
+        if (mudou || !aberto) return;
+        setAberto(false);
+        alvo?.click();
+    }, [mudou, aberto, alvo]);
+
     return (
         <DialogoConfirmar
             aberto={aberto}

@@ -68,7 +68,7 @@ export function SeletorBase({ nome, lado, aoEscolher, ...ligado }: SeletorBasePr
             valor={lado.baseId == null ? "" : String(lado.baseId)}
             opcoes={lado.opcoesDeBase ?? []}
             aoEscolher={(id) => aoEscolher(Number(id))}
-            convite="Escolha a base"
+            convite={lado.basesChegando ? "Carregando" : "Escolha a base"}
             sumiu={lado.nomeDaBase}
             desabilitado={!lado.opcoesDeBase?.length}
             falha={lado.falha}
@@ -98,8 +98,8 @@ export function SeletorColuna({ nome, lado, valor, aoEscolher, ...ligado }: Sele
             valor={valor}
             opcoes={lado.opcoesDeColuna}
             aoEscolher={aoEscolher}
-            convite={lado.baseId == null ? "Escolha a base antes" : "Escolha a coluna"}
-            sumiu={lado.tituloDe(valor)}
+            convite={lado.baseId == null ? "Escolha a base antes" : lado.colunasChegando ? "Carregando" : "Escolha a coluna"}
+            sumiu={lado.nomeDaColuna(valor)}
             desabilitado={lado.opcoesDeColuna.length === 0}
         />
     );

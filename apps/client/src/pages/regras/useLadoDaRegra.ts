@@ -32,6 +32,9 @@ function oQueHaComABase(base: Base | undefined, lado: Lado, quem: string): strin
     return "O arquivo desta base ainda não foi lido. Leia em Bases ou escolha outra.";
 }
 
+/** No lugar de um nome que ainda não se sabe. */
+const semResposta = (chegando: boolean) => (chegando ? "Carregando" : "Não carregou");
+
 /** Um lado da regra: as bases que servem de fonte e as colunas da escolhida. */
 export function useLadoDaRegra(lado: Lado, baseId: number | null) {
     const bases = useBasesQuery();
@@ -48,6 +51,8 @@ export function useLadoDaRegra(lado: Lado, baseId: number | null) {
         setVistas({ de: daBase.data, titulos: { ...vistas.titulos, ...titulos } });
     }
     const tituloDe = (coluna: string) => vistas.titulos[coluna] ?? coluna;
+
+    const colunasChegando = baseId != null && daBase.isPending;
 
     /** `quem`: "o estorno". */
     function problemas<C extends Campos>(campos: C, quem: string, campoBase: NomeDoCampo<C>, camposDeColuna: NomeDoCampo<C>[]): Problema<C>[] {
@@ -75,9 +80,12 @@ export function useLadoDaRegra(lado: Lado, baseId: number | null) {
               }))
             : null,
         /** Para a base que não está entre as opções. */
-        nomeDaBase: !bases.data ? "" : base ? rotuloDaBase(base) : "Base excluída",
+        nomeDaBase: !bases.data ? semResposta(bases.isPending) : base ? rotuloDaBase(base) : "Base excluída",
+        basesChegando: bases.isPending,
         opcoesDeColuna: opcoes,
-        tituloDe,
+        colunasChegando,
+        /** Para a coluna que não está entre as opções. O nome interno só aparece se ela não tem mesmo um título. */
+        nomeDaColuna: (coluna: string) => vistas.titulos[coluna] ?? (daBase.data ? coluna : semResposta(colunasChegando)),
         problemas,
         falha:
             bases.isError && !bases.data

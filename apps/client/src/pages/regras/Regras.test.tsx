@@ -75,6 +75,16 @@ const mudarNoServidor = (caminho: string, id: number, campos: object) => {
     servidor.listas[caminho] = servidor.listas[caminho].map((r) => (r.id === id ? { ...r, ...campos } : r));
 };
 
+/** O servidor só atende estes pedidos quando o teste manda. */
+function segurar(quais: (pedido: Pedido) => boolean) {
+    let soltar!: () => void;
+    const espera = new Promise<void>((ok) => {
+        soltar = ok;
+    });
+    servidor.antes = (pedido) => (quais(pedido) ? espera : undefined);
+    return () => act(async () => soltar());
+}
+
 beforeEach(() => {
     localStorage.clear();
     servidor = {
@@ -467,6 +477,42 @@ it("se as colunas não carregam, diz isso no campo da base e não salva sem conf
     await waitFor(() => expect(campo(NUMERO)).toHaveTextContent("Nº do documento"));
 });
 
+it("enquanto as bases e as colunas não chegam, os campos dizem que estão carregando", async () => {
+    const soltarTudo = segurar(({ url }) => url === "/bases" || /columns$/.test(url));
+    const { usuario } = montar("/regras/estorno/20");
+    await screen.findByRole("button", { name: "Salvar" }, { timeout: 5_000 });
+    for (const nome of [BASE, ESTORNADO, NUMERO, VALOR]) expect(campo(nome)).toHaveTextContent(/^Carregando$/);
+    await soltarTudo();
+    await waitFor(() => expect(campo(BASE)).toHaveTextContent("Razão 223, 11/2025"));
+    await waitFor(() => expect(campo(ESTORNADO)).toHaveTextContent("Estorno c/"));
+
+    // Na troca, a coluna que já tem título conhecido continua com ele.
+    const soltar = segurar(({ url }) => /columns$/.test(url));
+    await escolher(usuario, BASE, "Balancete, 12/2025");
+    expect(campo(ESTORNADO)).toHaveTextContent("Estorno c/");
+    await soltar();
+    await waitFor(() => expect(campo(NUMERO)).toHaveTextContent("Nº do documento"));
+});
+
+it("regra nova: enquanto as bases não chegam, o campo diz isso em vez de pedir a escolha", async () => {
+    const soltar = segurar(({ url }) => url === "/bases");
+    montar("/regras/estorno/nova");
+    await screen.findByRole("button", { name: "Salvar" }, { timeout: 5_000 });
+    expect(campo(BASE)).toHaveTextContent("Carregando");
+    await soltar();
+    await waitFor(() => expect(campo(BASE)).toHaveTextContent("Escolha a base"));
+    expect(campo(ESTORNADO)).toHaveTextContent("Escolha a base antes");
+});
+
+it("se as colunas nunca chegaram, o campo não mostra o nome interno", async () => {
+    servidor.antes = ({ url }) => {
+        if (/columns$/.test(url)) throw recusa(500, "banco ocupado");
+    };
+    await abrir("/regras/estorno/20");
+    await waitFor(() => expect(campo(BASE)).toHaveAccessibleDescription(/^Não foi possível carregar as colunas/));
+    expect(campo(ESTORNADO)).toHaveTextContent("Não carregou");
+});
+
 it("base com 200 colunas: a escolha tem busca, sem ligar para acento", async () => {
     servidor.colunas[2] = colunas({ ...DO_RAZAO, ...Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`c${i}`, `Histórico ${i}`])) });
     const { usuario } = await abrir("/regras/estorno/20");
@@ -626,6 +672,43 @@ it.each([
     await waitFor(() => expect(endereco()).toBe(destino));
     await waitFor(semDialogo);
     expect(enviados("put")).toHaveLength(0);
+});
+
+it.each([
+    ["regra gravada", "/regras/estorno/20", "put"],
+    ["subtipo novo", "/regras/subtipos/nova", "post"],
+])("%s: sair enquanto salva espera o resultado, e segue quando salvou", async (_, de, metodo) => {
+    const { usuario } = await abrir(de);
+    const soltar = segurar((p) => p.metodo === metodo);
+    await usuario.type(texto("Nome"), " 2");
+    await usuario.click(salvar());
+    await waitFor(() => expect(situacao()).toBe("Salvando"));
+    await usuario.click(naLista(/Estorno antigo/));
+    expect(within(dialogo()).getByRole("heading")).toHaveTextContent("Sair sem salvar?");
+    expect(endereco()).toBe(de);
+
+    await soltar();
+    await waitFor(() => expect(endereco()).toBe("/regras/estorno/21"));
+    await waitFor(semDialogo);
+    await waitFor(() => expect(titulo()).toBe("Estorno antigo"));
+    expect(enviados(metodo as Pedido["metodo"])).toHaveLength(1);
+});
+
+it("sair enquanto salva, e não salvou: a pergunta continua, e nada se perde", async () => {
+    const { usuario } = await abrir("/regras/estorno/20");
+    let recusar!: () => void;
+    servidor.antes = ({ metodo }) => (metodo === "put" ? new Promise((_, falha) => (recusar = () => falha(recusa(500, "banco ocupado")))) : undefined);
+    await usuario.type(texto("Nome"), " 2");
+    await usuario.click(salvar());
+    await waitFor(() => expect(enviados("put")).toHaveLength(1));
+    await usuario.click(naLista(/Estorno antigo/));
+    await act(async () => recusar());
+    expect(await screen.findByText("Não foi possível salvar: banco ocupado")).toBeInTheDocument();
+    expect(within(dialogo()).getByRole("heading")).toHaveTextContent("Sair sem salvar?");
+    await usuario.click(within(dialogo()).getByRole("button", { name: "Continuar editando" }));
+    await waitFor(semDialogo);
+    expect(endereco()).toBe("/regras/estorno/20");
+    expect(texto("Nome")).toHaveValue("Estorno por documento 2");
 });
 
 const fecharJanela = () => {
