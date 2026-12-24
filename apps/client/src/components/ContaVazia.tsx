@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { AreaTracejada } from "@/components/razonete/AreaTracejada";
+import { ConviteParaSoltar } from "@/components/razonete/ConviteParaSoltar";
 import { useImportar } from "@/hooks/useImportar";
 
 /** Nenhuma base ainda: o T vazio, com o lugar do arquivo de cada lado. `children` vai na espinha. */
@@ -23,12 +24,7 @@ function Lado({ tipo, nome, exemplo, area }: { tipo: BaseType; nome: string; exe
             <h2 className="titulo text-[17px] leading-6">{nome}</h2>
             <p className="mb-3 text-muted-foreground">{exemplo}</p>
             <AreaTracejada aoClicar={() => importar(tipo)} aoSoltar={(arquivos) => importar(tipo, { arquivos })}>
-                <span className="grid min-h-44 content-center gap-1">
-                    {area}
-                    <span className="text-balance text-[13px] font-normal leading-5 text-muted-foreground">
-                        ou clique para escolher. XLSX, XLSB, XLS, CSV ou TXT
-                    </span>
-                </span>
+                <ConviteParaSoltar alto>{area}</ConviteParaSoltar>
             </AreaTracejada>
         </section>
     );

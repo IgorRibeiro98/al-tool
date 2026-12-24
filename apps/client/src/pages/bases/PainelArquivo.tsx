@@ -5,6 +5,7 @@ import { ELO } from "@/components/razonete/estilo";
 import { PainelLateral } from "@/components/razonete/PainelLateral";
 import { useBasesQuery } from "@/hooks/useBases";
 import { lendo, linhasDaBase, rotuloDaBase } from "@/lib/bases";
+import { letraDaColuna } from "@/lib/colunaDaPlanilha";
 import { dataEHora, inteiro } from "@/lib/formato";
 import { cn } from "@/lib/utils";
 
@@ -15,11 +16,6 @@ function nomeDoArquivo(caminho: string | null | undefined) {
     const nome = (caminho ?? "").split(/[\\/]/).at(-1)!.replace(/^[0-9a-f]{32}_/, "");
     // A primeira versão do app guardava só o código.
     return nome && !SO_CODIGO.test(nome) ? nome : "O nome não ficou guardado";
-}
-
-/** 1 → "A", 28 → "AB", como no Excel. */
-function letraDaColuna(n: number): string {
-    return n < 1 ? "" : letraDaColuna(Math.floor((n - 1) / 26)) + String.fromCharCode(65 + ((n - 1) % 26));
 }
 
 type PainelArquivoProps = { base: Base; colunas: BaseColumn[] | undefined; aberto: boolean; aoFechar: () => void };

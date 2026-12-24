@@ -12,10 +12,12 @@ type ErroDaApi = { response?: { status?: number; data?: { error?: string } } } |
 export const naoExiste = (erro: unknown) => (erro as ErroDaApi)?.response?.status === 404;
 export const mensagemDoErro = (erro: unknown) => (erro as ErroDaApi)?.response?.data?.error;
 
-/** "A leitura não começou: banco ocupado", ou o que fazer se o app nem respondeu. */
+/** "A leitura não começou: banco ocupado", ou o que fazer se o app não disse por quê, ou nem respondeu. */
 export function explicarFalha(oQue: string, erro: unknown) {
     const motivo = mensagemDoErro(erro);
-    return motivo ? `${oQue}: ${motivo}` : `${oQue}. O app não respondeu. Veja se ele ainda está aberto e tente de novo.`;
+    if (motivo) return `${oQue}: ${motivo}`;
+    if ((erro as ErroDaApi)?.response) return `${oQue}. O app encontrou um erro que não soube explicar. Tente de novo.`;
+    return `${oQue}. O app não respondeu. Veja se ele ainda está aberto e tente de novo.`;
 }
 
 /** O backend é local: se ele respondeu, perguntar de novo dá a mesma resposta. */

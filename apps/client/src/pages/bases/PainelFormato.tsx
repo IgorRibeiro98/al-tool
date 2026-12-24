@@ -6,10 +6,10 @@ import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useBasesQuery } from "@/hooks/useBases";
 import { explicarFalha, naoExiste } from "@/hooks/useNotas";
-import { BASE_DO_LADO, ladoDaBase, nomeDaBase, periodoDaBase, porNome } from "@/lib/bases";
+import { BASE_DO_LADO, ladoDaBase } from "@/lib/bases";
 import { cn } from "@/lib/utils";
 import { patchBase, reuseMonetaryFlags } from "@/services/baseService";
-import { importacaoDasRepetidas } from "./nomes";
+import { basesDeFormato } from "./formato";
 import { atualizarBase } from "./usePlanilha";
 
 const NENHUMA = "nenhuma";
@@ -22,10 +22,7 @@ const quantasMudaram = (n: number) =>
 export function PainelFormato({ base, aberto, aoFechar }: { base: Base; aberto: boolean; aoFechar: () => void }) {
     const cache = useQueryClient();
     const { data: bases = [] } = useBasesQuery();
-    const servem = bases
-        .filter((b) => b.id !== base.id && b.tipo === base.tipo && b.tabela_sqlite && (!base.subtype || b.subtype === base.subtype))
-        .sort((x, y) => (y.periodoChave ?? "").localeCompare(x.periodoChave ?? "") || porNome(x, y));
-    const importadas = importacaoDasRepetidas(servem);
+    const servem = basesDeFormato(bases, base);
 
     const [escolha, setEscolha] = useState<string>();
     const [ocupado, setOcupado] = useState(false);
@@ -99,11 +96,9 @@ export function PainelFormato({ base, aberto, aoFechar }: { base: Base; aberto: 
                     disabled={ocupado}
                     className="gap-0.5"
                 >
-                    {servem.map((b) => {
-                        const importada = importadas.get(b.id);
-                        const detalhe = [periodoDaBase(b) ?? "Sem período", importada && `importada em ${importada}`].filter(Boolean).join(", ");
-                        return <Escolha key={b.id} valor={String(b.id)} nome={nomeDaBase(b)} detalhe={detalhe} marcada={marcada === String(b.id)} />;
-                    })}
+                    {servem.map(({ id, nome, detalhe }) => (
+                        <Escolha key={id} valor={String(id)} nome={nome} detalhe={detalhe} marcada={marcada === String(id)} />
+                    ))}
                     {base.reference_base_id && (
                         <Escolha
                             valor={NENHUMA}

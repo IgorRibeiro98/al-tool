@@ -4,6 +4,24 @@ export function rotuloPeriodo(chave: string): string {
     return `${mes}/${ano}`;
 }
 
+// A regra de backend/src/altool/domain/periodo.py. Ano com dois dígitos não é adivinhado.
+const MES_ANO = /^([0-9]{1,2})[/-]((?:19|20)[0-9]{2})$/;
+const ANO_MES = /^((?:19|20)[0-9]{2})[/-]([0-9]{1,2})$/;
+
+/** "12/2025", "12-2025" e "2025-12" → "2025-12". O que não for mês e ano → nulo. */
+export function chaveDoPeriodo(texto: string): string | null {
+    const limpo = texto.trim();
+    const [, mes, ano] = MES_ANO.exec(limpo) ?? [];
+    const [, anoAntes, mesDepois] = ANO_MES.exec(limpo) ?? [];
+    const numero = Number(mes ?? mesDepois);
+    return numero >= 1 && numero <= 12 ? `${ano ?? anoAntes}-${String(numero).padStart(2, "0")}` : null;
+}
+
+const COMPLETOS = ["01/2025", "1/2025", "2025-01", "01/1999", "1/1999", "1999-01"];
+
+/** O começo de um mês e ano, para não reclamar de quem ainda está digitando. */
+export const podeVirarPeriodo = (texto: string) => COMPLETOS.some((modelo) => chaveDoPeriodo(texto + modelo.slice(texto.length)));
+
 /** "a, b e c" */
 export const emLista = (itens: string[]) =>
     itens.length < 2 ? itens.join("") : `${itens.slice(0, -1).join(", ")} e ${itens[itens.length - 1]}`;
@@ -84,11 +102,14 @@ function mesesNoNome(nome: string) {
 
 // "01 a 12 2025", "10-11/2025", "10, 11-2025": o outro mês está ligado por palavra, traço, barra ou
 // pontuação de lista. Só o espaço não liga: "empresa 2 12-2025" é dezembro.
-const LIGACAO = "(?:[\\s_.-]+(?:a|ao|e|até)[\\s_.-]+|\\s*[-–—/&,+]\\s*)";
+const LIGACAO = "(?:[\\s_.-]+(?:a|à|ao|e|até|ate)[\\s_.-]+|[\\s_]*[-–—/&,+][\\s_]*)";
 // Em "parte 1 de 2 - 12-2025", o 2 é o total das partes, e não um mês.
 const MES_ANTES = new RegExp(`(?<![0-9])(?<![0-9]\\s+de\\s+)([0-9]{1,2})${LIGACAO}$`, "i");
 // Depois do ano primeiro, o "_" também liga: "2025-10_11".
 const MES_DEPOIS = new RegExp(`^(?:${LIGACAO}|_)([0-9]{1,2})(?![0-9])`, "i");
+const OUTRO = `(?:[0-9]{1,2}[-_./ ]?${ANO}|${ANO}[-_./ ]?[0-9]{1,2})`;
+const LIGADO_ANTES = new RegExp(`${OUTRO}${LIGACAO}$`, "i");
+const LIGADO_DEPOIS = new RegExp(`^${LIGACAO}${OUTRO}`, "i");
 
 /** O período que o nome do arquivo diz, como "12/2025". Na dúvida, "": sugestão errada é pior que nenhuma. */
 export function periodoDoNome(arquivo: string): string {
@@ -99,7 +120,9 @@ export function periodoDoNome(arquivo: string): string {
         // Data completa costuma ser o dia da exportação, e uma sugestão errada passa sem ser notada.
         if (p.data) continue;
         if (p.mes.length < 2) {
-            if (!p.anoPrimeiro && /[-/]/.test(p.separador)) soltos.push(`0${p.mes}/${p.ano}`);
+            // "2.1.2025" pode ser conta: com ponto, só vale ligado a outro período, como em "1.2025 a 12-2025".
+            const ligado = LIGADO_ANTES.test(p.antes) || LIGADO_DEPOIS.test(p.depois);
+            if (ligado || (!p.anoPrimeiro && /[-/]/.test(p.separador))) soltos.push(`0${p.mes}/${p.ano}`);
             continue;
         }
         const vizinho = p.anoPrimeiro ? MES_DEPOIS.exec(p.depois) : MES_ANTES.exec(p.antes);
@@ -110,6 +133,11 @@ export function periodoDoNome(arquivo: string): string {
     return achados.size && new Set([...achados, ...soltos]).size === 1 ? [...achados][0] : "";
 }
 
+// O traço de "10-11/2025". Em "Filial 3 - 12/2025", o 3 é número de outra coisa.
+const TRACO_DO_INTERVALO = new RegExp(
+    `(?<![0-9])(?<![0-9]\\s+de\\s+)(?:(1[0-2]|0[1-9])(?:[-_./ ]${ANO})?[\\s_]*|([1-9])(?:[-_./ ]${ANO})?)[-–—][\\s_]*$`,
+);
+
 /** Tira do fim do nome o período da própria base. Data completa fica inteira. */
 function semOPeriodo(nome: string, chave: string | null): string {
     const inteiro = nome.trim();
@@ -119,6 +147,10 @@ function semOPeriodo(nome: string, chave: string | null): string {
     const antes = inteiro.slice(0, final.inicio);
     // "(v 12-2025)" guarda mais que o período: tirar só o fim deixaria o parêntese aberto.
     if (semParentese !== inteiro && !/\(\s*$/.test(antes)) return inteiro;
+    // Sem o traço, "Razão 10-11/2025" viraria "Razão 10", que é outro mês.
+    const [, mes, anoDoMes, mesCurto, anoDoCurto] = TRACO_DO_INTERVALO.exec(antes) ?? [];
+    const outro = mes ?? mesCurto;
+    if (outro && `${anoDoMes ?? anoDoCurto ?? final.ano}-${outro.padStart(2, "0")}` !== chave) return inteiro;
     return antes.replace(/[\s_.,–—-]*(\(\s*)?$/, "");
 }
 

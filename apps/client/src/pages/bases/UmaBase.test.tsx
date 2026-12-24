@@ -1023,6 +1023,18 @@ it.each([
     expect(vazio).toHaveAccessibleDescription(expect.stringContaining(erro));
 });
 
+it("período que não é mês e ano não impede, mas o diálogo diz o que acontece", async () => {
+    const { usuario } = await abrir();
+    const dialogo = await abrirRenomear(usuario);
+    const periodo = within(dialogo).getByRole("textbox", { name: "Período" });
+    expect(periodo).not.toHaveAccessibleDescription(expect.stringContaining("fora dos meses"));
+    await usuario.clear(periodo);
+    await usuario.type(periodo, "1º tri");
+    expect(periodo).toHaveAccessibleDescription(expect.stringContaining("fora dos meses"));
+    await usuario.keyboard("{Enter}");
+    await waitFor(() => expect(patchBase).toHaveBeenCalledWith(1, expect.objectContaining({ periodo: "1º tri" })));
+});
+
 it("sem mudar nada, Salvar só fecha", async () => {
     const { usuario } = await abrir();
     await abrirRenomear(usuario);

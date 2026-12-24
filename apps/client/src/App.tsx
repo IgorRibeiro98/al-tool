@@ -11,7 +11,7 @@ import { ThemeProvider } from "next-themes";
 
 // Code-splitting: cada página vira um chunk carregado sob demanda.
 const Bases = lazy(() => import("./pages/bases/Bases"));
-const NewBase = lazy(() => import("./pages/NewBase"));
+const ImportarBases = lazy(() => import("./pages/bases/ImportarBases"));
 const UmaBase = lazy(() => import("./pages/bases/UmaBase"));
 const ConfigCancelamento = lazy(() => import("./pages/ConfigCancelamento"));
 const ConfigEstorno = lazy(() => import("./pages/ConfigEstorno"));
@@ -100,10 +100,10 @@ const App = () => (
                                 <Route path="conciliacoes/new" element={<NovaConciliacao />} />
                                 <Route path="conciliacoes/:id" element={<Resultado />} />
                                 <Route path="bases" element={<Bases />} />
+                                <Route path="bases/new" element={<ImportarBases />} />
                                 <Route path="bases/:id" element={<UmaBase />} />
                                 <Route path="regras" element={<IndiceProvisorio />} />
                                 <Route element={<MargemDasTelasAntigas />}>
-                                    <Route path="bases/new" element={<NewBase />} />
                                     <Route path="configs/cancelamento" element={<ConfigCancelamento />} />
                                     <Route path="configs/cancelamento/:id" element={<EditConfigCancelamento />} />
                                     <Route path="configs/cancelamento/new" element={<NewConfigCancelamento />} />

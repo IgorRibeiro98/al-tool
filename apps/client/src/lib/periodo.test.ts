@@ -1,8 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { cadaPeriodo, nomeSugerido, periodoDoNome, rotuloPeriodo, rotuloPeriodos } from "./periodo";
+import { cadaPeriodo, chaveDoPeriodo, nomeSugerido, periodoDoNome, podeVirarPeriodo, rotuloPeriodo, rotuloPeriodos } from "./periodo";
 
 it("rotuloPeriodo", () => {
     expect(rotuloPeriodo("2025-12")).toBe("12/2025");
+});
+
+describe("chaveDoPeriodo", () => {
+    // Os mesmos casos de backend/tests/test_periodo.py: a tela não pode dizer outra coisa.
+    it.each([
+        ["12/2025", "2025-12"], ["1/2025", "2025-01"], [" 12-2025 ", "2025-12"], ["2025-12", "2025-12"], ["2025/1", "2025-01"],
+        ["13/2025", null], ["dez/25", null], ["1º tri 2025", null], ["", null],
+        ["12/25", null], ["00/2025", null], ["12/2025 a", null], ["12/1899", null], ["2025-12-01", null], ["122025", null],
+    ])("%j", (texto, chave) => expect(chaveDoPeriodo(texto)).toBe(chave));
+
+    it.each(["", "0", "1", "12", "12/", "1-2", "12/20", "12/202", "2", "20", "2025", "2025-", "2025-1", "12/199"])("%j ainda pode virar mês e ano", (texto) =>
+        expect(podeVirarPeriodo(texto)).toBe(true),
+    );
+    it.each(["13", "00", "12/25", "dez", "2025-13", "12/2025 a", "12 "])("%j não vira mais", (texto) => expect(podeVirarPeriodo(texto)).toBe(false));
 });
 
 describe("rotuloPeriodos", () => {
@@ -79,6 +93,14 @@ it.each([
     ["razao 10 a 12 de 2025", ""],
     ["extrato_20251231235959", ""],
     ["conta 2.1.01.2025", ""],
+    ["razao_10_-_11-2025", ""],
+    ["razao 10_a_12-2025", ""],
+    ["razao 10 ate 12-2025", ""],
+    ["razao 10 à 12-2025", ""],
+    ["razao 1.2025 a 12-2025", ""],
+    ["razao 1_2025 - 12_2025", ""],
+    ["razao 2025-1 a 2025-12", ""],
+    ["razao 12-2025 a 1.2026", ""],
     // e o que não é intervalo continua sugerido
     ["razao 2025-12 (1).xlsx", "12/2025"],
     ["razao_202512 (2).xlsx", "12/2025"],
@@ -96,6 +118,8 @@ it.each([
     ["Razão Analítico_11-2025_v2", "11/2025"],
     ["filial 3 - 2025-11 - v2", "11/2025"],
     ["serie_2_2025-11", "11/2025"],
+    ["razao 12-2025 - 2", "12/2025"],
+    ["conta 3.2025 12-2025", "12/2025"],
 ])("período de %s", (nome, p) => expect(periodoDoNome(nome)).toBe(p));
 
 describe("nomeSugerido", () => {
@@ -134,6 +158,22 @@ describe("nomeSugerido", () => {
     it("só tira os parênteses que guardam apenas o período", () => {
         expect(nomeSugerido([base("Razão (v 12-2025)", "2025-12")])).toBe("Razão (v 12-2025) 12/2025");
         expect(nomeSugerido([base("Razão ( 12-2025 )", "2025-12")])).toBe("Razão 12/2025");
+    });
+
+    it.each([
+        ["Razão 10-11/2025", "2025-11", "Razão 10-11/2025 11/2025"],
+        ["Razão 10 – 11/2025", "2025-11", "Razão 10 – 11/2025 11/2025"],
+        ["razao_10_-_11-2025", "2025-11", "razao_10_-_11-2025 11/2025"],
+        ["Razão 10/2025-12/2025", "2025-12", "Razão 10/2025-12/2025 12/2025"],
+        // com palavra, o intervalo já se lê certo
+        ["Razão 10 a 12-2025", "2025-12", "Razão 10 a 12/2025"],
+        // e o traço que não liga dois meses continua saindo
+        ["Filial 3 - 12/2025", "2025-12", "Filial 3 12/2025"],
+        ["Razão 223 - 12/2025", "2025-12", "Razão 223 12/2025"],
+        ["Parte 1 de 2 - 12/2025", "2025-12", "Parte 1 de 2 12/2025"],
+        ["Razão 12-12/2025", "2025-12", "Razão 12 12/2025"],
+    ])("o traço de um intervalo de meses não some: %s", (nome, chave, sugerido) => {
+        expect(nomeSugerido([base(nome, chave)])).toBe(sugerido);
     });
 
     it("mantém o que é de outro período", () => {

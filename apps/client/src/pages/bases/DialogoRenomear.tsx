@@ -1,14 +1,15 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { useId, useRef, useState, type FormEvent, type RefObject } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { basesQueryKey } from "@/hooks/useBases";
 import { useDevolverFoco } from "@/hooks/useDevolverFoco";
 import { explicarFalha } from "@/hooks/useNotas";
 import { periodoDaBase } from "@/lib/bases";
 import { patchBase } from "@/services/baseService";
+import { Campo } from "./Campo";
+import { CampoPeriodo } from "./CampoPeriodo";
 
 type DialogoRenomearProps = { base: Base; aberto: boolean; aoFechar: () => void };
 
@@ -70,8 +71,7 @@ function Formulario({ base, salvando, aoSalvar, aoFechar }: FormularioProps) {
                 aoMudar={setNome}
                 erro={tentou && !nome.trim() ? "Dê um nome à base." : ""}
             />
-            <Campo
-                rotulo="Período"
+            <CampoPeriodo
                 dica="MM/AAAA"
                 refCampo={campoPeriodo}
                 valor={periodo}
@@ -94,49 +94,5 @@ function Formulario({ base, salvando, aoSalvar, aoFechar }: FormularioProps) {
                 </Button>
             </div>
         </form>
-    );
-}
-
-type CampoProps = {
-    rotulo: string;
-    dica?: string;
-    refCampo: RefObject<HTMLInputElement>;
-    valor: string;
-    aoMudar: (texto: string) => void;
-    erro: string;
-};
-
-function Campo({ rotulo, dica, refCampo, valor, aoMudar, erro }: CampoProps) {
-    const id = useId();
-    const explicado = [dica && `${id}-dica`, erro && `${id}-erro`].filter(Boolean).join(" ");
-    return (
-        <div className="mt-3">
-            <div className="flex items-baseline justify-between gap-3">
-                <label htmlFor={id} className="font-semibold leading-5">
-                    {rotulo}
-                </label>
-                {dica && (
-                    <span id={`${id}-dica`} className="text-[13px] text-muted-foreground">
-                        {dica}
-                    </span>
-                )}
-            </div>
-            <Input
-                ref={refCampo}
-                id={id}
-                className="mt-1.5 h-9 aria-[invalid=true]:border-marca-erro"
-                autoComplete="off"
-                required
-                aria-invalid={erro ? true : undefined}
-                aria-describedby={explicado || undefined}
-                value={valor}
-                onChange={(e) => aoMudar(e.target.value)}
-            />
-            {erro && (
-                <p id={`${id}-erro`} className="mt-1 text-[13px] leading-5">
-                    {erro}
-                </p>
-            )}
-        </div>
     );
 }
