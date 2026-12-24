@@ -42,6 +42,9 @@ export function CampoDeEscolha(props: CampoDeEscolhaProps) {
     const explicado = [recado && `${id}-recado`, falha && `${id}-falha`, erro && `${id}-erro`, erradoPor].filter(Boolean).join(" ");
     // Numa tela com cem destes, montar as opções de todos levaria segundos: só as de quem recebe o foco ou é aberto.
     const [usado, setUsado] = useState(false);
+    // Abrir é daqui, e não do Radix, para as opções entrarem junto com a lista: ele a mede assim que ela aparece, e vazia
+    // ela ficaria espremida no canto em que coube.
+    const [aberto, setAberto] = useState(false);
     return (
         <>
             <div className={cn("min-w-0", !rotuloNaEspinha && "mt-3", className)}>
@@ -52,7 +55,11 @@ export function CampoDeEscolha(props: CampoDeEscolhaProps) {
                 )}
                 <Select
                     disabled={desabilitado}
-                    onOpenChange={(aberto) => aberto && setUsado(true)}
+                    open={aberto}
+                    onOpenChange={(abrir) => {
+                        setAberto(abrir);
+                        setUsado(true);
+                    }}
                     value={escolhida ? chave(valor) : !valor && nenhum ? NENHUM : ""}
                     onValueChange={(nova) => {
                         // Dentro de um `form`, o Radix manda "" sozinho quando as opções chegam depois do valor.

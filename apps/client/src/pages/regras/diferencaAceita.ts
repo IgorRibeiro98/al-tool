@@ -11,8 +11,8 @@ export const mostrarReais = (valor: number) => MOSTRAR.format(valor);
 
 /** Vazio vale zero, como no backend. */
 export function lerReais(texto: string): { valor?: number; erro?: string } {
-    const s = texto.replace(/^\s*R\$|\s/g, "");
-    if (!s) return { valor: 0 };
+    if (!texto.trim()) return { valor: 0 };
+    const s = texto.replace(/^\s*R\$|\s/gi, "");
     if (/^[-\u2212]/.test(s)) return { erro: "A diferença aceita não pode ser negativa." };
     const daqui = DAQUI.test(s);
     if ((daqui && /,\d{3,}$/.test(s)) || (!daqui && CASAS_DEMAIS.test(s))) return { erro: "Use até duas casas depois da vírgula." };

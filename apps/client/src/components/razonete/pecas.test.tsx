@@ -1,7 +1,7 @@
-import { createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Download, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Profiler, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { FOCO_DA_LISTA } from "@/hooks/useDevolverFoco";
 import { motivo, pendentes, SITUACOES, totalDeNotas } from "@/lib/situacao";
@@ -459,6 +459,41 @@ it("num formulário, as opções que chegam depois do valor não apagam a escolh
     rerender(campo([{ valor: "valor", texto: "Valor" }]));
     expect(screen.getByRole("combobox", { name: "Coluna" })).toHaveTextContent("Valor");
     expect(aoEscolher).not.toHaveBeenCalled();
+});
+
+/** O jsdom não tem `PointerEvent`: o evento sairia sem o botão e sem o tipo. */
+const apertar = (campo: HTMLElement, pointerType: string) =>
+    fireEvent(campo, Object.assign(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }), { pointerType }));
+
+// O Radix mede a lista assim que ela aparece: vazia, ela caberia em qualquer canto e ficaria espremida nele.
+it.each([
+    ["mouse", (campo: HTMLElement) => apertar(campo, "mouse")],
+    [
+        "toque",
+        (campo: HTMLElement) => {
+            apertar(campo, "touch");
+            fireEvent.click(campo);
+        },
+    ],
+    [
+        "teclado",
+        (campo: HTMLElement) => {
+            act(() => campo.focus());
+            fireEvent.keyDown(campo, { key: "Enter" });
+        },
+    ],
+])("a lista de escolha já aparece com as opções, pelo %s", (_, abrir) => {
+    const quantas: number[] = [];
+    const contar = () => document.querySelector("[role=listbox]") && quantas.push(document.querySelectorAll("[role=option]").length);
+    const opcoes = ["Data", "Valor", "Fornecedor"].map((texto) => ({ valor: texto, texto }));
+    render(
+        <Profiler id="lista" onRender={contar}>
+            <CampoDeEscolha rotulo="Coluna" valor="" opcoes={opcoes} aoEscolher={() => {}} />
+        </Profiler>,
+    );
+    expect(document.querySelectorAll("option").length).toBeLessThan(3);
+    abrir(screen.getByRole("combobox", { name: "Coluna" }));
+    expect(quantas[0]).toBe(3);
 });
 
 it("o cabeçalho da página traz o título e as ações", () => {

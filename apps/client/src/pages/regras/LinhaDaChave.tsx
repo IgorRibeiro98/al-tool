@@ -30,7 +30,10 @@ function Fichas({ rotulo, lado, colunas }: FichasProps) {
 
 /** Para escolher um par: as colunas dos dois lados, como na conta. */
 export function ColunasDoPar({ par, contabil, fiscal }: { par: Par; contabil: LadoDaRegra; fiscal: LadoDaRegra }) {
-    const nomes = (lado: LadoDaRegra, colunas: string[] = []) => colunas.map((c) => lado.tituloDaColuna(c) ?? c).join(", ") || "sem colunas";
+    const nomes = (lado: LadoDaRegra, colunas: string[] = []) => {
+        const semTitulo = colunas.find((c) => lado.tituloDaColuna(c) == null);
+        return semTitulo ? lado.nomeDaColuna(semTitulo) : colunas.map(lado.nomeDaColuna).join(", ") || "sem colunas";
+    };
     return (
         <span className="mt-0.5 grid grid-cols-2 text-[13px] leading-5">
             <span className="pr-3">

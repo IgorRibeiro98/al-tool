@@ -51,6 +51,7 @@ describe("diferença aceita", () => {
         ["1.234.567,8", 1234567.8],
         ["1,234.56", 1234.56], // com os dois, o último separa os centavos
         ["R$ 1.234,56", 1234.56],
+        ["r$ 5,00", 5],
         [" 1 234,56 ", 1234.56],
         ["0", 0],
         ["", 0], // vazio vale zero, como no backend
@@ -62,7 +63,7 @@ describe("diferença aceita", () => {
     it.each(["1,234", "0,005", "0.500", "2.5000"])("%j tem casas demais", (texto) =>
         expect(lerReais(texto)).toEqual({ erro: "Use até duas casas depois da vírgula." }),
     );
-    it.each(["abc", "1,2,3", "12.34.56", "1e3", "1,00 real", ",", "99999999999999999999"])("%j não é um valor", (texto) =>
+    it.each(["abc", "1,2,3", "12.34.56", "1e3", "1,00 real", ",", "R$", " r$ ", "R$R$ 5", "99999999999999999999"])("%j não é um valor", (texto) =>
         expect(lerReais(texto)).toEqual({ erro: "Digite um valor em reais, como 1,00." }),
     );
 

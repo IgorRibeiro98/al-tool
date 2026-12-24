@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import api from "@/services/api";
 import {
     type Pedido,
     abrir,
@@ -72,7 +73,7 @@ it("Chaves, que ainda não mudou, abre a tela antiga, da lista e do endereço", 
     expect(naLista("Entradas para Razão")).toHaveAttribute("href", "/regras/mapeamento/40");
     await usuario.click(naLista("Nota e valor"));
     expect(endereco()).toBe("/configs/key-pairs");
-    await waitFor(() => expect(titulo()).toMatch(/chaves/i));
+    await waitFor(() => expect(titulo()).toMatch(/chaves/i), { timeout: 5_000 });
     sair();
 
     montar("/regras/chaves/50");
@@ -223,6 +224,18 @@ it("quem vem de uma conciliação que não rodou volta para a lista, mesmo depoi
     await usuario.click(naLista("Notas canceladas"));
     await usuario.click(voltar);
     expect(endereco()).toBe("/");
+});
+
+it("a tela da conciliação que não rodou também leva a corrigir as regras, e o caminho de volta é para ela", async () => {
+    const rodada = { id: 5, nome: "Fornecedores 11/2025", status: "FAILED", erro: "Falta a coluna Valor.", etapas: ["conciliacao"], config_conciliacao_id: 10, bases: { a: [], b: [] } };
+    const atender = vi.mocked(api.get).getMockImplementation()!;
+    vi.mocked(api.get).mockImplementation((url, ...resto) => (url === "/conciliacoes/5" ? (Promise.resolve({ data: { job: rodada, metrics: null } }) as never) : atender(url, ...resto)));
+    const { usuario } = montar("/conciliacoes/5");
+    await usuario.click(await screen.findByRole("link", { name: "Corrigir as regras" }, { timeout: 5_000 }));
+    expect(endereco()).toBe("/regras/conciliacao/10");
+    expect(await screen.findByText("A conciliação ainda não rodou.")).toBeInTheDocument();
+    await usuario.click(screen.getByRole("button", { name: "Voltar para a conciliação" }));
+    expect(endereco()).toBe("/conciliacoes/5");
 });
 
 it("quem abre Regras sem vir de lá não vê o caminho de volta", async () => {

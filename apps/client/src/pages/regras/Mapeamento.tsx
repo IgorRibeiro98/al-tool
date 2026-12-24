@@ -1,15 +1,18 @@
 import { useEffect, useRef } from "react";
-import { buildMappingState, serializeMappingState } from "@/lib/mappingUtils";
+import { buildMappingState } from "@/lib/mappingUtils";
 import { createConfigMapeamento, deleteConfigMapeamento, getConfigMapeamento, updateConfigMapeamento } from "@/services/configsService";
 import { Acao, LadoSemUso, LinhaCampo, RegraNoT, SeletorBase, SeletorColuna } from "./CamposDaRegra";
 import { FormularioDaRegra } from "./FormularioDaRegra";
 import { aoExcluirRegra, ondeSeUsa } from "./textos";
 import { oTipo, type FormularioRegra } from "./tipos";
 import { naLinha, novaLinha, useFormulario, type Definicao, type Problema } from "./useFormulario";
-import { useLadoDaRegra } from "./useLadoDaRegra";
+import { NOME_DO_LADO, useLadoDaRegra } from "./useLadoDaRegra";
 
-type ParDeColunas = { id: string; contabil: string; fiscal: string };
+/** `incompleto`: outra versão gravou assim. O motor não o usa, mas só sai da regra se a pessoa remover. */
+type ParDeColunas = { id: string; contabil: string; fiscal: string; incompleto: boolean };
 type CamposDoMapeamento = { nome: string; base_contabil_id: number | null; base_fiscal_id: number | null; pares: ParDeColunas[] };
+
+const oPar = (id: string, contabil = "", fiscal = "", incompleto = false): ParDeColunas => ({ id, contabil, fiscal, incompleto });
 
 const MAPEAMENTO: Definicao<ConfigMapeamento, CamposDoMapeamento> = {
     tipo: oTipo("mapeamento"),
@@ -18,10 +21,9 @@ const MAPEAMENTO: Definicao<ConfigMapeamento, CamposDoMapeamento> = {
         nome: nome ?? "",
         base_contabil_id: base_contabil_id ?? null,
         base_fiscal_id: base_fiscal_id ?? null,
-        pares: (mapeamentos ?? []).map((par, i) => ({ id: String(i), contabil: par.coluna_contabil ?? "", fiscal: par.coluna_fiscal ?? "" })),
+        pares: (mapeamentos ?? []).map(({ coluna_contabil: a, coluna_fiscal: b }, i) => oPar(String(i), a ?? "", b ?? "", !a?.trim() || !b?.trim())),
     }),
-    // Um a um: num objeto só, dois pares da mesma coluna, gravados por outra versão, virariam um.
-    paraEnviar: ({ pares, ...campos }) => ({ ...campos, mapeamentos: pares.flatMap((par) => serializeMappingState({ [par.contabil]: par.fiscal })) }),
+    paraEnviar: ({ pares, ...campos }) => ({ ...campos, mapeamentos: pares.map((par) => ({ coluna_contabil: par.contabil, coluna_fiscal: par.fiscal })) }),
     ler: getConfigMapeamento,
     criar: createConfigMapeamento,
     mudar: updateConfigMapeamento,
@@ -47,24 +49,30 @@ const Mapeamento: FormularioRegra = (props) => {
 
     // No novo, os de mesmo nome entram assim que se sabem as colunas, e de novo a cada troca de base.
     const procurados = useRef("");
+    const sugeridos = useRef<string[]>([]);
     const tirados = useRef(new Set<string>());
     useEffect(() => {
         const bases = `${contabil.baseId} ${fiscal.baseId}`;
         if (!novo || !prontas || procurados.current === bases) return;
         procurados.current = bases;
+        // O que ela removeu, ou mudou, desde a última vez não se sugere de novo, a não ser que tenha voltado a ser como era.
+        const intactos = new Set(pares.filter(foiAchado).map((par) => par.contabil));
+        for (const coluna of sugeridos.current) if (!intactos.has(coluna)) tirados.current.add(coluna);
+        for (const coluna of intactos) tirados.current.delete(coluna);
         const daPessoa = pares.filter((par) => !foiAchado(par));
         const usadas = new Set([...daPessoa.map((par) => par.contabil), ...tirados.current]);
         const achados = Object.entries(buildMappingState(contabil.colunas, fiscal.colunas)).filter(([a, b]) => b && !usadas.has(a));
+        sugeridos.current = achados.map(([a]) => a);
         const ids = new Set(daPessoa.map((par) => par.id));
         mudar({
-            pares: [...achados.map(([a, b]) => ({ id: ids.has(idDoAchado(a)) ? novaLinha() : idDoAchado(a), contabil: a, fiscal: b })), ...daPessoa],
+            pares: [...achados.map(([a, b]) => oPar(ids.has(idDoAchado(a)) ? novaLinha() : idDoAchado(a), a, b!)), ...daPessoa],
         });
     });
 
     const tipo = MAPEAMENTO.tipo;
     const saida = "Escolha outra ou remova o par.";
     const problemasDoPar = (par: ParDeColunas, i: number): Problema<CamposDoMapeamento>[] => {
-        const repetidos = par.contabil ? pares.filter((outro) => outro.contabil === par.contabil) : [];
+        const repetidos = par.contabil && par.fiscal ? pares.filter((outro) => outro.contabil === par.contabil && outro.fiscal) : [];
         const antes = pares.indexOf(repetidos[0]);
         const repetido: Problema<CamposDoMapeamento>[] =
             antes >= 0 && antes < i
@@ -77,11 +85,13 @@ const Mapeamento: FormularioRegra = (props) => {
                       },
                   ]
                 : [];
-        return [
-            ...repetido,
-            ...contabil.problemasDaColuna<CamposDoMapeamento>(par.contabil, parte(par, "contabil"), "base_contabil_id", saida),
-            ...fiscal.problemasDaColuna<CamposDoMapeamento>(par.fiscal, parte(par, "fiscal"), "base_fiscal_id", saida),
-        ];
+        const daColuna = (qual: "contabil" | "fiscal"): Problema<CamposDoMapeamento>[] => {
+            const lado = qual === "contabil" ? contabil : fiscal;
+            if (!par.incompleto || par[qual]) return lado.problemasDaColuna<CamposDoMapeamento>(par[qual], parte(par, qual), `base_${qual}_id`, saida);
+            const texto = `Este par está sem a coluna ${NOME_DO_LADO[lado.lado]}, e não junta nada. Escolha uma ou remova o par.`;
+            return [{ campo: parte(par, qual), texto, jaDito: true }];
+        };
+        return [...repetido, ...daColuna("contabil"), ...daColuna("fiscal")];
     };
     const problemas: Problema<CamposDoMapeamento>[] = [
         ...contabil.problemas(campos, tipo, "base_contabil_id", []),
@@ -97,7 +107,6 @@ const Mapeamento: FormularioRegra = (props) => {
 
     const mudarPar = (id: string, novos: Partial<ParDeColunas>) => mudar({ pares: pares.map((par) => (par.id === id ? { ...par, ...novos } : par)) });
     const remover = (saem: ParDeColunas[]) => {
-        for (const par of saem.filter(foiAchado)) tirados.current.add(par.contabil);
         const ficam = pares.filter((par) => !saem.includes(par));
         const lugar = pares.indexOf(saem[0]);
         mudar({ pares: ficam });
@@ -105,7 +114,7 @@ const Mapeamento: FormularioRegra = (props) => {
         form.focarDepois(...(vizinho ? [parte(vizinho, "contabil")] : []), "pares");
     };
     const acrescentar = () => {
-        const par = { id: novaLinha(), contabil: "", fiscal: "" };
+        const par = oPar(novaLinha());
         mudar({ pares: [...pares, par] });
         form.focarDepois(parte(par, "contabil"));
     };
@@ -137,7 +146,7 @@ const Mapeamento: FormularioRegra = (props) => {
                 {novo && prontas && (
                     <LinhaCampo
                         nome={achados > 0 ? `${quantosPares(achados)} ${achados === 1 ? "achado" : "achados"} pelo nome` : "Nenhum par achado pelo nome"}
-                        detalhe={achados > 0 ? "mude ou remova o que não servir" : "adicione os que quiser"}
+                        detalhe={achados > 0 ? "confira, e mude o que não servir" : "adicione os que quiser"}
                     />
                 )}
                 {semColuna.length > 1 && (
@@ -208,7 +217,16 @@ const Mapeamento: FormularioRegra = (props) => {
                             </>
                         )
                     }
-                    b={<LadoSemUso>Chaves e valor já entram sozinhos, e colunas de mesmo nome também</LadoSemUso>}
+                    b={
+                        <>
+                            <LadoSemUso>Chaves e valor já entram sozinhos, e não se separam aqui.</LadoSemUso>
+                            <div className="mt-2">
+                                <LadoSemUso>
+                                    Colunas de mesmo nome ficam juntas mesmo sem o par. Para separar, junte a contábil com outra fiscal.
+                                </LadoSemUso>
+                            </div>
+                        </>
+                    }
                 />
             </RegraNoT>
         </FormularioDaRegra>

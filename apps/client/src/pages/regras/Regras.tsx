@@ -37,6 +37,7 @@ export default function Regras() {
 
 const VOLTAS = {
     nova: ["A nova conciliação ficou como você deixou.", "Voltar para a nova conciliação"],
+    rodada: ["A conciliação ainda não rodou.", "Voltar para a conciliação"],
     lista: ["A conciliação que não rodou continua na lista.", "Voltar para Conciliações"],
 };
 

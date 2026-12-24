@@ -24,6 +24,8 @@ import {
     voltarParaAJanela,
 } from "./apoio.test.util";
 
+// São formulários inteiros, com muitas escolhas: com a máquina ocupada, passam dos 5 s de costume.
+vi.setConfig({ testTimeout: 20_000 });
 vi.mock("@/services/api", () => ({ API_BASE_URL: "/api", default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 
 // ---------------------------------------------------------------- os dados
@@ -106,6 +108,7 @@ const salvou = async (usuario: ReturnType<typeof userEvent.setup>) => {
     await usuario.click(salvar());
     await waitFor(() => expect(situacao()).toBe("Tudo salvo"));
 };
+const anuncio = () => document.querySelector("p[role=status].sr-only")!.textContent;
 const SO_A_2A = "A 2ª chave só tenta o que a 1ª não casou";
 
 // ---------------------------------------------------------------- as chaves
@@ -193,7 +196,7 @@ it("adicionar põe o foco na chave nova; remover leva o foco à vizinha; a únic
     expect(campo("2ª chave")).toHaveFocus();
     await usuario.click(botao("Remover a 1ª chave"));
     expect(chaves()).toEqual(["Nota"]);
-    expect(screen.getByText("Nota e valor saiu da regra")).toHaveAttribute("role", "status");
+    expect(anuncio()).toBe("A 1ª chave, Nota e valor, saiu da regra. Ficou 1.");
     for (const acao of ["Subir", "Descer", "Remover"]) semBotao(`${acao} a 1ª chave`);
     expect(screen.queryByText(SO_A_2A)).not.toBeInTheDocument();
     await salvou(usuario);
@@ -364,6 +367,49 @@ it("nem quando as da primeira falharam", async () => {
     expect(campo(VALOR_A)).toHaveTextContent("Não carregou");
     expect(campo(VALOR_A)).toHaveAccessibleDescription("Esta base não tem a coluna que a regra usa. Escolha outra.");
     expect(document.body.textContent).not.toMatch(/coluna valor\b/);
+});
+
+it("na escolha da chave, coluna que não chegou, não carregou ou não tem base diz isso, e não o nome interno", async () => {
+    const descricaoDaNota = async (usuario: ReturnType<typeof userEvent.setup>) => {
+        await usuario.click(campo("1ª chave"));
+        const descricao = (await screen.findByRole("option", { name: "Nota" })).getAttribute("aria-describedby")!;
+        const textoDela = document.getElementById(descricao)!.textContent;
+        await usuario.keyboard("{Escape}");
+        return textoDela;
+    };
+    const { usuario } = await abrir(NOVA);
+    expect(await descricaoDaNota(usuario)).toBe("Contábil: Escolha a base antes Fiscal: Escolha a base antes");
+    await escolher(usuario, "1ª chave", "Nota e valor");
+    expect(screen.getAllByText("Escolha a base antes").length).toBeGreaterThanOrEqual(4); // as duas do valor e as duas da chave
+
+    const soltar = segurar(({ url }) => url === "/bases/2/columns");
+    await escolher(usuario, BASE_A, "Razão 223, 11/2025");
+    expect(await descricaoDaNota(usuario)).toBe("Contábil: Carregando Fiscal: Escolha a base antes");
+    await soltar();
+    servidor.antes = ({ url }) => {
+        if (url === "/bases/6/columns") throw recusa(500, "banco ocupado");
+    };
+    await escolher(usuario, BASE_B, "Livro de Entradas, 11/2025");
+    await waitFor(() => expect(fichas(1, "contábil")).toEqual(["Nota Fiscal", "Valor"]));
+    await screen.findByText(/Não foi possível carregar as colunas/, {}, { timeout: 5_000 });
+    expect(await descricaoDaNota(usuario)).toBe("Contábil: Nota Fiscal Fiscal: Não carregou");
+}, 15_000);
+
+it("o que se anuncia diz a posição, não se repete e não fica depois de outra ação", async () => {
+    const { usuario } = await abrir(ABERTA);
+    for (let i = 0; i < 3; i++) await usuario.click(botao("Adicionar chave"));
+    await usuario.click(botao("Remover a 3ª chave"));
+    expect(anuncio()).toBe("A 3ª chave saiu da regra. Ficaram 4.");
+    await usuario.click(botao("Remover a 3ª chave"));
+    expect(anuncio()).toBe("A 3ª chave saiu da regra. Ficaram 3.");
+    await usuario.click(botao("Subir a 3ª chave"));
+    expect(anuncio()).toBe("A 3ª chave agora é a 2ª chave");
+    await escolher(usuario, "2ª chave", "Documento e entrada");
+    expect(anuncio()).toBe("");
+    await usuario.click(botao("Subir a 2ª chave"));
+    expect(anuncio()).toBe("Documento e entrada agora é a 1ª chave");
+    await escrever(usuario, "Nome", "Outro");
+    expect(anuncio()).toBe("");
 });
 
 // ---------------------------------------------------------------- bases

@@ -12,8 +12,8 @@ import type { Lado } from "@/lib/bases";
 import { erroDaRodada, etapaDaRodada, isExportStatusActive, shouldPollJob } from "@/lib/conciliacaoStatus";
 import { usaBaseContabil, usaBaseFiscal } from "@/lib/etapas";
 import { cn } from "@/lib/utils";
-import { enderecoDaRegra } from "../regras/tipos";
 import { DE_CONCILIACOES } from "../regras/volta";
+import { CorrigirAsRegras } from "./CorrigirAsRegras";
 import { LadoDaConta } from "./LadoDaConta";
 import type { Acao } from "./Paineis";
 import { contagemDe, frasesDoResultado, idDoNome, nomeUnico, perdeuResultado, tituloDe } from "./textos";
@@ -120,15 +120,7 @@ function Andamento({ job, aoAbrir }: Pick<LinhaConciliacaoProps, "job" | "aoAbri
                         Não rodou
                     </p>
                     <p className="mt-0.5 line-clamp-3 whitespace-pre-line leading-5 [overflow-wrap:anywhere]">{erroDaRodada(job)}</p>
-                    {job.config_conciliacao_id && (
-                        <Link
-                            to={enderecoDaRegra("conciliacao", job.config_conciliacao_id)}
-                            state={DE_CONCILIACOES}
-                            className={cn(ELO, "mt-1 inline-flex min-h-7 items-center")}
-                        >
-                            Corrigir as regras
-                        </Link>
-                    )}
+                    <CorrigirAsRegras job={job} volta={DE_CONCILIACOES} className="mt-1" />
                 </>
             );
         default:

@@ -56,8 +56,8 @@ export function useLadoDaRegra(lado: Lado, baseId: number | null) {
     // Na mesma coluna de duas bases, vale o título da mais recente.
     const titulos = new Map(dasVistas.flatMap(({ data = [] }) => data.map((c) => [c.sqlite_name, tituloDa(c)] as const)));
     const chegando = dasVistas.some((q) => q.isPending);
-    const semResposta = chegando ? "Carregando" : dasVistas.some((q) => !q.data) ? "Não carregou" : null;
-    /** Nulo enquanto uma base que ainda não respondeu pode ter o título. Só a coluna que não tem mesmo um sai com o nome interno. */
+    const semResposta = vistas.length === 0 ? "Escolha a base antes" : chegando ? "Carregando" : dasVistas.some((q) => !q.data) ? "Não carregou" : null;
+    /** Nulo antes de haver base, ou enquanto uma que ainda não respondeu pode ter o título. Só a coluna que não tem mesmo um sai com o nome interno. */
     const tituloDaColuna = (coluna: string) => titulos.get(coluna) ?? (semResposta ? null : coluna);
 
     const existe = (coluna: string) => !!colunas?.some((c) => c.sqlite_name === coluna);

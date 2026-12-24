@@ -5,6 +5,8 @@ import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
 import { Falha } from "@/components/razonete/Falha";
 import { Button } from "@/components/ui/button";
 import { erroDaRodada, etapaDaRodada } from "@/lib/conciliacaoStatus";
+import { CorrigirAsRegras } from "../conciliacoes/CorrigirAsRegras";
+import { DA_CONCILIACAO } from "../regras/volta";
 
 /** O que aparece no lugar do resultado, quando ainda não há ou não vai haver um. */
 function Corpo({ children }: { children: ReactNode }) {
@@ -51,9 +53,12 @@ export function NaoRodou({ job }: { job: JobConciliacao }) {
                 <h2 className="titulo text-[17px] leading-6">Não rodou</h2>
                 <p className="mt-1 max-w-[70ch] [overflow-wrap:anywhere]">{erroDaRodada(job)}</p>
             </div>
-            <Button asChild className="mt-4 h-9 px-3">
-                <Link to={`/conciliacoes/new?de=${job.id}`}>Rodar de novo</Link>
-            </Button>
+            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+                <Button asChild className="h-9 px-3">
+                    <Link to={`/conciliacoes/new?de=${job.id}`}>Rodar de novo</Link>
+                </Button>
+                <CorrigirAsRegras job={job} volta={DA_CONCILIACAO} />
+            </div>
         </Corpo>
     );
 }

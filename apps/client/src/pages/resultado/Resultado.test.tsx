@@ -918,6 +918,15 @@ it("rodada que falhou mostra o erro e o caminho para rodar de novo", async () =>
     expect(fetchNotas).not.toHaveBeenCalled();
 });
 
+it.each([[7], [null]])("na que falhou, corrigir as regras aparece como na lista: só com regra de conciliação (%s)", async (config_conciliacao_id) => {
+    servidor.job = conciliacao({ status: "FAILED", erro: "Falta a coluna Nota Fiscal na base Razão 223.", config_conciliacao_id });
+    abrir();
+    await screen.findByRole("alert");
+    const corrigir = screen.queryByRole("link", { name: "Corrigir as regras" });
+    if (config_conciliacao_id) expect(corrigir).toHaveAttribute("href", "/regras/conciliacao/7");
+    else expect(corrigir).not.toBeInTheDocument();
+});
+
 // ---------------------------------------------------------------- rodada sem comparar as bases
 
 const isolada = (n: number, grupo: string | null, lado: "a" | "b" = "a") =>

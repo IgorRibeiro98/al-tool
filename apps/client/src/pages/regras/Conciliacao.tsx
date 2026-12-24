@@ -71,8 +71,15 @@ const CONCILIACAO: Definicao<RegraDeConciliacao, CamposDaConciliacao> = {
 };
 
 const Conciliacao: FormularioRegra = (props) => {
-    const form = useFormulario(CONCILIACAO, props);
-    const { campos, mudar, regra } = form;
+    const formulario = useFormulario(CONCILIACAO, props);
+    const { campos, regra } = formulario;
+    const [dito, setDito] = useState("");
+    // O que se anunciou vale até a próxima ação.
+    const mudar: typeof formulario.mudar = (novos) => {
+        setDito("");
+        formulario.mudar(novos);
+    };
+    const form = { ...formulario, mudar };
     const contabil = useLadoDaRegra("a", campos.base_contabil_id);
     const fiscal = useLadoDaRegra("b", campos.base_fiscal_id);
     const pares = useRegrasDoTipo<Par>(oTipo("chaves"));
@@ -82,7 +89,6 @@ const Conciliacao: FormularioRegra = (props) => {
         .sort((x, y) => x.texto.localeCompare(y.texto, "pt-BR", { numeric: true }));
 
     const id = useId();
-    const [dito, setDito] = useState("");
     // Quem está digitando ainda não errou.
     const [saiuDaDiferenca, setSaiuDaDiferenca] = useState(false);
     const diferenca = lerReais(campos.diferenca);
@@ -98,7 +104,7 @@ const Conciliacao: FormularioRegra = (props) => {
     ];
 
     const acao = (linha: KeyRow, qual: "subir" | "descer") => naLinha("chaves", linha.id, qual);
-    const nomeDa = (i: number) => chaves[i].nome || "Esta chave";
+    const nomeDa = (i: number) => chaves[i].nome || `A ${i + 1}ª chave`;
     const mover = (i: number, passo: -1 | 1) => {
         const novas = [...campos.chaves];
         [novas[i], novas[i + passo]] = [novas[i + passo], novas[i]];
@@ -111,7 +117,10 @@ const Conciliacao: FormularioRegra = (props) => {
     };
     const remover = (i: number) => {
         mudar({ chaves: campos.chaves.filter((_, j) => j !== i) });
-        setDito(`${nomeDa(i)} saiu da regra`);
+        const ficaram = chaves.length - 1;
+        const nome = chaves[i].nome && `, ${chaves[i].nome},`;
+        // Quantas ficaram: tirar duas do mesmo lugar daria o mesmo texto, que não seria lido de novo.
+        setDito(`A ${i + 1}ª chave${nome} saiu da regra. ${ficaram === 1 ? "Ficou" : "Ficaram"} ${ficaram}.`);
         form.focarDepois(campoDaChave(campos.chaves[i + 1] ?? campos.chaves[i - 1]));
     };
     const adicionar = () => {

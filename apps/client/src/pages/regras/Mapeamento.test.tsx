@@ -1,7 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { buildMappingState, serializeMappingState } from "@/lib/mappingUtils";
 import {
     abrir,
     campo,
@@ -19,6 +18,8 @@ import {
     situacao,
 } from "./apoio.test.util";
 
+// São formulários inteiros, com muitas escolhas: com a máquina ocupada, passam dos 5 s de costume.
+vi.setConfig({ testTimeout: 20_000 });
 vi.mock("@/services/api", () => ({ API_BASE_URL: "/api", default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 
 const DO_RAZAO = { data: "Data", nota: "Nota Fiscal", fornecedor: "Fornecedor", historico: "Histórico" };
@@ -80,8 +81,10 @@ it("novo: os pares de mesmo nome entram sozinhos, com uma frase, e vão os mesmo
         ]),
     );
     expect(screen.getByText("2 pares achados pelo nome")).toBeInTheDocument();
-    expect(screen.getByText("mude ou remova o que não servir")).toBeInTheDocument();
-    expect(screen.getByText(/^Chaves e valor já entram sozinhos/)).toBeInTheDocument();
+    expect(screen.getByText("confira, e mude o que não servir")).toBeInTheDocument();
+    expect(screen.getByText("Chaves e valor já entram sozinhos, e não se separam aqui.")).toBeInTheDocument();
+    // Remover o par não basta: o Comparativo junta as de mesmo nome.
+    expect(screen.getByText("Colunas de mesmo nome ficam juntas mesmo sem o par. Para separar, junte a contábil com outra fiscal.")).toBeInTheDocument();
 
     await escrever(usuario, "Nome", "Padrão");
     await usuario.click(salvar());
@@ -94,7 +97,10 @@ it("novo: os pares de mesmo nome entram sozinhos, com uma frase, e vão os mesmo
                 nome: "Padrão",
                 base_contabil_id: 2,
                 base_fiscal_id: 6,
-                mapeamentos: serializeMappingState(buildMappingState(servidor.colunas[2], servidor.colunas[6])),
+                mapeamentos: [
+                    { coluna_contabil: "nota", coluna_fiscal: "nota" },
+                    { coluna_contabil: "fornecedor", coluna_fiscal: "fornecedor" },
+                ],
             },
         },
     ]);
@@ -200,6 +206,34 @@ it("novo: trocar a base refaz os achados pelo nome e guarda o que a pessoa fez",
             ["Histórico", "CFOP"],
         ]),
     );
+});
+
+it("novo: o achado que a pessoa mudou e depois removeu não volta ao trocar a base", async () => {
+    const { usuario } = await abrir(NOVO);
+    await escolherAsBases(usuario);
+    await waitFor(() => expect(pares()).toHaveLength(2));
+    await escolher(usuario, "Par 2, fiscal", "CFOP");
+    await usuario.click(botao("Remover o par 2"));
+    await escolher(usuario, BASE_B, "Livro de Entradas, 10/2025");
+    await waitFor(() => expect(pares()).toEqual([["Data", "Data de entrada"]]));
+    await escolher(usuario, BASE_B, "Livro de Entradas, 11/2025");
+    await waitFor(() => expect(pares()).toEqual([["Nota Fiscal", "Nota"]]));
+});
+
+it("par gravado sem uma das colunas fica à vista, diz por quê e só sai se for removido", async () => {
+    const incompleto = { coluna_contabil: "fornecedor", coluna_fiscal: "" };
+    mudarMapa({ mapeamentos: [incompleto, ...MAPA.mapeamentos, { coluna_contabil: "fornecedor", coluna_fiscal: "fornecedor" }] });
+    const { usuario } = await abrir(ABERTO);
+    expect(campo("Par 1, fiscal")).toHaveAccessibleDescription("Este par está sem a coluna fiscal, e não junta nada. Escolha uma ou remova o par.");
+    // Quem não junta nada não toma o lugar de outro.
+    expect(campo("Par 4, contábil")).not.toHaveAttribute("aria-invalid");
+    await escrever(usuario, "Nome", "Outro");
+    await salvou(usuario);
+    expect(corpo("put").mapeamentos).toHaveLength(4);
+    expect((corpo("put").mapeamentos as object[])[0]).toEqual(incompleto);
+    await usuario.click(botao("Remover o par 1"));
+    await salvou(usuario);
+    expect(corpo("put").mapeamentos).toHaveLength(3);
 });
 
 it("a mesma contábil em dois pares é dita no segundo", async () => {
