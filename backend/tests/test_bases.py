@@ -161,7 +161,7 @@ def _http(monkeypatch, tmp_path):  # type: ignore[no-untyped-def]
 
 
 def test_http_upload_em_lote_usa_os_campos_de_cada_arquivo(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
-    client, _updir = _http(monkeypatch, tmp_path)
+    client, modelo = _base_http(monkeypatch, tmp_path)
     csv = (FX / "sample.csv").read_bytes()
     resp = client.post(
         "/api/bases",
@@ -170,14 +170,14 @@ def test_http_upload_em_lote_usa_os_campos_de_cada_arquivo(monkeypatch, tmp_path
             "tipo": ["CONTABIL", "FISCAL"], "nome": ["Razão", "Livro"],
             "subtype": ["razao", "livro"], "periodo": ["11/2025", "12/2025"],
             "header_linha_inicial": ["3", "1"], "header_coluna_inicial": ["2", "1"],
-            "reference_base_id": ["7", ""],
+            "reference_base_id": [str(modelo), ""],
         },
     )
     assert resp.status_code == 201
     campos = ("tipo", "nome", "subtype", "periodo", "header_linha_inicial",
               "header_coluna_inicial", "reference_base_id")
     assert [tuple(b[c] for c in campos) for b in resp.json()["data"]] == [
-        ("CONTABIL", "Razão", "razao", "11/2025", 3, 2, 7),
+        ("CONTABIL", "Razão", "razao", "11/2025", 3, 2, modelo),
         ("FISCAL", "Livro", "livro", "12/2025", 1, 1, None),
     ]
 
@@ -201,6 +201,21 @@ def test_http_upload_invalido_explica_o_erro_e_nao_grava_nada(monkeypatch, tmp_p
         resp = client.post("/api/bases", files=arquivos, data=ruim)
         assert resp.status_code == 400
         assert "livro.csv" in resp.json()["error"]
+    assert client.get("/api/bases").json()["total"] == 0
+    assert not updir.exists() or list(updir.iterdir()) == []
+
+
+def test_http_upload_com_referencia_que_nao_existe_mais(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Outra janela a excluiu. Nada do lote entra, nem no disco."""
+    client, modelo = _base_http(monkeypatch, tmp_path)
+    updir = tmp_path / "uploads"
+    client.delete(f"/api/bases/{modelo}")
+    csv = (FX / "sample.csv").read_bytes()
+    resp = client.post(
+        "/api/bases", files=[("arquivo", ("razao.csv", csv)), ("arquivo", ("livro.csv", csv))],
+        data={"tipo": ["CONTABIL", "FISCAL"], "reference_base_id": ["", str(modelo)]})
+    assert (resp.status_code, resp.json()) == (400, {
+        "error": "A base escolhida para copiar o formato de livro.csv não existe mais."})
     assert client.get("/api/bases").json()["total"] == 0
     assert not updir.exists() or list(updir.iterdir()) == []
 

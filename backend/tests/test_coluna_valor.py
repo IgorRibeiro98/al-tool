@@ -169,6 +169,74 @@ def test_referencia_com_coluna_que_nao_existe_avisa(c: Cenario) -> None:
     assert {a["codigo"] for a in c.avisos(fev, "base")} == {"LINHAS_LIDAS"}
 
 
+def _dinheiro(c: Cenario, base_id: int) -> dict[str, int]:
+    """{nome interno: marca}, com as que o app criou."""
+    return {x["sqlite_name"]: x["is_monetary"] for x in c.bases.get_columns(base_id)}
+
+
+def _modelo(c: Cenario) -> int:
+    """Com a coluna de valor e mais duas de dinheiro."""
+    jan = c.base("CONTABIL", [["Nota", "Valor", "ICMS", "Desconto"], [1, -10, 2, 3]])
+    c.bases.definir_coluna_valor(jan, "valor")
+    c.marcar_monetaria(jan, "icms", "desconto")
+    return jan
+
+
+def test_a_base_nova_recebe_as_marcas_de_dinheiro_da_referencia(c: Cenario) -> None:
+    fev = c.base("CONTABIL", [["Desconto", "Frete", "Nota", "ICMS", "Valor"], [3, 4, 1, 2, -20]],
+                 reference_base_id=_modelo(c))
+    assert _dinheiro(c, fev) == {"desconto": 1, "frete": 0, "nota": 0, "icms": 1, "valor": 1,
+                                 "abs_valor": 1, "inverter_a_valor": 1}
+
+
+def test_as_marcas_vao_pelo_titulo_a_todas_que_o_tem(c: Cenario) -> None:
+    """Pelo nome interno, "ICMS" repetido marcaria só a primeira, e "Icms" iria por engano."""
+    fev = c.base("CONTABIL", [["ICMS", "Nota", "ICMS", "Desconto (R$)"], [2, 1, 2, 3]],
+                 reference_base_id=_modelo(c))
+    assert _dinheiro(c, fev) == {"icms": 1, "nota": 0, "icms_2": 1, "desconto__r__": 0}
+    mar = c.base("CONTABIL", [["Icms", "Nota"], [2, 1]], reference_base_id=_modelo(c))
+    assert _dinheiro(c, mar) == {"icms": 0, "nota": 0}
+
+
+@pytest.mark.parametrize("como", ["na leitura", "na tela da base"])
+def test_as_colunas_do_app_nao_marcam_as_da_planilha(c: Cenario, como: str) -> None:
+    """O "ABS" da referência é do app; o da planilha nova é outra coisa, que só tem o mesmo título."""
+    jan = _modelo(c)
+    linhas = [["Nota", "ICMS", "ABS"], [1, 2, "freio"]]
+    if como == "na leitura":
+        fev = c.base("CONTABIL", linhas, reference_base_id=jan)
+    else:
+        fev = c.base("CONTABIL", linhas)
+        r = c.bases.reuse_monetary(jan, {"targetBaseIds": [fev], "matchBy": "excel_name"})
+        assert r["details"] == [{"baseId": fev, "updated": 1}]
+    assert _dinheiro(c, fev) == {"nota": 0, "icms": 1, "abs": 0}
+
+
+def test_a_copia_do_app_que_a_pessoa_desmarcou_nao_volta_pelo_titulo(c: Cenario) -> None:
+    """O "ABS" da referência veio da planilha dela, e o daqui é do app."""
+    jan = c.base("CONTABIL", [["Nota", "ABS"], [1, 2]])
+    c.marcar_monetaria(jan, "abs")
+    fev = c.base("CONTABIL", [CAB, [1, -20]])
+    c.bases.definir_coluna_valor(fev, "valor")
+    c.bases.patch_column(fev, _colunas(c, fev)["ABS"]["id"], False)
+    c.bases.reuse_monetary(jan, {"targetBaseIds": [fev], "matchBy": "excel_name"})
+    assert _dinheiro(c, fev) == {"nota": 0, "valor": 1, "abs_valor": 0, "inverter_a_valor": 1}
+
+
+@pytest.mark.parametrize("caso", ["excluída", "nunca lida", "sem marcas"])
+def test_referencia_que_nao_tem_o_que_dar_nao_impede_a_leitura(c: Cenario, caso: str) -> None:
+    if caso == "nunca lida":
+        [nova] = c.bases.create_bases([{"tipo": "CONTABIL", "arquivo_caminho": "x.csv"}])
+        jan = nova["id"]
+    else:
+        jan = _modelo(c) if caso == "excluída" else c.base("CONTABIL", [CAB, [1, -10]])
+    if caso == "excluída":
+        c.bases.delete_base(jan)
+    fev = c.base("CONTABIL", [CAB, [1, -20]], reference_base_id=jan)
+    assert _dinheiro(c, fev) == {"nota": 0, "valor": 0}
+    assert {a["codigo"] for a in c.avisos(fev, "base")} == {"LINHAS_LIDAS"}
+
+
 def test_reimportar_mantem_a_coluna_de_valor(c: Cenario) -> None:
     a = c.base("CONTABIL", [CAB, [1, -10]])
     c.bases.definir_coluna_valor(a, "valor")

@@ -57,6 +57,8 @@ export function useEnvioDeBases(aoRecusar: (recusa: Recusa) => void) {
         try {
             await createBases(montarEnvio(itens));
         } catch (erro) {
+            // O motivo pode ser o que mudou em outra janela, como a base de referência excluída.
+            void cache.invalidateQueries({ queryKey: basesQueryKey });
             if (!naTela.current) return void toast.error(naoForam(itens, erro));
             const recusa = await explicar(erro, itens);
             travado.current = false;

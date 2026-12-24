@@ -14,6 +14,7 @@ from cenario import Cenario
 from fastapi.testclient import TestClient
 
 from altool.api.app import create_app
+from altool.services import versoes
 from altool.services.atribuicoes import AtribuicaoService
 from altool.services.jobs import process_pending_once, recuperar_interrompidos
 from altool.services.keys import KeysService
@@ -131,6 +132,32 @@ def test_a_marca_de_dinheiro_soma_um_e_diz_a_versao(c: Cenario) -> None:
 
 
 # ---------------------------------------------------------------- nunca pela metade
+
+
+def test_as_colunas_ja_nascem_com_as_marcas_da_referencia(c: Cenario, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    modelo = c.base("CONTABIL", [CAB, [1, 10, 2]])
+    c.marcar_monetaria(modelo, "icms")
+    a = c.base("CONTABIL", [CAB, [1, 10, 2]], reference_base_id=modelo)
+    antes = _versao(c, a)
+    vistas = []
+    mudou = versoes.mudou
+
+    def contar(tx: Any, *args: Any) -> None:
+        mudou(tx, *args)
+        vistas.append(args[0])
+
+    limpar = versoes.limpar
+
+    def olhar(*args: Any) -> Any:  # logo depois da transação que põe as colunas na lista
+        assert _coluna(c, a, "icms")["is_monetary"] == 1
+        vistas.append("olhei")
+        return limpar(*args)
+
+    monkeypatch.setattr(versoes, "mudou", contar)
+    monkeypatch.setattr(versoes, "limpar", olhar)
+    c.ingerir(a)
+    assert vistas == [a, "olhei"]
+    assert _versao(c, a) == antes + 1
 
 
 def test_a_previa_traz_colunas_linhas_e_coluna_de_valor(c: Cenario) -> None:

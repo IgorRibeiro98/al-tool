@@ -82,6 +82,7 @@ export function TabelaBases({ bases, filtro, aoLimpar, aoSumir }: TabelaBasesPro
             )}
             {releitura && (
                 <RelerBase
+                    id={releitura.id}
                     nome={releitura.nome}
                     aberto={releitura.aberto}
                     aoFechar={() => setReleitura({ ...releitura, aberto: false })}

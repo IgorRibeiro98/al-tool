@@ -62,11 +62,11 @@ export function MaisOpcoes({ item, problemas, aoEscrever }: MaisOpcoesProps) {
                     opcoes={servem.map(({ id, nome, detalhe }) => ({ valor: String(id), texto: `${nome}, ${detalhe}` }))}
                     sumiu="Não existe mais"
                     aoEscolher={escolherReferencia}
-                    // O que a leitura faz com a referência está em `BasesService._ler`: só a coluna de valor passa.
+                    // As duas primeiras vão nos campos abaixo; o resto, a leitura copia (`BasesService._ler`).
                     recado={
                         referencia && !referencia.coluna_valor
-                            ? "Copia só a linha do cabeçalho e a coluna inicial. Essa base não tem coluna de valor."
-                            : "Copia a linha do cabeçalho, a coluna inicial e a coluna de valor. As outras marcas de dinheiro não vêm."
+                            ? "Copia a linha do cabeçalho, a coluna inicial e quais colunas são dinheiro, pelo nome delas. Essa base não tem coluna de valor."
+                            : "Copia a linha do cabeçalho, a coluna inicial, a coluna de valor e quais colunas são dinheiro, pelo nome delas."
                     }
                     erro={problemas.referencia}
                     falha={

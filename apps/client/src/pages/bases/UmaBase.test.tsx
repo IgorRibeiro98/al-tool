@@ -964,6 +964,7 @@ it("ler de novo pergunta antes, e a recusa do pedido aparece na tela", async () 
     const { usuario } = await abrir();
     await pedir(usuario, "Ler o arquivo de novo");
     expect(await screen.findByRole("alertdialog")).toHaveAccessibleName("Ler Razão 223 de novo?");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("as marcas de dinheiro desta base serão perdidas");
     await usuario.click(screen.getByRole("button", { name: "Ler de novo" }));
     expect(vi.mocked(ingestBase).mock.calls).toEqual([[1, { reler: true }]]);
     expect(await screen.findByRole("alert")).toHaveTextContent("A leitura não começou: banco ocupado");
@@ -973,6 +974,13 @@ it("ler de novo pergunta antes, e a recusa do pedido aparece na tela", async () 
     await usuario.click(await screen.findByRole("button", { name: "Ler de novo" }));
     expect(await screen.findByText("Na fila para ler")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+});
+
+it("com base de referência, ler de novo traz as marcas de dinheiro dela", async () => {
+    servidor.bases = [{ ...RAZAO, reference_base_id: 3 }, { ...RAZAO, id: 3, nome: "Modelo", periodo: "10/2025", periodoChave: "2025-10" }];
+    const { usuario } = await abrir();
+    await pedir(usuario, "Ler o arquivo de novo");
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("as marcas de dinheiro voltam a ser as de Modelo, 10/2025.");
 });
 
 it("enquanto lê, o que mexe nos dados não pode ser pedido", async () => {

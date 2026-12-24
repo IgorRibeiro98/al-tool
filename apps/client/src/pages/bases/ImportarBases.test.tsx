@@ -320,9 +320,13 @@ it("a base de referência preenche o cabeçalho e diz tudo o que vai copiar", as
     expect(campo("razao_122025.xlsx", "Linha do cabeçalho")).toHaveValue("6");
     expect(campo("razao_122025.xlsx", "Coluna inicial")).toHaveValue("AB");
     const referencia = screen.getByRole("combobox", { name: "Copiar formato de" });
-    expect(referencia).toHaveAccessibleDescription(expect.stringMatching(/linha do cabeçalho.*coluna inicial.*coluna de valor/));
+    expect(referencia).toHaveAccessibleDescription(
+        "Copia a linha do cabeçalho, a coluna inicial, a coluna de valor e quais colunas são dinheiro, pelo nome delas.",
+    );
     await escolher(usuario, "razao_122025.xlsx", "Copiar formato de", "Balancete, 10/2025");
-    expect(referencia).toHaveAccessibleDescription(expect.stringContaining("Essa base não tem coluna de valor"));
+    expect(referencia).toHaveAccessibleDescription(
+        "Copia a linha do cabeçalho, a coluna inicial e quais colunas são dinheiro, pelo nome delas. Essa base não tem coluna de valor.",
+    );
     await escolher(usuario, "razao_122025.xlsx", "Copiar formato de", "Razão 223, 11/2025");
     await usuario.click(botao());
     await waitFor(() => expect(createBases).toHaveBeenCalled());
@@ -600,6 +604,29 @@ it("a recusa que cita um arquivo aparece nele", async () => {
     expect(arquivo("novo razao.xlsx")).toHaveFocus();
     await usuario.type(campo("novo razao.xlsx", "Nome"), "x");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("a referência excluída que só o servidor sabe: a recusa aparece no arquivo, e a lista de bases se refaz", async () => {
+    const motivo = "A base escolhida para copiar o formato de razao_122025.xlsx não existe mais.";
+    vi.mocked(createBases).mockRejectedValueOnce(recusa(400, motivo));
+    const { usuario } = montar();
+    soltar(contabil(), planilha("razao_122025.xlsx"));
+    soltar(fiscal(), planilha("livro_122025.xlsx"));
+    await abrirOpcoes(usuario, "razao_122025.xlsx");
+    await escolher(usuario, "razao_122025.xlsx", "Copiar formato de", "Razão 223, 11/2025");
+    servidor.bases = [BALANCETE, LIVRO_11];
+    await usuario.click(botao());
+    expect(await within(arquivo("razao_122025.xlsx")).findByRole("alert")).toHaveTextContent(motivo);
+    expect(arquivo("razao_122025.xlsx")).toHaveFocus();
+    const referencia = screen.getByRole("combobox", { name: "Copiar formato de" });
+    await waitFor(() => expect(referencia).toHaveAccessibleDescription(expect.stringContaining("A base escolhida não existe mais.")));
+    await usuario.click(referencia);
+    expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual(["Nenhuma base", "Balancete, 10/2025"]);
+    await usuario.click(screen.getByRole("option", { name: "Balancete, 10/2025" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await usuario.click(botao("Importar 2 bases"));
+    await waitFor(() => expect(endereco()).toBe("/bases"));
+    expect(enviado(1)[0]).toMatchObject({ reference_base_id: "2" });
 });
 
 it("com dois arquivos do nome citado, a recusa fica junto do botão", async () => {

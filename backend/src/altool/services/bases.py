@@ -86,6 +86,20 @@ def _numeros(
     return out
 
 
+def _copiar_dinheiro(
+    tx: sqlite3.Connection, de: int, para: int, *, por: str = "excel_name", todas: bool = False
+) -> int:
+    """Marca em `para` as colunas que são dinheiro em `de`. Devolve quantas mudaram.
+
+    Título repetido marca todas as que o têm. As do app ficam fora dos dois lados: seguem a coluna
+    de valor, e um "ABS" que veio da planilha não é o dele. `todas` conta também as já marcadas.
+    """
+    return tx.execute(
+        "UPDATE base_columns SET is_monetary=1 WHERE base_id=? AND derivada IS NULL "
+        f"{'' if todas else 'AND is_monetary=0 '}AND {por} IN (SELECT {por} FROM base_columns "
+        "WHERE base_id=? AND is_monetary=1 AND derivada IS NULL)", (para, de)).rowcount
+
+
 class BasesService:
     def __init__(self, store: MetadataStore, data: DuckDBStore) -> None:
         self._store = store
@@ -237,12 +251,16 @@ class BasesService:
                 (table, lido.linhas, base_id),
             )
             versoes.mudou(tx, base_id)
+            # A de agora: ela pode ter sido trocada enquanto o arquivo era lido.
+            referencia = tx.execute(
+                "SELECT reference_base_id FROM bases WHERE id=?", (base_id,)).fetchone()[0]
+            if referencia:
+                _copiar_dinheiro(tx, referencia, base_id)
         versoes.limpar(self._store, self._data, base_id)
         avisos = _avisos_da_leitura(lido)
         # Reimportação mantém a escolha; base nova herda a do modelo de referência.
         avisos += self._herdar_coluna_valor(base_id, base["coluna_valor"] or (
-            colunas_valor.atual(self._store, int(base["reference_base_id"]))
-            if base["reference_base_id"] else None))
+            colunas_valor.atual(self._store, int(referencia)) if referencia else None))
         self._avisos.registrar("base", base_id, avisos)
 
     # ------------------------------------------------------------------ patch
@@ -268,8 +286,11 @@ class BasesService:
 
     def _exigir_referencia(self, base_id: Any) -> None:
         """Outra janela pode ter excluído a base que ainda está na lista desta."""
-        if self._store.query_one("SELECT 1 FROM bases WHERE id = ?", (base_id,)) is None:
+        if not self.existe(base_id):
             raise LookupError("A base escolhida não existe mais.")
+
+    def existe(self, base_id: Any) -> bool:
+        return self._store.query_one("SELECT 1 FROM bases WHERE id = ?", (base_id,)) is not None
 
     def patch_column(self, base_id: int, col_id: int, is_monetary: Any) -> dict[str, Any] | None:
         """A coluna, com a `versao` em que a base ficou."""
@@ -289,12 +310,6 @@ class BasesService:
     def reuse_monetary(self, base_id: int, opts: dict[str, Any]) -> dict[str, Any]:
         """Copia os flags is_monetary desta base para outras (mesmas colunas)."""
         self._exigir_referencia(base_id)
-        src = {
-            r["sqlite_name" if opts.get("matchBy") != "excel_name" else "excel_name"]: r["is_monetary"]
-            for r in self._store.query_all(
-                "SELECT * FROM base_columns WHERE base_id=? AND is_monetary=1", (base_id,)
-            )
-        }
         match_col = "excel_name" if opts.get("matchBy") == "excel_name" else "sqlite_name"
         targets: list[int] = list(opts.get("targetBaseIds") or [])
         if opts.get("applyToSameTipo"):
@@ -308,13 +323,8 @@ class BasesService:
         details = []
         with self._store.tx() as con:
             for tid in sorted(set(targets)):
-                updated = 0
-                for name, mon in src.items():
-                    updated += con.execute(
-                        f"UPDATE base_columns SET is_monetary=? WHERE base_id=? AND {match_col}=?"
-                        + ("" if opts.get("override") else " AND is_monetary=0"),
-                        (mon, tid, name),
-                    ).rowcount or 0
+                updated = _copiar_dinheiro(
+                    con, base_id, tid, por=match_col, todas=bool(opts.get("override")))
                 if updated:
                     versoes.mudou(con, tid)
                 details.append({"baseId": tid, "updated": updated})

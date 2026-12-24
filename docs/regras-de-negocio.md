@@ -5,7 +5,7 @@
 **Escopo:** Módulo API (`apps/api`)
 
 > **Atenção.** O documento nasceu do código da v1 (Node). A referência hoje é a **conciliação
-> feita pelo contador**; onde ela diverge da v1, vale o que está aqui. As seções 1.1, 1.5, 1.6, 1.6.1, 2.4 a
+> feita pelo contador**; onde ela diverge da v1, vale o que está aqui. As seções 1.1, 1.5 a 1.7, 2.4 a
 > 2.8.1, 2.11 a 2.13, 3.4, 3.5, 3.10, 4, 5 e 7 descrevem o app atual (Python). As demais ainda descrevem a v1.
 
 Este documento consolida todas as regras de negócio extraídas do código-fonte da API do AL-Tool, organizadas por domínio funcional.
@@ -121,11 +121,16 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
 - Os botões "Adicionar novas colunas" criam `abs_x` e `inverter_x` para outras colunas. Ali, o
   `INVERTER` troca o sinal nos dois tipos de base.
 
-### 1.7 Limpeza Pós-Ingestão
+### 1.7 Depois da leitura
 
-1. Arquivos fonte (`.xlsx`, `.arrow`) são **removidos** após ingestão bem-sucedida
-2. Caminhos `arquivo_arrow_path` e `arquivo_caminho` são limpos no banco
-3. Flags monetários são copiados da base de referência (quando `reference_base_id` está definido)
+- A planilha enviada fica guardada, porque é dela que se lê de novo. Sai com a base excluída, ou na
+  limpeza de arquivos da manutenção.
+- **Colunas monetárias:** com base de referência (`reference_base_id`), já entram na lista como
+  monetárias as colunas com o mesmo título de uma monetária de lá. Título repetido marca todas as que
+  o têm. As que o app cria (`ABS` e `Inverter`) não contam, de nenhum dos lados: vêm da coluna de
+  valor (1.6.1).
+- **Ler de novo** refaz as marcas: valem as da referência e a da coluna de valor, e as feitas à mão
+  se perdem. O mesmo vale sem referência, ou se ela foi excluída: aí só fica a da coluna de valor.
 
 ### 1.8 Pipeline de Streaming (IDEIA 5)
 

@@ -83,7 +83,7 @@ export function CabecalhoDaBase({ base, colunas, leitura, aoLer, aoExcluir }: Ca
             <DialogoRenomear base={base} {...painel("renomear")} />
             <PainelArquivo base={base} colunas={colunas} {...painel("arquivo")} />
             <PainelFormato base={base} {...painel("formato")} />
-            <RelerBase nome={nome} {...painel("reler")} aoLer={() => aoLer({ reler: true })} />
+            <RelerBase id={base.id} nome={nome} {...painel("reler")} aoLer={() => aoLer({ reler: true })} />
             <ExcluirBase
                 id={base.id}
                 nome={nome}

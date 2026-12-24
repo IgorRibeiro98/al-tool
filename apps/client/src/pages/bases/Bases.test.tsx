@@ -427,6 +427,19 @@ it.each([
     expect(screen.getByRole("button", { name: "Mais ações de Razão 223" })).toHaveFocus();
 });
 
+it("ler de novo a base que tem referência diz de quem voltam as marcas de dinheiro", async () => {
+    servidor.bases = [{ ...RAZAO, reference_base_id: 3 }, base(3, "CONTABIL", "Modelo", "11/2025"), { ...LIVRO, reference_base_id: 99 }];
+    const { usuario } = await abrir();
+    const dialogo = await pedirReleitura(usuario, "Razão 223");
+    expect(dialogo).toHaveTextContent(
+        "As colunas que você criou nesta base serão perdidas, e as marcas de dinheiro voltam a ser as de Modelo, 11/2025. " +
+            "A coluna de valor continua. Conciliações já feitas não mudam.",
+    );
+    await usuario.click(within(dialogo).getByRole("button", { name: "Manter como está" }));
+    // A referência dela foi excluída: não há de onde voltarem.
+    expect(await pedirReleitura(usuario, LIVRO.nome!)).toHaveTextContent("as marcas de dinheiro desta base serão perdidas");
+});
+
 it("a pergunta leva o período se o nome se repete", async () => {
     servidor.bases = [RAZAO, base(3, "CONTABIL", "Razão 223", "11/2025")];
     const { usuario } = await abrir();

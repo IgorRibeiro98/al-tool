@@ -15,6 +15,7 @@ import pytest
 from cenario import Cenario
 from passos import Montagem, em_cada_passo
 
+from altool.engine.ingest import ingest
 from altool.services import versoes
 from altool.services.atribuicoes import AtribuicaoService
 from altool.services.jobs import process_pending_once
@@ -92,6 +93,10 @@ def _conferir_base(c: Cenario, base_id: int, linhas: list[list]) -> dict[str, An
         assert [float(r[derivadas["INVERTER"]]) for r in previa["rows"]] == [-v for v in valores]
     assert _tabelas(c) == _esperadas(c)
     return previa
+
+
+def _dinheiro(c: Cenario, base_id: int) -> set[str]:
+    return {x["sqlite_name"] for x in c.bases.get_columns(base_id) if x["is_monetary"]}
 
 
 def _nada_restou(c: Cenario, base_id: int) -> None:
@@ -179,6 +184,34 @@ def test_o_arquivo_novo_nao_tem_a_coluna_de_valor(tmp_path, monkeypatch, escolhi
                 lambda: c.bases.definir_coluna_valor(b, escolhida), conferir)
 
     em_cada_passo(tmp_path, monkeypatch, montar)
+
+
+def test_reler_traz_de_novo_as_marcas_da_referencia(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    c = Cenario(tmp_path)
+    modelo, outra = (c.base("CONTABIL", ANTIGO, ext="csv") for _ in range(2))
+    c.marcar_monetaria(modelo, "icms")
+    a = c.base("CONTABIL", ANTIGO, ext="csv", reference_base_id=modelo)
+    solta = c.base("CONTABIL", ANTIGO, ext="csv")
+    for base_id in (a, solta):
+        marcas = {x["sqlite_name"]: x["id"] for x in c.bases.get_columns(base_id)}
+        c.bases.patch_column(base_id, marcas["icms"], base_id == solta)
+        c.bases.patch_column(base_id, marcas["nota"], True)
+        _trocar_arquivo(c, base_id, NOVO)()
+    assert _dinheiro(c, a) == {"icms"}
+    assert _dinheiro(c, solta) == set()
+    # Trocada no meio da leitura, vale a que está gravada quando as colunas entram na lista.
+    c.marcar_monetaria(outra, "valor")
+    ler = _trocar_arquivo(c, a, ANTIGO)
+
+    def e_troca(*args: Any) -> Any:
+        lido = ingest(*args)
+        c.bases.patch_base(a, {"reference_base_id": outra})
+        return lido
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr("altool.services.bases.ingest", e_troca)
+        ler()
+    assert _dinheiro(c, a) == {"valor"}
 
 
 @LIVRE_E_EM_USO

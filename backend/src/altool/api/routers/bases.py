@@ -228,6 +228,10 @@ async def create_bases(  # type: ignore[no-untyped-def]
                     f'Campo "tipo" inválido para o arquivo {filename}. Use CONTABIL ou FISCAL.'
                 )
             ref = _pick(reference_base_id, i)
+            referencia = _positive_int(ref, "reference_base_id", filename) if ref else None
+            if referencia and not _svc(request).existe(referencia):
+                raise ValueError(
+                    f"A base escolhida para copiar o formato de {filename} não existe mais.")
             items.append({
                 "tipo": _pick(tipo, i),
                 "subtype": _pick(subtype, i) or None,
@@ -237,8 +241,7 @@ async def create_bases(  # type: ignore[no-untyped-def]
                     _pick(header_linha_inicial, i), "header_linha_inicial", filename),
                 "header_coluna_inicial": _positive_int(
                     _pick(header_coluna_inicial, i), "header_coluna_inicial", filename),
-                "reference_base_id": (
-                    _positive_int(ref, "reference_base_id", filename) if ref else None),
+                "reference_base_id": referencia,
             })
     except ValueError as e:
         return JSONResponse(status_code=400, content={"error": str(e)})
