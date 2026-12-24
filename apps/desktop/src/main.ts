@@ -94,6 +94,7 @@ function showErrorWindow(message: string) {
 let hasShownErrorWindow = false;
 let backendReady = false;
 let sidecar: ChildProcess | null = null;
+let saindo = false;
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -151,6 +152,11 @@ function startSidecar(envForApi: Record<string, string | undefined>, logsDir: st
 }
 
 app.whenReady().then(async () => {
+    // Quem já saiu, como a segunda instância, ainda passa por aqui, e o sidecar dele não teria quem o encerrasse.
+    if (!gotLock || saindo) return;
+    // O Electron só trata o primeiro sinal: se a pessoa continua editando, o segundo mataria o app na hora e deixaria o
+    // sidecar rodando sozinho. Aqui, e não antes, porque ele instala o tratamento dele ao iniciar.
+    for (const sinal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(sinal, () => app.quit());
     const isPackaged = app.isPackaged;
     const userData = app.getPath('userData');
     const dataDir = path.join(userData, 'data');
@@ -209,6 +215,8 @@ app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', () => {
+// Não em `before-quit`: ele vem antes de as janelas fecharem, e a pessoa ainda pode escolher continuar editando.
+app.on('will-quit', () => {
+    saindo = true;
     if (sidecar) { sidecar.kill(); sidecar = null; }
 });
