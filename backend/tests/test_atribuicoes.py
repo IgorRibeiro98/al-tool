@@ -146,7 +146,8 @@ def test_http_completo(tmp_path, monkeypatch) -> None:  # type: ignore[no-untype
     dl = client.get(f"/api/atribuicoes/runs/{rid}/download-xlsx")
     assert dl.status_code == 200 and "spreadsheetml.sheet" in dl.headers["content-type"]
 
-    assert client.delete(f"/api/atribuicoes/runs/{rid}").json() == {"success": True}
+    assert client.delete(f"/api/atribuicoes/runs/{rid}").json() == {
+        "success": True, "failedFiles": 0}
 
 
 # ------------------------------------------------------------------ alterar base de destino

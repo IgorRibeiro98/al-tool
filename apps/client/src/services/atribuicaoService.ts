@@ -1,5 +1,18 @@
 import api from '@/services/api';
 
+export type BaseDaAtribuicao = {
+    id: number;
+    nome: string;
+    tipo: BaseType;
+    periodo: string | null;
+    periodoChave: string | null;
+    /** As da rodada ou, antes dela, as de hoje. */
+    linhas: number | null;
+    excluida: boolean;
+    /** Lida de novo depois da rodada. */
+    relida: boolean;
+};
+
 export type AtribuicaoRun = {
     id: number;
     nome?: string | null;
@@ -17,8 +30,19 @@ export type AtribuicaoRun = {
     result_table_name?: string | null;
     created_at?: string;
     updated_at?: string;
-    base_origem?: { id: number; nome: string; tipo: string } | null;
-    base_destino?: { id: number; nome: string; tipo: string } | null;
+    /** Nula se ela foi excluída e não se sabe mais qual era. */
+    base_origem?: BaseDaAtribuicao | null;
+    base_destino?: BaseDaAtribuicao | null;
+    /** As copiadas, na ordem escolhida, com o título na planilha de origem. */
+    colunas: Array<{ nome: string; titulo: string }>;
+    /** As do destino que acharam par, e quantas ele tinha. Nulas enquanto não rodou, ou se não se sabe. */
+    linhas: number | null;
+    total_destino: number | null;
+    /** Quantos. Só na lista. */
+    avisos?: number;
+    export_status?: string | null;
+    /** Só ao consultar uma. */
+    export_erro?: string | null;
     keys?: Array<{
         id: number;
         keys_pair_id: number;
@@ -28,13 +52,16 @@ export type AtribuicaoRun = {
     }>;
 };
 
+/** `porSituacao`: quantas há em cada `status`, sem contar o filtro. */
+export type PaginaDeAtribuicoes = PaginatedResult<AtribuicaoRun> & { porSituacao: Partial<Record<AtribuicaoRun['status'], number>> };
+
 /** Já iniciada e ainda não terminou (na fila ou executando). */
 export const isRunActive = (status?: string) => status === 'PENDING' || status === 'RUNNING';
 
 export function listRuns(page = 1, pageSize = 20, status?: string) {
     const params: { page: number; pageSize: number; status?: string } = { page, pageSize };
     if (status) params.status = status;
-    return api.get('/atribuicoes/runs', { params });
+    return api.get<PaginaDeAtribuicoes>('/atribuicoes/runs', { params });
 }
 
 export function createRun(data: {
@@ -50,7 +77,7 @@ export function createRun(data: {
 }
 
 export function getRun(id: number) {
-    return api.get(`/atribuicoes/runs/${id}`);
+    return api.get<AtribuicaoRun>(`/atribuicoes/runs/${id}`);
 }
 
 export function startRun(id: number) {
@@ -66,7 +93,7 @@ export function getResults(id: number, page = 1, pageSize = 50, search?: string)
 
 // Novo fluxo: checar status e baixar arquivo
 export function getExportStatus(id: number) {
-    return api.get(`/atribuicoes/runs/${id}/export`);
+    return api.get<{ status: 'ready' | 'processing' }>(`/atribuicoes/runs/${id}/export`);
 }
 
 export function getDownloadUrl(id: number) {
@@ -78,7 +105,7 @@ export function downloadExportFile(id: number) {
 }
 
 export function deleteRun(id: number) {
-    return api.delete(`/atribuicoes/runs/${id}`);
+    return api.delete<{ failedFiles?: number }>(`/atribuicoes/runs/${id}`);
 }
 
 export default {

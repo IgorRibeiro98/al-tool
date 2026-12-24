@@ -40,7 +40,7 @@ from . import busca, colunas_valor, fotografia, notas, verificacao, versoes
 from .avisos import AvisosService
 from .configs import ConfigsService
 from .jobs import EM_ANDAMENTO, latest_job, mark
-from .maintenance import apagar_pasta
+from .maintenance import apagar_exportado, apagar_pasta
 from .pendencias import o_que_falta
 
 TABLE = "jobs_conciliacao"
@@ -502,7 +502,7 @@ class ConciliacaoService:
                 )
             anterior = job.get("arquivo_exportado")
             if anterior:
-                self._apagar_gravado(job_id, Path(anterior), novo=out_path)
+                apagar_exportado(self._store, Path(anterior), _export_dir())
 
     def export_status(self, job_id: int) -> dict[str, Any] | None:
         job = self._job(job_id)
@@ -566,31 +566,11 @@ class ConciliacaoService:
         falhas = apagar_pasta(pasta)[1]
         try:
             if gravado and not Path(gravado).resolve().is_relative_to(pasta.resolve()):
-                falhas += self._apagar_gravado(job_id, Path(gravado))
+                falhas += apagar_exportado(self._store, Path(gravado), _export_dir())
         except OSError as e:
             _log.warning("Não foi possível apagar %s: %s", gravado, e)
             falhas += 1
         return falhas
-
-    def _apagar_gravado(self, job_id: int, arquivo: Path, novo: Path | None = None) -> int:
-        """Apaga um ZIP que a conciliação deixou de usar. Devolve 1 se não conseguiu.
-
-        Só dentro de `EXPORT_DIR`, e nunca o que outra conciliação ou atribuição ainda usa.
-        """
-        try:
-            if not arquivo.resolve().is_relative_to(_export_dir().resolve()) or not os.path.isfile(arquivo):
-                return 0
-            em_uso = [r["arquivo_exportado"] for r in self._store.query_all(
-                f"SELECT arquivo_exportado FROM {TABLE} WHERE id != ? AND arquivo_exportado IS NOT NULL "
-                "UNION ALL SELECT arquivo_exportado FROM atribuicao_runs "
-                "WHERE arquivo_exportado IS NOT NULL", (job_id,))]
-            if any(_mesmo_arquivo(arquivo, outro) for outro in [*em_uso, *([novo] if novo else [])]):
-                return 0
-            arquivo.unlink(missing_ok=True)
-            return 0
-        except OSError as e:  # aberto em outro programa, sem permissão ou fora de alcance
-            _log.warning("Não foi possível apagar %s: %s", arquivo, e)
-            return 1
 
     # ------------------------------------------------------------------ helpers
     def _job(self, job_id: int) -> dict[str, Any] | None:
@@ -743,14 +723,6 @@ def _parse_sheets(export_row: Any) -> list[str] | None:
     except (ValueError, TypeError):
         return None
     return list(val) if isinstance(val, list) else None
-
-
-def _mesmo_arquivo(a: Path, b: str | Path) -> bool:
-    """Pelo sistema de arquivos: no Windows, maiúsculas e minúsculas dão no mesmo arquivo."""
-    try:
-        return os.path.samefile(a, b)
-    except OSError:  # o outro não existe
-        return False
 
 
 def _safe_filename(nome: object, job_id: int) -> str:

@@ -10,23 +10,32 @@ from __future__ import annotations
 import json
 import logging
 import os
+from dataclasses import replace
 from math import ceil
 from pathlib import Path
 from typing import Any
 
+import duckdb
+
+from ..domain.avisos import Aviso
+from ..domain.chaves import rotulo_chave
 from ..engine.atribuicao import AtribKey, AtribuicaoConfig, aplicar_no_destino, atribuir
 from ..engine.data_store import DuckDBStore
 from ..engine.export import export_resultado_xlsx
 from ..metadata.store import MetadataStore
-from . import colunas_valor, versoes
+from . import colunas_valor, foto_da_atribuicao, versoes
 from .avisos import AvisosService
-from .jobs import EM_ANDAMENTO
+from .jobs import EM_ANDAMENTO, latest_job, mark
 from .keys import KeysService, exigir_par
+from .maintenance import apagar_exportado
 
 RUNS = "atribuicao_runs"
 _log = logging.getLogger(__name__)
 _VALID_TIPOS = {"CONTABIL", "FISCAL"}
 _MEDIA_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+_SUMIU = {"error": "Esta atribuição não existe mais."}
+# As três primeiras colunas da tabela de resultado, que a tela mostra por último.
+_DA_LINHA = ("Linha na base", "Linha na origem", "Casou por")
 
 
 def _export_dir() -> Path:
@@ -72,6 +81,7 @@ class AtribuicaoService:
                  1 if body.get("updateOriginalBase", True) else 0),
             )
             run_id = int(cur.lastrowid or 0)
+            self._fotografar(run_id)
             for i, kp in enumerate(keys_pairs):
                 exigir_par(con, kp.get("keysPairId"))
                 con.execute(
@@ -84,32 +94,70 @@ class AtribuicaoService:
 
     # ------------------------------------------------------------------ start
     def start_run(self, run_id: int) -> tuple[int, dict[str, Any]]:
-        run = self._run(run_id)
-        if run is None:
-            return 404, {"error": "run not found"}
-        if run["status"] in ("RUNNING", "DONE"):
-            return 409, {"error": "run já em execução ou concluído"}
+        # Conferir e mudar na mesma transação: a que já saiu da fila não pode voltar para ela.
         with self._store.tx() as con:
+            run = self._run(run_id)
+            if run is None:
+                return 404, _SUMIU
+            if run["status"] in ("RUNNING", "DONE"):
+                return 409, {"error": "Esta atribuição já está rodando ou já terminou."}
             con.execute(
-                f"UPDATE {RUNS} SET status='PENDING', updated_at=datetime('now') WHERE id=?",
-                (run_id,),
+                f"UPDATE {RUNS} SET status='PENDING', erro=NULL, updated_at=datetime('now') "
+                "WHERE id=?", (run_id,),
             )
         return 200, {"runId": run_id, "status": "started"}
 
     # ------------------------------------------------------------------ process
     def process(self, run: Any) -> None:
+        try:
+            self._rodar(run)
+        except duckdb.Error as e:  # em inglês, e a mensagem pode trazer dado do cliente
+            _log.warning("Atribuição %s: %s", run["id"], type(e).__name__)
+            raise ValueError("O app não conseguiu copiar as colunas. Veja se há espaço no disco e "
+                             "tente de novo.") from None
+
+    def _rodar(self, run: Any) -> None:
         run_id = int(run["id"])
         origem_id, destino_id = run["base_origem_id"], run["base_destino_id"]
-        origem_tipo = self._base_tipo(origem_id)
-        destino_tipo = self._base_tipo(destino_id)
+        selected = json.loads(run["selected_columns_json"] or "[]")
+        result_table = f"atribuicao_result_{run_id}"
+        # Tudo com a trava: enquanto se espera por ela, a base pode passar a ter outra tabela.
+        with self._data.use() as con:
+            nomes = self._nomes_das_bases(run)
+            origem_table, destino_table = self._base_table(origem_id), self._base_table(destino_id)
+            self._conferir_copiadas(con, run, nomes[0], origem_table, selected)
+            foto = foto_da_atribuicao.tirar(self._store, run)
+            keys = self._chaves(run_id, origem_id, destino_id)
+            self._conferir_chaves(con, run_id, keys, nomes, (origem_table, destino_table))
+            self._set_etapa(run_id, "casando")
+            config = AtribuicaoConfig(keys=keys, selected_columns=selected, mode=run["mode_write"])
+            feito = atribuir(con, config, table_origem=origem_table,
+                             table_destino=destino_table, result=result_table)
+            total_destino = None
+            try:
+                total_destino = _contar_linhas(con, destino_table)
+                foto["origem"]["linhas"] = _contar_linhas(con, origem_table)
+            except Exception as e:  # a contagem é acessória; a mensagem pode trazer dado do cliente
+                _log.warning("Atribuição %s: linhas das bases não gravadas (%s)",
+                             run_id, type(e).__name__)
+            if run["update_original_base"]:
+                self._set_etapa(run_id, "gravando")
+                self._gravar_na_base(con, int(destino_id), selected, result_table)
+        self._avisos.registrar("atribuicao", run_id, _com_titulos(feito.avisos, foto["titulos"]))
+        with self._store.tx() as con:
+            con.execute(
+                f"UPDATE {RUNS} SET pipeline_stage='done', pipeline_progress=100, "
+                "result_table_name=?, linhas=?, total_destino=?, fotografia=?, "
+                "updated_at=datetime('now') WHERE id=?",
+                (result_table, feito.linhas, total_destino, json.dumps(foto, ensure_ascii=False),
+                 run_id),
+            )
 
-        run_keys = self._store.query_all(
-            "SELECT * FROM atribuicao_run_keys WHERE atribuicao_run_id = ? ORDER BY ordem, id",
-            (run_id,),
-        )
+    def _chaves(self, run_id: int, origem_id: object, destino_id: object) -> list[AtribKey]:
+        origem_tipo, destino_tipo = self._base_tipo(origem_id), self._base_tipo(destino_id)
         monetarias = self._monetarias(origem_id), self._monetarias(destino_id)
         keys: list[AtribKey] = []
-        for i, rk in enumerate(run_keys):
+        for i, rk in enumerate(self._run_keys(run_id)):
             cols = self._keys.pair_columns(int(rk["keys_pair_id"]))
             cols_o, cols_d = _cols_for(cols, origem_tipo), _cols_for(cols, destino_tipo)
             keys.append(AtribKey(
@@ -119,32 +167,46 @@ class AtribuicaoService:
                          for o, d in zip(cols_o, cols_d)],
             ))
         if not keys:
-            raise ValueError("run sem chaves")
+            raise ValueError("Esta atribuição não tem nenhuma chave.")
+        return keys
 
-        selected = json.loads(run["selected_columns_json"] or "[]")
-        config = AtribuicaoConfig(keys=keys, selected_columns=selected, mode=run["mode_write"])
-        result_table = f"atribuicao_result_{run_id}"
-        with self._data.use() as con:
-            # Só com a trava: enquanto se espera por ela, a base pode passar a ter outra tabela.
-            origem_table, destino_table = self._base_table(origem_id), self._base_table(destino_id)
-            feito = atribuir(con, config, table_origem=origem_table,
-                             table_destino=destino_table, result=result_table)
-            try:
-                total_destino = _contar_linhas(con, destino_table)
-            except Exception as e:  # a contagem é acessória; a mensagem pode trazer dado do cliente
-                _log.warning("Atribuição %s: total do destino não gravado (%s)",
-                             run_id, type(e).__name__)
-                total_destino = None
-            if run["update_original_base"]:
-                self._gravar_na_base(con, int(destino_id), selected, result_table)
-        self._avisos.registrar("atribuicao", run_id, feito.avisos)
-        with self._store.tx() as con:
-            con.execute(
-                f"UPDATE {RUNS} SET pipeline_stage='done', pipeline_progress=100, "
-                "result_table_name=?, linhas=?, total_destino=?, updated_at=datetime('now') "
-                "WHERE id=?",
-                (result_table, feito.linhas, total_destino, run_id),
-            )
+    def _nomes_das_bases(self, run: Any) -> list[str]:
+        """Origem e destino. ValueError se uma delas foi excluída."""
+        foto = json.loads(run["fotografia"]) if run["fotografia"] else {}
+        nomes = []
+        for lado in foto_da_atribuicao.LADOS:
+            base_id = run[f"base_{lado}_id"]
+            row = self._store.query_one("SELECT nome FROM bases WHERE id = ?", (base_id,))
+            nome = (row or foto.get(lado) or {"nome": None})["nome"] or f"Base {base_id}"
+            if row is None:
+                raise ValueError(f'A base "{nome}" foi excluída.')
+            nomes.append(nome)
+        return nomes
+
+    def _conferir_copiadas(
+        self, con: Any, run: Any, base: str, tabela: str, selected: list[str]
+    ) -> None:
+        existem = _colunas_da_tabela(con, tabela)
+        faltam = [c for c in selected if c not in existem]
+        if not faltam:
+            return
+        [descrita] = foto_da_atribuicao.descrever(self._store, [dict(run)])
+        titulos = ", ".join(c["titulo"] for c in descrita["colunas"] if c["nome"] in faltam)
+        raise ValueError(f'A base "{base}" não tem mais '
+                         f"{'esta coluna' if len(faltam) == 1 else 'estas colunas'}: {titulos}.")
+
+    def _conferir_chaves(
+        self, con: Any, run_id: int, keys: list[AtribKey], nomes: list[str],
+        tabelas: tuple[str, str],
+    ) -> None:
+        """A chave vale para bases que ainda não a conhecem: a coluna pode não existir nesta."""
+        existem = [_colunas_da_tabela(con, t) for t in tabelas]
+        for rk, k in zip(self._run_keys(run_id), keys):
+            for base, colunas, do_lado in zip(nomes, existem, (k.origem_cols, k.destino_cols)):
+                if falta := next((c for c in do_lado if c not in colunas), None):
+                    par = self._keys.get_pair(int(rk["keys_pair_id"])) or {}
+                    raise ValueError(f'A base "{base}" não tem a coluna {self._titulo(falta)}, que a chave '
+                                     f'"{par.get("nome")}" usa. Corrija a chave, em Regras.')
 
     # ------------------------------------------------------------------ read
     def list_runs(self, *, page: int = 1, page_size: int = 20, status: str | None = None) -> dict:
@@ -158,22 +220,24 @@ class AtribuicaoService:
             params + (page_size, offset),
         )
         avisos = self._avisos.resumir("atribuicao", [r["id"] for r in rows])
+        por_situacao = {r["status"]: r["n"] for r in self._store.query_all(
+            f"SELECT status, count(*) n FROM {RUNS} GROUP BY status ORDER BY status")}
         return {
             "page": page, "pageSize": page_size, "total": total,
             "totalPages": ceil(total / page_size) if page_size else 0,
-            "data": [{**self._enrich(dict(r)), "avisos": avisos[r["id"]]["quantidade"]}
-                     for r in rows],
+            "porSituacao": por_situacao,  # de todas, e não só das que o filtro deixa
+            "data": [{**r, "avisos": avisos[r["id"]]["quantidade"]}
+                     for r in self._enrich([dict(r) for r in rows])],
         }
 
     def get_run(self, run_id: int) -> dict[str, Any] | None:
         run = self._run(run_id)
         if run is None:
             return None
-        d = self._enrich(run)
-        d["keys"] = [dict(r) for r in self._store.query_all(
-            "SELECT * FROM atribuicao_run_keys WHERE atribuicao_run_id = ? ORDER BY ordem, id",
-            (run_id,),
-        )]
+        [d] = self._enrich([run])
+        d["keys"] = self._run_keys(run_id)
+        ultima = latest_job(self._store, "atribuicao_export_jobs", "atribuicao_run_id", run_id)
+        d["export_erro"] = ultima["erro"] if ultima and d["export_status"] == "FAILED" else None
         return d
 
     def results(
@@ -187,7 +251,7 @@ class AtribuicaoService:
             # Run em andamento não mostra resultado, mesmo que a tabela já exista.
             if run["status"] in EM_ANDAMENTO or not _table_exists(con, table):
                 return {"page": page, "pageSize": page_size, "total": 0, "totalPages": 0,
-                        "data": [], "columns": []}
+                        "data": [], "columns": [], "colunas": []}
             cols = [d[0] for d in con.execute(f'SELECT * FROM "{table}" LIMIT 0').description]
             where, params = ("", [])
             if search:
@@ -203,50 +267,80 @@ class AtribuicaoService:
         return {
             "page": page, "pageSize": page_size, "total": total,
             "totalPages": ceil(total / page_size) if page_size else 0,
-            "data": data, "columns": cols,
+            "data": data, "columns": cols, "colunas": self._colunas_do_resultado(run, cols),
         }
+
+    def _colunas_do_resultado(self, run: dict[str, Any], nomes: list[str]) -> list[dict[str, str]]:
+        """As copiadas, com o título na planilha de origem; as chaves; por fim, o que diz de que linha é.
+
+        Pelo lugar na tabela, e não pelo nome: a planilha pode ter uma coluna "matched_key".
+        """
+        [descrita] = self._enrich([run])
+        fim = len(_DA_LINHA) + len(descrita["colunas"])
+        linha, copiadas, chaves = nomes[:len(_DA_LINHA)], nomes[len(_DA_LINHA):fim], nomes[fim:]
+        return [
+            *({"nome": n, "titulo": c["titulo"], "tipo": "copiada"}
+              for n, c in zip(copiadas, descrita["colunas"])),
+            *({"nome": n, "titulo": rotulo_chave(n), "tipo": "chave"} for n in chaves),
+            *({"nome": n, "titulo": t, "tipo": "linha"} for n, t in zip(linha, _DA_LINHA)),
+        ]
 
     # ------------------------------------------------------------------ export
     def export(self, run_id: int) -> tuple[int, dict[str, Any]]:
-        run = self._run(run_id)
-        if run is None:
-            return 404, {"error": "run not found"}
-        if run["status"] != "DONE":
-            return 409, {"error": "run not completed yet"}
-        arq = run.get("arquivo_exportado")
-        if arq and Path(arq).exists():
-            return 200, {"status": "ready", "downloadUrl": f"/atribuicoes/runs/{run_id}/download-xlsx"}
+        """O arquivo pronto ou, se não há, o pedido dele. Perguntar de novo não gera outro."""
         with self._store.tx() as con:
-            con.execute(
-                "INSERT INTO atribuicao_export_jobs (atribuicao_run_id, status) VALUES (?, 'PENDING')",
-                (run_id,),
-            )
-            con.execute(
-                f"UPDATE {RUNS} SET export_status='PENDING', export_progress=0, "
-                "updated_at=datetime('now') WHERE id=?", (run_id,),
-            )
+            run = self._run(run_id)
+            if run is None:
+                return 404, _SUMIU
+            if run["status"] != "DONE":
+                return 409, {"error": "Esta atribuição ainda não terminou."}
+            arq = run.get("arquivo_exportado")
+            if arq and Path(arq).exists():
+                return 200, {"status": "ready",
+                             "downloadUrl": f"/atribuicoes/runs/{run_id}/download-xlsx"}
+            ultima = latest_job(self._store, "atribuicao_export_jobs", "atribuicao_run_id", run_id)
+            if ultima is None or ultima["status"] not in EM_ANDAMENTO:
+                con.execute("INSERT INTO atribuicao_export_jobs (atribuicao_run_id, status) "
+                            "VALUES (?, 'PENDING')", (run_id,))
+                con.execute(
+                    f"UPDATE {RUNS} SET export_status='PENDING', export_progress=0, "
+                    "updated_at=datetime('now') WHERE id=?", (run_id,),
+                )
         return 200, {"status": "processing", "message": "Exportação iniciada"}
 
     def process_export(self, export_row: Any) -> None:
         run_id = int(export_row["atribuicao_run_id"])
-        run = self._run(run_id)
-        if run is None:
-            raise ValueError("run não encontrado")
-        table = run.get("result_table_name") or f"atribuicao_result_{run_id}"
         out_path = _export_dir() / f"atribuicao_{run_id}.xlsx"
-        self._set_export(run_id, "RUNNING", 0)
-        try:
-            with self._data.use() as con:
+        # A trava vai até o caminho gravado: a exclusão vê o arquivo ou a exportação vê que sumiu.
+        with self._data.use() as con:
+            run = self._run(run_id)
+            if run is None:
+                raise ValueError(_SUMIU["error"])
+            table = run.get("result_table_name") or f"atribuicao_result_{run_id}"
+            self._set_export(run_id, "RUNNING", 0)
+            try:
+                if not _table_exists(con, table):
+                    raise ValueError("O resultado desta atribuição não existe mais.")
                 export_resultado_xlsx(con, table, str(out_path), monetary_cols=())
-        except Exception:
-            self._set_export(run_id, "FAILED", None)
-            raise
-        with self._store.tx() as con:
-            con.execute(
-                f"UPDATE {RUNS} SET arquivo_exportado=?, export_status='READY', "
-                "export_progress=100, updated_at=datetime('now') WHERE id=?",
-                (str(out_path), run_id),
-            )
+            except Exception as e:
+                _log.warning("Atribuição %s: XLSX não gerado (%s)", run_id, type(e).__name__)
+                motivo = str(e) if isinstance(e, ValueError) else (
+                    "Não foi possível gravar o arquivo. Veja se há espaço no disco e se ele não "
+                    "está aberto em outro programa.")
+                try:
+                    out_path.unlink(missing_ok=True)  # ficou pela metade
+                except OSError:
+                    pass
+                # O motivo primeiro: a tela pode consultar entre uma gravação e a outra.
+                mark(self._store, "atribuicao_export_jobs", int(export_row["id"]), "FAILED", motivo)
+                self._set_export(run_id, "FAILED", None)
+                raise ValueError(motivo) from None
+            with self._store.tx() as tx:
+                tx.execute(
+                    f"UPDATE {RUNS} SET arquivo_exportado=?, export_status='READY', "
+                    "export_progress=100, updated_at=datetime('now') WHERE id=?",
+                    (str(out_path), run_id),
+                )
 
     def download_info(self, run_id: int) -> dict[str, Any] | None:
         run = self._run(run_id)
@@ -258,19 +352,32 @@ class AtribuicaoService:
 
     # ------------------------------------------------------------------ delete
     def delete(self, run_id: int) -> tuple[int, dict[str, Any]]:
-        run = self._run(run_id)
-        if run is None:
-            return 404, {"error": "run not found"}
-        if run["status"] == "RUNNING":
-            return 409, {"error": "run em execução"}
-        table = run.get("result_table_name") or f"atribuicao_result_{run_id}"
-        with self._data.use() as con:
+        """Apaga o resultado e o XLSX. O que já foi gravado na base de destino fica nela."""
+        if recusa := self._nao_pode_excluir(self._run(run_id)):
+            return recusa  # sem esperar a trava, que pode estar com ela mesma
+        with self._data.use() as con, self._store.tx() as tx:
+            # De novo: ela pode ter sido iniciada, ou exportada, enquanto se esperava.
+            run = self._run(run_id)
+            if recusa := self._nao_pode_excluir(run):
+                return recusa
+            assert run is not None
+            table = run.get("result_table_name") or f"atribuicao_result_{run_id}"
             con.execute(f'DROP TABLE IF EXISTS "{table}"')
-        with self._store.tx() as con:
-            con.execute("DELETE FROM atribuicao_run_keys WHERE atribuicao_run_id = ?", (run_id,))
-            con.execute(f"DELETE FROM {RUNS} WHERE id = ?", (run_id,))
+            for tabela in ("atribuicao_run_keys", "atribuicao_export_jobs"):
+                tx.execute(f"DELETE FROM {tabela} WHERE atribuicao_run_id = ?", (run_id,))
+            tx.execute(f"DELETE FROM {RUNS} WHERE id = ?", (run_id,))
+        arq = run.get("arquivo_exportado")
+        falhas = apagar_exportado(self._store, Path(arq), _export_dir()) if arq else 0
         self._avisos.apagar("atribuicao", run_id)
-        return 200, {"success": True}
+        return 200, {"success": True, "failedFiles": falhas}
+
+    @staticmethod
+    def _nao_pode_excluir(run: dict[str, Any] | None) -> tuple[int, dict[str, Any]] | None:
+        if run is None:
+            return 404, _SUMIU
+        if run["status"] in EM_ANDAMENTO:
+            return 409, {"error": "Esta atribuição está na fila ou rodando. Espere ela terminar."}
+        return None
 
     # ------------------------------------------------------------------ helpers
     def _gravar_na_base(self, con: Any, base_id: int, columns: list[str], result: str) -> None:
@@ -299,28 +406,44 @@ class AtribuicaoService:
         row = self._store.query_one(f"SELECT * FROM {RUNS} WHERE id = ?", (run_id,))
         return dict(row) if row else None
 
-    def _enrich(self, run: dict[str, Any]) -> dict[str, Any]:
-        run["selected_columns"] = json.loads(run.get("selected_columns_json") or "[]")
-        run["update_original_base"] = bool(run.get("update_original_base"))
-        run["base_origem"] = self._base_brief(run["base_origem_id"])
-        run["base_destino"] = self._base_brief(run["base_destino_id"])
-        return run
+    def _titulo(self, coluna: str) -> str:
+        """O que as outras bases dão a essa coluna, se é um só."""
+        titulos = {str(r["excel_name"]).strip() for r in self._store.query_all(
+            "SELECT excel_name FROM base_columns WHERE sqlite_name=? AND excel_name <> ''", (coluna,))}
+        return titulos.pop() if len(titulos) == 1 else coluna
 
-    def _base_brief(self, base_id: object) -> dict[str, Any] | None:
-        row = self._store.query_one("SELECT id, nome, tipo FROM bases WHERE id = ?", (base_id,))
-        return dict(row) if row else None
+    def _run_keys(self, run_id: int) -> list[dict[str, Any]]:
+        return [dict(r) for r in self._store.query_all(
+            "SELECT * FROM atribuicao_run_keys WHERE atribuicao_run_id = ? ORDER BY ordem, id",
+            (run_id,))]
+
+    def _fotografar(self, run_id: int) -> None:
+        foto = foto_da_atribuicao.tirar(self._store, self._run(run_id) or {})
+        with self._store.tx() as con:
+            con.execute(f"UPDATE {RUNS} SET fotografia=? WHERE id=?",
+                        (json.dumps(foto, ensure_ascii=False), run_id))
+
+    def _enrich(self, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        for run in foto_da_atribuicao.descrever(self._store, runs):
+            run["selected_columns"] = json.loads(run.get("selected_columns_json") or "[]")
+            run["update_original_base"] = bool(run.get("update_original_base"))
+        return runs
 
     def _base_tipo(self, base_id: object) -> str:
         row = self._store.query_one("SELECT tipo FROM bases WHERE id = ?", (base_id,))
         if row is None:
-            raise ValueError(f"base {base_id} não encontrada")
+            raise ValueError("A base escolhida não existe mais.")
         return str(row["tipo"])
 
     def _base_table(self, base_id: object) -> str:
         row = self._store.query_one("SELECT tabela_sqlite FROM bases WHERE id = ?", (base_id,))
         if row is None or not row["tabela_sqlite"]:
-            raise ValueError(f"base {base_id} não ingerida")
+            raise ValueError("Uma das bases ainda não foi lida.")
         return str(row["tabela_sqlite"])
+
+    def _set_etapa(self, run_id: int, etapa: str) -> None:
+        with self._store.tx() as con:
+            con.execute(f"UPDATE {RUNS} SET pipeline_stage=? WHERE id=?", (etapa, run_id))
 
     def _set_export(self, run_id: int, status: str, progress: float | None) -> None:
         with self._store.tx() as con:
@@ -334,8 +457,18 @@ def _cols_for(pair_cols: dict[str, list[str]], tipo: str) -> list[str]:
     return pair_cols["contabil"] if tipo == "CONTABIL" else pair_cols["fiscal"]
 
 
+def _com_titulos(avisos: list[Aviso], titulos: dict[str, str]) -> list[Aviso]:
+    return [replace(a, exemplos=[
+        {**e, "coluna": titulos.get(str(e["coluna"]), e["coluna"])} if "coluna" in e else e
+        for e in a.exemplos]) for a in avisos]
+
+
 def _contar_linhas(con: Any, table: str) -> int:
     return int(con.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0])
+
+
+def _colunas_da_tabela(con: Any, table: str) -> set[str]:
+    return {d[0] for d in con.execute(f'SELECT * FROM "{table}" LIMIT 0').description}
 
 
 def _table_exists(con: Any, table: str) -> bool:

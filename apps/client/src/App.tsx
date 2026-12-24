@@ -17,7 +17,7 @@ const UmaBase = lazy(() => import("./pages/bases/UmaBase"));
 const Conciliacoes = lazy(() => import("./pages/conciliacoes/Conciliacoes"));
 const NovaConciliacao = lazy(() => import("./pages/conciliacoes/NovaConciliacao"));
 const Resultado = lazy(() => import("./pages/resultado/Resultado"));
-const Atribuicoes = lazy(() => import("./pages/Atribuicoes"));
+const Atribuicoes = lazy(() => import("./pages/atribuicoes/Atribuicoes"));
 const NewAtribuicao = lazy(() => import("./pages/NewAtribuicao"));
 const AtribuicaoDetails = lazy(() => import("./pages/AtribuicaoDetails"));
 const Regras = lazy(() => import("./pages/regras/Regras"));
@@ -89,6 +89,7 @@ export const Rotas = () => (
                 <Route path="bases" element={<Bases />} />
                 <Route path="bases/new" element={<ImportarBases />} />
                 <Route path="bases/:id" element={<UmaBase />} />
+                <Route path="atribuicoes" element={<Atribuicoes />} />
                 {/* Uma rota só: de uma regra à outra, a lista continua na tela, onde estava. */}
                 <Route path="regras/:tipo?/:id?" element={<Regras />} />
                 {TIPOS.map((tipo) => (
@@ -97,7 +98,6 @@ export const Rotas = () => (
                 {/* A chave de um lado e o par tinham cada um a sua tela. */}
                 <Route path="configs/keys" element={<Navigate replace to={enderecoDaRegra("chaves")} />} />
                 <Route element={<MargemDasTelasAntigas />}>
-                    <Route path="atribuicoes" element={<Atribuicoes />} />
                     <Route path="atribuicoes/new" element={<NewAtribuicao />} />
                     <Route path="atribuicoes/:id" element={<AtribuicaoDetails />} />
                 </Route>

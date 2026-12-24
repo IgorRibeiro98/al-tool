@@ -7,15 +7,15 @@ import { PODE_SER_ANTIGO } from "./celulas";
 import type { Filtro } from "./filtros";
 
 type FiltrosSituacaoProps = {
-    filtros: Filtro[];
+    filtros: Array<Omit<Filtro, "pedido">>;
     atual: string;
     aoEscolher: (id: string) => void;
-    /** Para a barra proporcional. Nula, não se sabe; sem ela, a rodada não comparou as bases. */
+    /** Para a barra proporcional. Nula, não se sabe; sem ela, não há barra. */
     contagem?: Contagem | null;
     /** As contagens ainda são da busca anterior. */
-    antigas: boolean;
+    antigas?: boolean;
     /** À direita: o que muda a tabela, e não as notas. */
-    children: ReactNode;
+    children?: ReactNode;
 };
 
 export function FiltrosSituacao({ filtros, atual, aoEscolher, contagem, antigas, children }: FiltrosSituacaoProps) {

@@ -356,6 +356,21 @@ it("item desabilitado do menu não chama a ação", async () => {
     expect(exportar).not.toHaveBeenCalled();
 });
 
+it("item do menu com motivo não faz nada, e o teclado chega a ele para ler por quê", async () => {
+    const excluir = vi.fn();
+    const usuario = userEvent.setup();
+    const itens = [{ rotulo: "Excluir", icone: Trash2, aoEscolher: excluir, motivo: "Espere terminar" }];
+    render(<MenuAcoes rotulo="Mais ações" itens={itens} />);
+    await usuario.tab();
+    await usuario.keyboard("{Enter}");
+    const item = await screen.findByRole("menuitem", { name: /Excluir.*Espere terminar/ });
+    expect(item).toHaveFocus();
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    await usuario.keyboard("{Enter}");
+    expect(excluir).not.toHaveBeenCalled();
+    expect(item).toBeInTheDocument();
+});
+
 const arquivo = new File(["nota;valor"], "razao_122025.csv", { type: "text/csv" });
 
 it("a área tracejada recebe arquivos soltos e avisa enquanto eles passam por cima", () => {

@@ -1,8 +1,8 @@
-import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { ELO, NOME } from "@/components/razonete/estilo";
+import { ListaDesatualizada } from "@/components/razonete/FalhaDaLista";
+import { MostrarMaisAntigas } from "@/components/razonete/MostrarMaisAntigas";
 import { RazoneteCabecalho, RazoneteLinha } from "@/components/razonete/Razonete";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { LinhaConciliacao } from "./LinhaConciliacao";
 import { LinhaPendencia } from "./LinhaPendencia";
@@ -18,29 +18,9 @@ export function Conta({ lista, exportacoes, aoAbrir }: ContaProps) {
     const criadas = criacaoDasRepetidas(jobs);
     const carregando = lista.estado === "carregando";
 
-    // O botão desce, ou some na última página: o foco vai para a primeira linha que chegou.
-    const ultima = useRef<number | null>(null);
-    useEffect(() => {
-        const nova = ultima.current && jobs[jobs.findIndex((j) => j.id === ultima.current) + 1];
-        if (!nova) return;
-        ultima.current = null;
-        document.getElementById(idDoNome(nova.id))?.focus();
-    }, [jobs]);
-    const mostrarMais = async () => {
-        ultima.current = jobs[jobs.length - 1].id;
-        if (!(await lista.mostrarMais())) ultima.current = null;
-    };
-
     return (
         <div className="px-5 pb-6 pt-2.5 text-sm">
-            {lista.desatualizada && (
-                <div role="alert" className="mb-3 flex items-center gap-3">
-                    <p>Não foi possível atualizar a lista.</p>
-                    <button type="button" onClick={lista.tentarDeNovo} className={cn(ELO, "min-h-7")}>
-                        Tentar de novo
-                    </button>
-                </div>
-            )}
+            {lista.desatualizada && <ListaDesatualizada aoTentar={lista.tentarDeNovo} />}
             <div role="table" aria-label="Conciliações" aria-busy={carregando}>
                 <RazoneteCabecalho esquerda="Contábil" centro="Conciliação" direita={<div className="text-right">Fiscal</div>} />
                 {carregando ? (
@@ -63,19 +43,7 @@ export function Conta({ lista, exportacoes, aoAbrir }: ContaProps) {
                     </>
                 )}
             </div>
-            {!carregando && lista.haMais && (
-                <div className="flex flex-col items-center gap-2 pt-4">
-                    {lista.maisFalhou && <p role="alert">Não foi possível mostrar as mais antigas. Tente de novo.</p>}
-                    <Button
-                        variant="outline"
-                        aria-disabled={lista.buscandoMais}
-                        className="h-9 px-3"
-                        onClick={() => !lista.buscandoMais && void mostrarMais()}
-                    >
-                        Mostrar mais antigas
-                    </Button>
-                </div>
-            )}
+            {!carregando && <MostrarMaisAntigas itens={jobs} idDoNome={idDoNome} {...lista.mais} />}
         </div>
     );
 }

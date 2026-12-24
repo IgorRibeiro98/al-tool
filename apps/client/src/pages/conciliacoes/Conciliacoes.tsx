@@ -1,8 +1,9 @@
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Anuncio } from "@/components/razonete/Anuncio";
 import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
-import { Falha } from "@/components/razonete/Falha";
+import { ListaNaoAbriu } from "@/components/razonete/FalhaDaLista";
 import { Button } from "@/components/ui/button";
 import { FOCO_DA_LISTA } from "@/hooks/useDevolverFoco";
 import { useSoltoFora } from "@/hooks/useSoltoFora";
@@ -33,11 +34,7 @@ export default function Conciliacoes() {
 
     return (
         <div className="flex min-h-full flex-col">
-            {/* Um painel aberto esconde do leitor de tela o resto da página, menos o que tem `aria-live`. */}
-            <p role="status" aria-live="polite" className="sr-only">
-                {/* A `key` troca o elemento: duas frases iguais seguidas também são uma mudança, e as duas são lidas. */}
-                <span key={lista.anuncio.vez}>{lista.anuncio.texto}</span>
-            </p>
+            <Anuncio {...lista.anuncio} />
             {lista.estado === "primeiro uso" ? (
                 <PrimeiroUso />
             ) : (
@@ -56,10 +53,7 @@ export default function Conciliacoes() {
                         </Button>
                     </CabecalhoPagina>
                     {lista.estado === "falha" ? (
-                        <div className="mx-5 border-t-[3px] border-foreground pt-4 text-sm">
-                            <h2 className="titulo mb-1 text-[17px] leading-6">Não foi possível abrir a lista</h2>
-                            <Falha mensagem={lista.mensagemDaFalha} aoTentar={lista.tentarDeNovo} />
-                        </div>
+                        <ListaNaoAbriu mensagem={lista.mensagemDaFalha} aoTentar={lista.tentarDeNovo} />
                     ) : (
                         <Conta lista={lista} exportacoes={exportacoes} aoAbrir={abrir} />
                     )}

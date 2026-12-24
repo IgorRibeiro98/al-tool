@@ -1,0 +1,424 @@
+"""O que a lista de atribuições e o resultado mostram: títulos, bases, contagens, erros e exclusão."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from cenario import Cenario
+
+from altool.engine import atribuicao as motor
+from altool.services import atribuicoes, retroativo
+from altool.services.atribuicoes import AtribuicaoService
+from altool.services.jobs import process_pending_once, recuperar_interrompidos
+from altool.services.keys import KeysService
+
+LIVRO = [["Nota", "CFOP", "Situação", None, "Nº", "Nª"],
+         ["1", "1101", "Normal", "x", "a", "b"], ["2", "1556", "Cancelada", "y", "c", "d"]]
+RAZAO = [["Nota", "Valor"], ["1", 10], ["2", 20], ["3", 30]]
+
+
+class Copias(Cenario):
+    """Uma fiscal que manda colunas para uma contábil, pela nota."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        super().__init__(tmp_path)
+        self.keys = KeysService(self.store)
+        self.svc = AtribuicaoService(self.store, self.data, self.keys)
+        self.fiscal = self.base("FISCAL", LIVRO, nome="Livro", periodo="11/2025")
+        self.contabil = self.base("CONTABIL", RAZAO, nome="Razão", periodo="11/2025")
+        lados = [self.keys.create_key(nome="k", base_tipo=t, base_subtipo="x", columns=["nota"])["id"]
+                 for t in ("CONTABIL", "FISCAL")]
+        self.par = self.keys.create_pair(nome="p", contabil_key_id=lados[0], fiscal_key_id=lados[1])
+
+    def criar(self, *colunas: str, **extra: Any) -> int:
+        return int(self.svc.create_run({
+            "baseOrigemId": self.fiscal, "baseDestinoId": self.contabil,
+            "selectedColumns": list(colunas or ("cfop",)),
+            "keysPairs": [{"keysPairId": self.par["id"]}], **extra})["id"])
+
+    def processar(self) -> None:
+        assert process_pending_once(self.store, "atribuicao_runs", self.svc.process)
+
+    def copiar(self, *colunas: str, **extra: Any) -> int:
+        run = self.criar(*colunas, **extra)
+        self.svc.start_run(run)
+        self.processar()
+        assert self.run(run)["status"] == "DONE", self.run(run)["erro"]
+        return run
+
+    def run(self, run_id: int) -> dict[str, Any]:
+        """Como a lista a mostra."""
+        return next(r for r in self.svc.list_runs(page_size=100)["data"] if r["id"] == run_id)
+
+    def titulos(self, run_id: int) -> list[str]:
+        return [x["titulo"] for x in self.svc.results(run_id)["colunas"] if x["tipo"] == "copiada"]
+
+    def reler(self, base: int, linhas: list[list]) -> None:
+        """Outra planilha na mesma base, uma hora depois do que já foi feito."""
+        with self.store.tx() as con:
+            for tabela in ("atribuicao_runs", "ingest_jobs"):
+                con.execute(f"UPDATE {tabela} SET created_at=datetime(created_at, '-1 hour'), "
+                            "updated_at=datetime(updated_at, '-1 hour')")
+            con.execute("UPDATE atribuicao_runs SET fotografia=json_set(fotografia, '$.quando', "
+                        "datetime(json_extract(fotografia, '$.quando'), '-1 hour')) "
+                        "WHERE fotografia IS NOT NULL")
+            con.execute("UPDATE bases SET arquivo_caminho=? WHERE id=?",
+                        (str(self.arquivo(linhas)), base))
+        self.ingerir(base)
+
+    def sem_fotografia(self) -> None:
+        with self.store.tx() as con:
+            con.execute("UPDATE atribuicao_runs SET fotografia=NULL")
+
+
+@pytest.fixture
+def c(tmp_path) -> Copias:  # type: ignore[no-untyped-def]
+    return Copias(tmp_path)
+
+
+# ------------------------------------------------------------------ títulos
+
+
+def test_colunas_do_resultado_copiadas_depois_chaves_e_linhas_por_fim(c: Copias) -> None:
+    run = c.copiar("situa__o", "cfop", keysPairs=[
+        {"keysPairId": c.par["id"]}, {"keysPairId": c.par["id"], "keyIdentifier": "Pela nota"}])
+    r = c.svc.results(run)
+    assert r["colunas"] == [
+        {"nome": "situa__o", "titulo": "Situação", "tipo": "copiada"},
+        {"nome": "cfop", "titulo": "CFOP", "tipo": "copiada"},
+        {"nome": "CHAVE_1", "titulo": "Chave_01", "tipo": "chave"},
+        {"nome": "Pela nota", "titulo": "Pela nota", "tipo": "chave"},
+        {"nome": "dest_row_id", "titulo": "Linha na base", "tipo": "linha"},
+        {"nome": "orig_row_id", "titulo": "Linha na origem", "tipo": "linha"},
+        {"nome": "matched_key", "titulo": "Casou por", "tipo": "linha"},
+    ]
+    assert r["columns"] == ["dest_row_id", "orig_row_id", "matched_key", "situa__o", "cfop",
+                            "CHAVE_1", "Pela nota"]
+    assert {x["nome"] for x in r["colunas"]} == set(r["data"][0])
+
+
+def test_colunas_sem_resultado_vem_vazia(c: Copias) -> None:
+    assert c.svc.results(c.criar())["colunas"] == []
+
+
+def test_coluna_sem_titulo_aparece_com_o_nome_interno(c: Copias) -> None:
+    assert c.titulos(c.copiar("col_3", "cfop")) == ["col_3", "CFOP"]
+
+
+def test_coluna_copiada_com_nome_de_coluna_do_resultado(c: Copias) -> None:
+    """O tipo vem do lugar, e não do nome: a planilha pode ter uma coluna "matched_key"."""
+    c.fiscal = c.base("FISCAL", [["Nota", "Matched_Key"], ["1", "z"]])
+    colunas = c.svc.results(c.copiar("matched_key"))["colunas"]
+    assert [(x["titulo"], x["tipo"]) for x in colunas] == [
+        ("Matched_Key", "copiada"), ("Chave_01", "chave"), ("Linha na base", "linha"),
+        ("Linha na origem", "linha"), ("Casou por", "linha")]
+    assert colunas[0]["nome"] != colunas[-1]["nome"]
+
+
+TROCADO = [["Nota", "CFOP", "Situação", None, "Nª", "Nº"], LIVRO[1], LIVRO[2]]
+
+
+def test_o_titulo_e_o_da_coluna_copiada_mesmo_que_a_base_seja_relida(c: Copias) -> None:
+    """Relida com as colunas em outra ordem, "n_" passa a ser a outra."""
+    run = c.copiar("n_", "n__2")
+    c.reler(c.fiscal, TROCADO)
+    assert c.titulos(run) == ["Nº", "Nª"]
+    assert c.run(run)["colunas"] == [{"nome": "n_", "titulo": "Nº"}, {"nome": "n__2", "titulo": "Nª"}]
+
+
+def test_a_que_ainda_nao_rodou_mostra_o_que_vai_copiar(c: Copias) -> None:
+    run = c.criar("n_")
+    c.reler(c.fiscal, TROCADO)
+    assert c.run(run)["colunas"][0]["titulo"] == "Nª"
+    c.svc.start_run(run)
+    c.processar()
+    assert c.titulos(run) == ["Nª"]
+
+
+def test_atribuicao_antiga_so_ganha_titulo_que_e_certo(c: Copias) -> None:
+    run = c.copiar("n_")
+    c.sem_fotografia()
+    assert c.titulos(run) == ["Nº"]
+    c.reler(c.fiscal, TROCADO)
+    c.sem_fotografia()
+    assert c.titulos(run) == ["n_"]
+
+
+def test_base_de_origem_excluida_mantem_os_titulos(c: Copias) -> None:
+    run = c.copiar("situa__o")
+    antiga = c.copiar("cfop")
+    with c.store.tx() as con:
+        con.execute("UPDATE atribuicao_runs SET fotografia=NULL WHERE id=?", (antiga,))
+    c.bases.delete_base(c.fiscal)
+    assert c.titulos(run) == ["Situação"]
+    assert c.titulos(antiga) == ["cfop"]
+
+
+def test_o_aviso_diz_a_coluna_pelo_titulo(c: Copias) -> None:
+    c.fiscal = c.base("FISCAL", [["Nota", "Situação"], ["1", "Normal"], ["1", "Cancelada"]])
+    run = c.copiar("situa__o")
+    ambigua = c.avisos(run, "atribuicao")[0]
+    assert (ambigua["codigo"], ambigua["exemplos"][0]["coluna"]) == ("ATRIBUICAO_AMBIGUA", "Situação")
+
+
+# ------------------------------------------------------------------ as bases na lista
+
+
+def test_cada_base_com_periodo_e_linhas_da_epoca(c: Copias) -> None:
+    run = c.copiar()
+    esperado = {"excluida": False, "relida": False, "periodo": "11/2025", "periodoChave": "2025-11"}
+    assert c.run(run)["base_origem"] == {
+        "id": c.fiscal, "nome": "Livro", "tipo": "FISCAL", "linhas": 2, **esperado}
+    assert c.run(run)["base_destino"] == {
+        "id": c.contabil, "nome": "Razão", "tipo": "CONTABIL", "linhas": 3, **esperado}
+
+    c.reler(c.fiscal, LIVRO[:2])
+    c.reler(c.contabil, RAZAO[:2])
+    r = c.run(run)
+    assert [(b["linhas"], b["relida"]) for b in (r["base_origem"], r["base_destino"])] == [
+        (2, True), (3, True)]
+    # Antes de rodar, valem as linhas de hoje.
+    nova = c.run(c.criar())
+    assert [(b["linhas"], b["relida"]) for b in (nova["base_origem"], nova["base_destino"])] == [
+        (1, False), (1, False)]
+
+
+def test_antiga_com_a_origem_relida_nao_ganha_o_numero_de_hoje(c: Copias) -> None:
+    run = c.copiar()
+    c.reler(c.fiscal, LIVRO[:2])
+    c.sem_fotografia()
+    assert c.run(run)["base_origem"]["linhas"] is None
+
+
+def test_base_excluida_continua_na_lista_com_o_nome(c: Copias) -> None:
+    run = c.copiar()
+    parada = c.criar()
+    c.bases.delete_base(c.fiscal)
+    c.bases.delete_base(c.contabil)
+    r = c.run(run)
+    assert [(b["nome"], b["tipo"], b["linhas"], b["excluida"])
+            for b in (r["base_origem"], r["base_destino"])] == [
+        ("Livro", "FISCAL", 2, True), ("Razão", "CONTABIL", 3, True)]
+    assert c.run(parada)["base_origem"]["nome"] == "Livro"
+    assert c.svc.results(run)["total"] == 2
+
+
+def test_antiga_e_fotografada_ao_abrir_o_app(c: Copias) -> None:
+    run = c.copiar("situa__o")
+    c.sem_fotografia()
+    assert retroativo.preencher(c.store, c.data) == 1
+    assert retroativo.preencher(c.store, c.data) == 0
+    c.bases.delete_base(c.fiscal)
+    c.bases.delete_base(c.contabil)
+    r = c.run(run)
+    assert (r["base_origem"]["nome"], r["base_destino"]["nome"]) == ("Livro", "Razão")
+    assert r["colunas"] == [{"nome": "situa__o", "titulo": "Situação"}]
+
+
+def test_antiga_sem_nenhuma_base_abre_sem_inventar_nada(c: Copias) -> None:
+    run = c.copiar()
+    c.sem_fotografia()
+    c.bases.delete_base(c.fiscal)
+    c.bases.delete_base(c.contabil)
+    assert retroativo.preencher(c.store, c.data) == 0
+    r = c.run(run)
+    assert (r["base_origem"], r["base_destino"]) == (None, None)
+    assert r["colunas"] == [{"nome": "cfop", "titulo": "cfop"}]
+
+
+def test_a_lista_conta_quantas_ha_em_cada_situacao(c: Copias) -> None:
+    c.copiar()
+    c.criar()
+    c.criar()
+    lista = c.svc.list_runs(page_size=1, status="DONE")
+    assert lista["porSituacao"] == {"CREATED": 2, "DONE": 1}
+    assert (lista["total"], len(lista["data"])) == (1, 1)
+    assert "fotografia" not in lista["data"][0]
+
+
+# ------------------------------------------------------------------ iniciar
+
+
+def test_iniciar_duas_vezes_roda_uma(c: Copias, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = c.criar()
+    assert [c.svc.start_run(run)[0] for _ in range(2)] == [200, 200]
+    vezes: list[int] = []
+    original = c.svc.process
+
+    def processo(item: Any) -> None:
+        vezes.append(item["id"])
+        # Outra janela, com a lista de antes, pede de novo no meio da rodada.
+        assert c.svc.start_run(run)[0] == 409
+        original(item)
+
+    while process_pending_once(c.store, "atribuicao_runs", processo):
+        pass
+    assert vezes == [run]
+
+
+def test_iniciar_de_novo_esquece_o_erro_de_antes(c: Copias) -> None:
+    run = c.criar()
+    with c.store.tx() as con:
+        con.execute("UPDATE atribuicao_runs SET status='FAILED', erro='x'")
+    assert c.svc.start_run(run)[0] == 200
+    assert (c.run(run)["status"], c.run(run)["erro"]) == ("PENDING", None)
+
+
+def test_a_rodada_diz_em_que_etapa_esta(c: Copias, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = c.criar()
+    c.svc.start_run(run)
+    vistas: list[str] = []
+    for nome in ("atribuir", "aplicar_no_destino"):
+        original = getattr(atribuicoes, nome)
+
+        def espiar(*a: Any, original: Any = original, **k: Any) -> Any:
+            vistas.append(c.run(run)["pipeline_stage"])
+            return original(*a, **k)
+
+        monkeypatch.setattr(atribuicoes, nome, espiar)
+    c.processar()
+    assert vistas == ["casando", "gravando"]
+    assert c.run(run)["pipeline_stage"] == "done"
+
+
+# ------------------------------------------------------------------ por que falhou
+
+
+def _erro(c: Copias, run: int) -> str:
+    c.svc.start_run(run)
+    c.processar()
+    assert c.run(run)["status"] == "FAILED"
+    return str(c.run(run)["erro"])
+
+
+def test_falha_diz_a_base_que_foi_excluida(c: Copias) -> None:
+    run = c.criar()
+    c.bases.delete_base(c.fiscal)
+    assert _erro(c, run) == 'A base "Livro" foi excluída.'
+
+
+def test_falha_diz_a_coluna_que_a_base_nao_tem_mais_pelo_titulo(c: Copias) -> None:
+    run = c.criar("situa__o", "cfop")
+    c.reler(c.fiscal, [["Nota", "CFOP"], ["1", "1101"]])
+    assert _erro(c, run) == 'A base "Livro" não tem mais esta coluna: Situação.'
+
+
+def test_falha_diz_a_coluna_da_chave_que_falta(c: Copias) -> None:
+    run = c.criar()
+    c.reler(c.contabil, [["Documento", "Valor"], ["1", 10]])
+    assert _erro(c, run) == (
+        'A base "Razão" não tem a coluna Nota, que a chave "p" usa. Corrija a chave, em Regras.')
+
+
+def test_erro_do_banco_de_dados_nao_aparece_em_ingles(c: Copias, monkeypatch, caplog) -> None:  # type: ignore[no-untyped-def]
+    def quebrar(*_a: Any, **_k: Any) -> None:
+        raise motor.duckdb.OutOfMemoryException("Out of Memory Error: fornecedor secreto")
+
+    monkeypatch.setattr(atribuicoes, "atribuir", quebrar)
+    erro = _erro(c, c.criar())
+    assert erro.startswith("O app não conseguiu copiar as colunas.")
+    assert "secreto" not in erro + caplog.text
+
+
+# ------------------------------------------------------------------ XLSX
+
+
+def _na_fila(c: Copias) -> int:
+    return int(c.store.query_one("SELECT count(*) n FROM atribuicao_export_jobs")["n"])
+
+
+def test_perguntar_de_novo_pela_planilha_nao_gera_outra(c: Copias) -> None:
+    run = c.copiar()
+    assert [c.svc.export(run)[1]["status"] for _ in range(3)] == ["processing"] * 3
+    assert _na_fila(c) == 1
+    assert process_pending_once(c.store, "atribuicao_export_jobs", c.svc.process_export)
+    assert c.svc.export(run)[1]["status"] == "ready"
+    assert c.svc.download_info(run)["filename"] == f"atribuicao_{run}.xlsx"
+    Path(c.svc.download_info(run)["path"]).unlink()  # apagada por fora: gera outra
+    assert c.svc.export(run)[1]["status"] == "processing"
+
+
+def test_a_planilha_que_falhou_diz_por_que_e_pode_ser_pedida_de_novo(c: Copias, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    run = c.copiar()
+    original = atribuicoes.export_resultado_xlsx
+
+    def cheio(_con: Any, _tabela: str, caminho: str, **_k: Any) -> None:
+        Path(caminho).write_bytes(b"pela metade")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(atribuicoes, "export_resultado_xlsx", cheio)
+    c.svc.export(run)
+    process_pending_once(c.store, "atribuicao_export_jobs", c.svc.process_export)
+    r = c.svc.get_run(run)
+    assert r["export_status"] == "FAILED"
+    assert r["export_erro"] == ("Não foi possível gravar o arquivo. Veja se há espaço no disco e se "
+                                "ele não está aberto em outro programa.")
+    assert not list(Path(atribuicoes._export_dir()).iterdir())
+
+    monkeypatch.setattr(atribuicoes, "export_resultado_xlsx", original)
+    assert c.svc.export(run)[1]["status"] == "processing"
+    assert c.svc.get_run(run)["export_erro"] is None
+    process_pending_once(c.store, "atribuicao_export_jobs", c.svc.process_export)
+    assert c.svc.export(run)[1]["status"] == "ready"
+
+
+def test_planilha_interrompida_com_o_app_fechado(c: Copias) -> None:
+    run = c.copiar()
+    c.svc.export(run)
+    with c.store.tx() as con:
+        con.execute("UPDATE atribuicao_export_jobs SET status='RUNNING'")
+    recuperar_interrompidos(c.store)
+    assert c.svc.get_run(run)["export_status"] == "FAILED"
+    assert c.svc.export(run)[1]["status"] == "processing"
+
+
+# ------------------------------------------------------------------ excluir
+
+
+@pytest.mark.parametrize("status", ["PENDING", "RUNNING"])
+def test_na_fila_ou_rodando_nao_e_excluida(c: Copias, status: str) -> None:
+    run = c.criar()
+    with c.store.tx() as con:
+        con.execute("UPDATE atribuicao_runs SET status=?", (status,))
+    codigo, corpo = c.svc.delete(run)
+    assert codigo == 409 and "Espere" in corpo["error"]
+    assert c.run(run)["status"] == status
+
+
+def test_excluir_apaga_o_resultado_e_a_planilha_e_nao_o_que_foi_gravado_na_base(c: Copias) -> None:
+    run, outra = c.copiar(), c.copiar()
+    for r in (run, outra):
+        c.svc.export(r)
+        process_pending_once(c.store, "atribuicao_export_jobs", c.svc.process_export)
+    c.svc.export(run)
+    planilha, fica = (Path(c.svc.download_info(r)["path"]) for r in (run, outra))
+    assert c.svc.delete(run) == (200, {"success": True, "failedFiles": 0})
+
+    assert (planilha.exists(), fica.exists()) == (False, True)
+    assert c.svc.get_run(run) is None
+    assert [x["cfop"] for x in c.bases.preview(c.contabil)["rows"]] == ["1101", "1556", None]
+    with c.data.use() as con:
+        assert not con.execute("SELECT 1 FROM information_schema.tables WHERE table_name=?",
+                               (f"atribuicao_result_{run}",)).fetchone()
+    for tabela, coluna in (("atribuicao_run_keys", "atribuicao_run_id"),
+                           ("atribuicao_export_jobs", "atribuicao_run_id")):
+        assert not c.store.query_all(f"SELECT 1 FROM {tabela} WHERE {coluna}=?", (run,))
+
+
+def test_excluir_nao_apaga_arquivo_fora_da_pasta_do_app(c: Copias, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    run = c.copiar()
+    fora = tmp_path / "meu.xlsx"
+    fora.write_bytes(b"x")
+    with c.store.tx() as con:
+        con.execute("UPDATE atribuicao_runs SET arquivo_exportado=?", (str(fora),))
+    assert c.svc.delete(run)[0] == 200
+    assert fora.exists()
+
+
+def test_excluida_enquanto_a_planilha_esperava_a_vez(c: Copias) -> None:
+    run = c.copiar()
+    c.svc.export(run)
+    c.svc.delete(run)
+    assert not process_pending_once(c.store, "atribuicao_export_jobs", c.svc.process_export)

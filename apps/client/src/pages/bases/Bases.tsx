@@ -4,15 +4,13 @@ import { Link, useSearchParams } from "react-router-dom";
 import { ContaVazia } from "@/components/ContaVazia";
 import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
 import { CampoDeFiltro } from "@/components/razonete/CampoDeFiltro";
-import { ELO } from "@/components/razonete/estilo";
-import { Falha } from "@/components/razonete/Falha";
+import { ListaDesatualizada, ListaNaoAbriu } from "@/components/razonete/FalhaDaLista";
 import { Button } from "@/components/ui/button";
 import { useBasesQuery } from "@/hooks/useBases";
 import { FOCO_DA_LISTA } from "@/hooks/useDevolverFoco";
 import { useFocoDeQuemSai } from "@/hooks/useFocoDeQuemSai";
 import { mensagemDoErro } from "@/hooks/useNotas";
 import { useSoltoFora } from "@/hooks/useSoltoFora";
-import { cn } from "@/lib/utils";
 import { COLUNAS } from "./colunas";
 import { idDoNome } from "./nomes";
 import { TabelaBases } from "./TabelaBases";
@@ -55,22 +53,12 @@ export default function Bases() {
                 </Button>
             </CabecalhoPagina>
             {falhou ? (
-                <div className="mx-5 border-t-[3px] border-foreground pt-4 text-sm">
-                    <h2 className="titulo mb-1 text-[17px] leading-6">Não foi possível abrir a lista</h2>
-                    <Falha mensagem={mensagemDoErro(error)} aoTentar={() => void refetch()} />
-                </div>
+                <ListaNaoAbriu mensagem={mensagemDoErro(error)} aoTentar={() => void refetch()} />
             ) : vazia ? (
                 <ContaVazia colunas={COLUNAS} />
             ) : (
                 <div className="px-5 pb-6 pt-1.5 text-sm">
-                    {isError && (
-                        <div role="alert" className="mb-3 flex items-center gap-3">
-                            <p>Não foi possível atualizar a lista.</p>
-                            <button type="button" onClick={() => void refetch()} className={cn(ELO, "min-h-7")}>
-                                Tentar de novo
-                            </button>
-                        </div>
-                    )}
+                    {isError && <ListaDesatualizada aoTentar={() => void refetch()} />}
                     <TabelaBases
                         bases={bases}
                         filtro={filtro}

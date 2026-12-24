@@ -86,6 +86,11 @@ def recuperar_interrompidos(store: MetadataStore) -> int:
             con.execute(
                 f"UPDATE {dono} SET export_status='FAILED', export_progress=NULL "
                 "WHERE export_status NOT IN ('PENDING', 'READY', 'DONE', 'FAILED')")
+        # Fechado com o XLSX já fora da fila, à espera da trava: a atribuição ainda o dava como pedido.
+        con.execute(
+            "UPDATE atribuicao_runs SET export_status='FAILED', export_progress=NULL "
+            "WHERE export_status='PENDING' AND NOT EXISTS (SELECT 1 FROM atribuicao_export_jobs "
+            "WHERE atribuicao_run_id=atribuicao_runs.id AND status='PENDING')")
         # Ele pode ter sido fechado depois de mudar a tabela de uma base e antes de anotar a versão.
         con.execute("UPDATE bases SET versao = versao + 1")
     return n

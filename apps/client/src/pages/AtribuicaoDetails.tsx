@@ -75,6 +75,8 @@ const AtribuicaoDetails: FC = () => {
         if (normalized === 'created' || normalized === 'queued') return 'Pronto para iniciar';
         if (normalized === 'done') return 'Atribuição concluída';
         if (normalized === 'starting') return 'Iniciando';
+        if (normalized === 'casando') return 'Procurando o par de cada linha';
+        if (normalized === 'gravando') return 'Gravando na base de destino';
         if (normalized === 'finalizing') return 'Finalizando';
         return normalized;
     };

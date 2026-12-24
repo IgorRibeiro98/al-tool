@@ -67,6 +67,35 @@ def apagar_pasta(pasta: Path) -> tuple[int, int]:
     return apagados, falhas
 
 
+def apagar_exportado(store: MetadataStore, arquivo: Path, pasta: Path) -> int:
+    """Apaga um arquivo que ninguém usa mais: chame depois de tirar o caminho de quem o usava.
+    Devolve 1 se não conseguiu.
+
+    Só dentro de `pasta`, a das exportações, e nunca o que alguma conciliação ou atribuição usa.
+    """
+    try:
+        if not arquivo.resolve().is_relative_to(pasta.resolve()) or not os.path.isfile(arquivo):
+            return 0
+        em_uso = store.query_all(
+            "SELECT arquivo_exportado a FROM jobs_conciliacao WHERE arquivo_exportado IS NOT NULL "
+            "UNION ALL SELECT arquivo_exportado FROM atribuicao_runs "
+            "WHERE arquivo_exportado IS NOT NULL")
+        if not any(_mesmo_arquivo(arquivo, r["a"]) for r in em_uso):
+            arquivo.unlink(missing_ok=True)
+        return 0
+    except OSError as e:  # aberto em outro programa, sem permissão ou fora de alcance
+        _nao_apagou(arquivo, e)
+        return 1
+
+
+def _mesmo_arquivo(a: Path, b: str | Path) -> bool:
+    """Pelo sistema de arquivos: no Windows, maiúsculas e minúsculas dão no mesmo arquivo."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:  # o outro não existe
+        return False
+
+
 def _remover_se_vazia(pasta: Path) -> None:
     try:
         pasta.rmdir()

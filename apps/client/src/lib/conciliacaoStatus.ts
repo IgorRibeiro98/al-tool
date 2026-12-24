@@ -6,9 +6,11 @@ const ETAPAS_DA_RODADA: Readonly<Record<string, string>> = {
     conciliando: 'Comparando as duas bases',
 };
 
+export const NA_FILA = 'Na fila, começa quando a anterior terminar';
+
 /** O que a rodada está fazendo. Sem percentual: o motor não sabe quanto falta. */
 export function etapaDaRodada(job: JobConciliacao): string {
-    if (job.status === 'PENDING') return 'Na fila, começa quando a anterior terminar';
+    if (job.status === 'PENDING') return NA_FILA;
     return ETAPAS_DA_RODADA[job.pipeline_stage ?? ''] ?? 'Preparando as bases';
 }
 

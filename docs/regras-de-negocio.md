@@ -401,7 +401,12 @@ da chave precisam ter o mesmo número de colunas.
 ### 3.6 Seleção de Colunas
 
 - `selected_columns`: Lista de colunas a copiar da origem
-- Colunas devem existir na base origem (validado em runtime)
+- Colunas devem existir na base origem. Se a base foi lida de novo e não tem mais alguma, a
+  atribuição falha e diz qual, pelo título.
+- **Título das colunas copiadas:** é o da planilha de origem na hora da cópia, guardado com a
+  atribuição (`fotografia`), junto do nome, do período e das linhas das duas bases. Reler ou excluir
+  a base não o muda. Sem título na planilha, ou numa cópia antiga cuja base já foi relida ou
+  excluída, aparece o nome interno.
 
 ### 3.7 Atualização da Base Original
 
@@ -411,10 +416,15 @@ update_original_base: boolean  // default: true
 
 **Quando `true`:** Valores são copiados diretamente para a tabela da base destino.
 
+O que foi gravado **continua na base** quando a atribuição é excluída: some só o resultado e o XLSX.
+Ler a base de novo troca os dados dela pelos do arquivo, e o que foi copiado se perde.
+
 ### 3.8 Tabela de Resultados
 
 - Nome: `atribuicao_result_{runId}`
-- Contém todas as colunas da base destino + colunas copiadas da origem
+- Uma linha para cada linha do destino que achou par: a linha do destino, a da origem e a chave que
+  casou; as colunas copiadas; e as chaves. As outras colunas do destino não entram.
+- Na tela, as copiadas vêm primeiro, depois as chaves e, por fim, as três que dizem de que linha é.
 
 ### 3.9 Colunas Reservadas
 
@@ -439,10 +449,14 @@ Para cada chave configurada, uma coluna `CHAVE_n` é criada contendo a chave nor
 
 | Status | Descrição |
 |--------|-----------|
-| `PENDING` | Aguardando execução |
+| `CREATED` | Criada, ainda não iniciada |
+| `PENDING` | Na fila |
 | `RUNNING` | Em execução |
 | `DONE` | Concluído com sucesso |
 | `FAILED` | Falhou (erro em `erro`) |
+
+Só `CREATED` e `FAILED` podem ser iniciadas; pedir duas vezes roda uma. Na fila ou rodando, ela não
+pode ser excluída.
 
 ---
 

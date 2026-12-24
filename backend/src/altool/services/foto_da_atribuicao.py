@@ -1,0 +1,116 @@
+"""A fotografia de uma atribuição: as bases e os títulos das colunas copiadas, como eram.
+
+    {"quando": "2026-12-24 12:00:00", "origem": base | None, "destino": base | None,
+     "titulos": {coluna: título na planilha de origem}}
+
+É tirada ao criar e de novo ao rodar, com a trava dos dados, das tabelas que foram usadas. Relida, a
+base pode dar o mesmo nome interno a outra coluna: sem a fotografia, o título seria o da outra.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Iterable, Mapping
+
+from ..domain.periodo import normalizar_periodo
+from ..metadata.store import MetadataStore
+
+LADOS = ("origem", "destino")
+
+
+def tirar(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, Any]:
+    """Das bases como estão agora."""
+    agora = store.query_one("SELECT datetime('now') t")
+    return {"quando": agora["t"], **_lados(store, run),  # type: ignore[index]
+            "titulos": _titulos(store, run)}
+
+
+def tirar_depois(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, Any]:
+    """Para a que é de antes de haver fotografia: só o que ainda é certo."""
+    foto = {**tirar(store, run), "quando": run["created_at"]}
+    if run["status"] == "DONE" and relida(store, run["base_origem_id"], run["created_at"]):
+        foto["titulos"] = {}
+        if foto["origem"]:
+            foto["origem"]["linhas"] = None
+    return foto
+
+
+def relida(store: MetadataStore, base_id: object, desde: str) -> bool:
+    """Se a base foi lida de novo depois de `desde`: as linhas e as colunas podem ser outras.
+
+    Uma leitura em andamento ou que falhou também conta: a tabela pode já ter sido trocada.
+    """
+    return store.query_one(
+        "SELECT 1 FROM ingest_jobs WHERE base_id=? AND status <> 'PENDING' AND updated_at > ?",
+        (base_id, desde)) is not None
+
+
+def descrever(store: MetadataStore, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Cada atribuição com `base_origem`, `base_destino` e `colunas`, sem consultar o DuckDB.
+
+    `linhas` são as da rodada ou, antes dela, as de hoje; None se não se sabe. A base excluída vem da
+    fotografia, com `excluida`; None só se nem ela diz qual era. `relida`: tem outros dados desde a
+    rodada, e o que foi gravado nela se perdeu.
+    """
+    ids = {run[f"base_{lado}_id"] for run in runs for lado in LADOS}
+    hoje, leituras = _bases(store, ids), _ultimas_leituras(store, ids)
+    return [_descrever(store, run, hoje, leituras) for run in runs]
+
+
+def _descrever(
+    store: MetadataStore, run: dict[str, Any], hoje: dict[int, dict[str, Any]],
+    leituras: dict[int, str],
+) -> dict[str, Any]:
+    guardada = run.pop("fotografia", None)
+    foto = json.loads(guardada) if guardada else tirar_depois(store, run)
+    rodou = run["status"] == "DONE"
+    for lado in LADOS:
+        base_id = run[f"base_{lado}_id"]
+        base = hoje.get(base_id) or foto[lado]
+        if base:
+            linhas = base["linhas"]
+            if rodou:
+                linhas = run["total_destino"] if lado == "destino" else (foto[lado] or {}).get("linhas")
+            base = {**base, "linhas": linhas, "excluida": base_id not in hoje,
+                    "relida": rodou and leituras.get(base_id, "") > foto["quando"]}
+        run[f"base_{lado}"] = base
+    # A que não rodou vai copiar o que tiver esse nome na hora.
+    titulos = foto["titulos"] if rodou else {**foto["titulos"], **_titulos(store, run)}
+    run["colunas"] = [{"nome": c, "titulo": titulos.get(c, c)} for c in _escolhidas(run)]
+    return run
+
+
+def _escolhidas(run: Mapping[str, Any]) -> list[str]:
+    return list(json.loads(run["selected_columns_json"] or "[]"))
+
+
+def _lados(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, dict[str, Any] | None]:
+    bases = _bases(store, {run[f"base_{lado}_id"] for lado in LADOS})
+    return {lado: bases.get(run[f"base_{lado}_id"]) for lado in LADOS}
+
+
+def _bases(store: MetadataStore, ids: Iterable[object]) -> dict[int, dict[str, Any]]:
+    unicos = tuple(ids)
+    return {r["id"]: {"id": r["id"], "nome": str(r["nome"] or f"Base {r['id']}"), "tipo": r["tipo"],
+                      "periodo": r["periodo"] or None, "linhas": r["linhas"],
+                      "periodoChave": normalizar_periodo(r["periodo"])}
+            for r in store.query_all(
+                "SELECT id, nome, tipo, periodo, linhas FROM bases "
+                f"WHERE id IN ({', '.join('?' * len(unicos))})", unicos)}
+
+
+def _ultimas_leituras(store: MetadataStore, ids: Iterable[object]) -> dict[int, str]:
+    """A que falhou não conta: a base continua com os dados que tinha."""
+    unicos = tuple(ids)
+    return {r["base_id"]: r["quando"] for r in store.query_all(
+        "SELECT base_id, max(updated_at) quando FROM ingest_jobs WHERE status='DONE' "
+        f"AND base_id IN ({', '.join('?' * len(unicos))}) GROUP BY base_id", unicos)}
+
+
+def _titulos(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, str]:
+    """Os das colunas escolhidas; fica de fora a que a planilha não intitula, ou que a base não tem."""
+    escolhidas = set(_escolhidas(run))
+    return {r["sqlite_name"]: titulo for r in store.query_all(
+                "SELECT sqlite_name, excel_name FROM base_columns WHERE base_id=?",
+                (run["base_origem_id"],))
+            if r["sqlite_name"] in escolhidas and (titulo := str(r["excel_name"] or "").strip())}

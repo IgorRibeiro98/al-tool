@@ -1,4 +1,4 @@
-"""Completa as contagens do que foi feito antes de elas serem gravadas.
+"""Completa as contagens e as fotografias do que foi feito antes de elas serem gravadas.
 
 Roda em segundo plano ao abrir o app, ao lado do trabalho do usuário, do mais novo ao mais antigo,
 como as listas mostram: só grava onde a coluna continua vazia e a tabela ainda é a que foi contada.
@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from ..engine.data_store import DuckDBStore
 from ..metadata.store import MetadataStore
-from . import notas
+from . import foto_da_atribuicao, notas
 
 _log = logging.getLogger(__name__)
 
@@ -37,6 +37,9 @@ def preencher(
          "SELECT id, result_table_name, base_destino_id, linhas, created_at FROM atribuicao_runs "
          "WHERE status = 'DONE' AND (linhas IS NULL OR total_destino IS NULL) ORDER BY id DESC",
          _atribuicao),
+        # Depois das contagens, que entram nela. Uma base relida ou excluída amanhã já não diria nada.
+        ("Atribuição", "SELECT * FROM atribuicao_runs WHERE fotografia IS NULL ORDER BY id DESC",
+         _fotografia),
     )
     feitos = 0
     for nome, sql, um in filas:
@@ -46,7 +49,7 @@ def preencher(
             try:
                 feitos += um(store, data, item)
             except Exception as e:  # só o tipo: a mensagem pode trazer dado do cliente
-                _log.warning("%s %s: contagem não gravada (%s)", nome, item["id"],
+                _log.warning("%s %s: não completada (%s)", nome, item["id"],
                              type(e).__name__)
     return feitos
 
@@ -80,7 +83,8 @@ def _atribuicao(store: MetadataStore, data: DuckDBStore, run: sqlite3.Row) -> in
     base = store.query_one(
         "SELECT tabela_sqlite FROM bases WHERE id=?", (run["base_destino_id"],))
     destino = None
-    if not sem_par and base is not None and not _relida(store, run):
+    if not sem_par and base is not None and not foto_da_atribuicao.relida(
+            store, run["base_destino_id"], run["created_at"]):
         destino = base["tabela_sqlite"]
     with data.ler() as con:
         linhas = run["linhas"] if run["linhas"] is not None else _linhas(con, tabela)
@@ -101,14 +105,12 @@ def _atribuicao(store: MetadataStore, data: DuckDBStore, run: sqlite3.Row) -> in
          run["base_destino_id"], destino))
 
 
-def _relida(store: MetadataStore, run: sqlite3.Row) -> bool:
-    """Se a base de destino foi lida de novo depois da atribuição: as linhas podem ser outras.
-
-    Uma leitura em andamento ou que falhou também conta: a tabela pode já ter sido trocada.
-    """
-    return store.query_one(
-        "SELECT 1 FROM ingest_jobs WHERE base_id=? AND status <> 'PENDING' AND updated_at > ?",
-        (run["base_destino_id"], run["created_at"])) is not None
+def _fotografia(store: MetadataStore, _data: DuckDBStore, run: sqlite3.Row) -> int:
+    foto = foto_da_atribuicao.tirar_depois(store, run)
+    if not foto["origem"] and not foto["destino"]:
+        return 0
+    return _gravar(store, "UPDATE atribuicao_runs SET fotografia=? WHERE id=? AND fotografia IS NULL",
+                   (json.dumps(foto, ensure_ascii=False), run["id"]))
 
 
 def _gravar(store: MetadataStore, sql: str, params: tuple[object, ...]) -> int:
