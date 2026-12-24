@@ -310,6 +310,9 @@ _MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE base_columns ADD COLUMN do_app INTEGER NOT NULL DEFAULT 0",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_atribuicao_identificador "
     "ON atribuicao_runs (identificador)",
+    "ALTER TABLE jobs_conciliacao ADD COLUMN identificador TEXT",  # como o de atribuicao_runs
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_conciliacao_identificador "
+    "ON jobs_conciliacao (identificador)",
 )
 
 

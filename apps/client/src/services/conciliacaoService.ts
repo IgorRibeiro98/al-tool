@@ -32,9 +32,16 @@ export type PedidoDeConciliacao = {
     // Vazio, com o lado em uso: a API usa a base da regra, que pode ser de outro mês.
     basesContabeis?: number[];
     basesFiscais?: number[];
+    /** As regras e as bases que vão ser usadas, como a tela as mostrou. Se mudaram, a conciliação é recusada. */
+    mostrado?: {
+        regras: Partial<Record<EtapaConciliacao | 'mapeamento', unknown>>;
+        bases: Array<Pick<Base, 'id' | 'nome' | 'periodo' | 'leituras'>>;
+    };
+    /** Repetir o pedido com o mesmo devolve a que ele já criou. */
+    identificador?: string;
 };
 
-/** Recusada por coluna que falta, a resposta traz `faltas`. */
+/** Recusada por coluna que falta, a resposta traz `faltas`; pelo que mudou desde o `mostrado`, `codigo: "TELA_ATRASADA"`. */
 export function createConciliacao(data: PedidoDeConciliacao) {
     return api.post('/conciliacoes', data);
 }

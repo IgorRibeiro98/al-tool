@@ -4,7 +4,8 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { RazoneteCabecalho } from "@/components/razonete/Razonete";
 import { basesQueryKey } from "@/hooks/useBases";
 import { mensagemDoErro } from "@/hooks/useNotas";
-import { LADOS, linhasDaBase, type Lado } from "@/lib/bases";
+import { LADOS, lendo, linhasDaBase, type Lado } from "@/lib/bases";
+import { naoCriou, novoIdentificador } from "@/lib/envio";
 import { createConciliacao, type FaltaDeColuna, type PedidoDeConciliacao } from "@/services/conciliacaoService";
 import { AvisosDaNova } from "./AvisosDaNova";
 import { basesDoLado, emOrdemDeEnvio, podeUsar } from "./basesDaNova";
@@ -15,10 +16,14 @@ import { paraGuardar, type Guardada } from "./guardada";
 import { LadoDaNova } from "./LadoDaNova";
 import { NomeDaNova } from "./NomeDaNova";
 import { RegrasDaNova } from "./RegrasDaNova";
-import { RodapeDaNova } from "./RodapeDaNova";
+import { RodapeDaNova, type Recusa } from "./RodapeDaNova";
 import { DO_LADO, motivoDoLado, oQueVaiAcontecer, PASSOS, problemasDe } from "./textosDaNova";
+import { CHAVES_DAS_REGRAS } from "./useNova";
 
 const COLUNAS = "minmax(0,1fr) minmax(320px,1.15fr) minmax(0,1fr)";
+
+/** Uma regra ou uma base não é mais a que a tela mostrou, e por isso o app recusou. */
+const telaAtrasada = (erro: unknown) => (erro as { response?: { data?: { codigo?: string } } }).response?.data?.codigo === "TELA_ATRASADA";
 
 /** Lado vazio fica vazio, e não ausente: ausente, voltariam as bases da conciliação repetida. */
 function comAsBases(busca: string, escolha: Record<Lado, number[]>): string {
@@ -52,7 +57,7 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
     const [escolhida, setEscolhida] = useState(inicial.escolha);
     const [escrito, setEscrito] = useState<string | null>(inicial.escolha.nome || null);
     const [faltas, setFaltas] = useState<Falta[]>([]);
-    const [recusa, setRecusa] = useState<string | null>(null);
+    const [recusa, setRecusa] = useState<Recusa | null>(null);
     const [tentou, setTentou] = useState(false);
 
     const escolha = vigente(escolhida, regras);
@@ -98,7 +103,15 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
     }, [recusados]);
 
     const envio = useMutation({
-        mutationFn: (pedido: PedidoDeConciliacao) => createConciliacao(pedido),
+        mutationFn: async (pedido: PedidoDeConciliacao) => {
+            try {
+                return await createConciliacao(pedido);
+            } catch (erro) {
+                // Quando o motivo aparece, a tela já mostra as regras e as bases como estão agora.
+                if (telaAtrasada(erro)) await Promise.all([basesQueryKey, ...CHAVES_DAS_REGRAS.map((c) => [c])].map((queryKey) => cache.invalidateQueries({ queryKey })));
+                throw erro;
+            }
+        },
         onSuccess: () => {
             // As bases também: a conciliação pode criar colunas nelas, e é a lista que diz que há uma em curso.
             for (const queryKey of [["conciliacoes"], basesQueryKey]) void cache.invalidateQueries({ queryKey });
@@ -106,6 +119,8 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
     });
     // O estado só chega na próxima renderização, e o segundo clique de um duplo vem antes dela.
     const enviando = useRef(false);
+    /** O identificador de cada pedido já feito nesta tela. */
+    const envios = useRef(new Map<string, string>());
 
     const conciliar = (e: FormEvent) => {
         e.preventDefault();
@@ -121,17 +136,28 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
         setFaltas([]);
         const daEtapa = (etapa: EtapaConciliacao) => (etapas.includes(etapa) ? (escolha[etapa] ?? null) : null);
         const enviadas = (lado: Lado) => (usaLado(etapas, lado) ? emOrdemDeEnvio(marcadas[lado]).map((b) => b.id) : []);
+        const pedido: PedidoDeConciliacao = {
+            nome: escrito?.trim() || sugerido,
+            etapas,
+            configConciliacaoId: daEtapa("conciliacao"),
+            configEstornoId: daEtapa("estorno"),
+            configCancelamentoId: daEtapa("cancelamento"),
+            configMapeamentoId: etapas.includes("conciliacao") ? (escolha.mapeamento ?? null) : null,
+            basesContabeis: enviadas("a"),
+            basesFiscais: enviadas("b"),
+        };
+        const texto = JSON.stringify(pedido);
+        const identificador = envios.current.get(texto) ?? novoIdentificador();
+        envios.current.set(texto, identificador);
+        const usadas = [...etapas, ...(pedido.configMapeamentoId ? (["mapeamento"] as const) : [])];
+        const mostrado = {
+            regras: Object.fromEntries(usadas.map((tipo) => [tipo, regras[tipo].find((r) => r.id === escolha[tipo])])),
+            bases: LADOS.filter((l) => usaLado(etapas, l))
+                .flatMap((l) => marcadas[l])
+                .map((b) => ({ id: b.id, nome: b.nome, periodo: b.periodo, leituras: lendo(b) ? undefined : b.leituras })),
+        };
         envio.mutate(
-            {
-                nome: escrito?.trim() || sugerido,
-                etapas,
-                configConciliacaoId: daEtapa("conciliacao"),
-                configEstornoId: daEtapa("estorno"),
-                configCancelamentoId: daEtapa("cancelamento"),
-                configMapeamentoId: etapas.includes("conciliacao") ? (escolha.mapeamento ?? null) : null,
-                basesContabeis: enviadas("a"),
-                basesFiscais: enviadas("b"),
-            },
+            { ...pedido, mostrado, identificador },
             {
                 onSuccess: () => navegar("/"),
                 onError: (erro) => {
@@ -142,7 +168,11 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
                         setRecusados((n) => n + 1);
                         return;
                     }
-                    setRecusa(mensagemDoErro(erro) ?? "O app não respondeu. Veja se ele ainda está aberto e tente de novo.");
+                    const semResposta = !(erro as { response?: unknown }).response;
+                    setRecusa({
+                        incerto: !naoCriou(erro),
+                        motivo: mensagemDoErro(erro) ?? (semResposta ? "O app não respondeu." : "O app encontrou um erro que não soube explicar."),
+                    });
                 },
             },
         );

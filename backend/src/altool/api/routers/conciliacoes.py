@@ -8,6 +8,7 @@ from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from ...services.conciliacoes import ConciliacaoService
+from ...services.tela_atrasada import TelaAtrasada
 from ...services.verificacao import ColunasAusentes
 
 router = APIRouter(prefix="/conciliacoes", tags=["conciliacoes"])
@@ -24,6 +25,8 @@ def create(request: Request, body: dict[str, Any] = Body(default={})):  # type: 
     except ColunasAusentes as e:
         return JSONResponse(status_code=400, content={
             "error": "A configuração não serve para estas bases.", "faltas": e.faltas})
+    except TelaAtrasada as e:
+        return JSONResponse(status_code=409, content={"error": str(e), "codigo": "TELA_ATRASADA"})
     except ValueError as e:
         return JSONResponse(status_code=400, content={"error": str(e)})
     return JSONResponse(status_code=201, content=job)

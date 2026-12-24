@@ -9,6 +9,8 @@ import { fetchConfigsCancelamento, fetchConfigsConciliacao, fetchConfigsEstorno,
 const useRegras = <T>(chave: string, buscar: () => Promise<{ data: T[] }>) =>
     useQuery<T[]>({ queryKey: [chave], queryFn: async () => (await buscar()).data ?? [], staleTime: 0, retry });
 
+export const CHAVES_DAS_REGRAS = ["configsConciliacao", "configsEstorno", "configsCancelamento", "configsMapeamento"];
+
 /** Veio nesta visita à tela, e não de uma anterior. */
 const chegou = (q: Pick<UseQueryResult, "isFetchedAfterMount" | "isFetching" | "isSuccess">) =>
     q.isFetchedAfterMount || (q.isSuccess && !q.isFetching);

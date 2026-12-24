@@ -127,7 +127,12 @@ const escolhaDe = (nome: string) => within(regras()).getByRole("combobox", { nam
 const nome = () => screen.getByRole("textbox", { name: "Nome" });
 const rodape = () => within(screen.getByRole("contentinfo")).getByRole("status").textContent;
 const botao = () => screen.getByRole("button", { name: "Conciliar" });
-const pedido = () => vi.mocked(createConciliacao).mock.calls[0][0];
+const pedidos = () => vi.mocked(createConciliacao).mock.calls.map(([p]) => p);
+/** O que a pessoa escolheu, sem o que serve só para o app conferir. */
+const pedido = (qual = 0) => {
+    const { mostrado: _m, identificador: _i, ...escolhido } = pedidos()[qual];
+    return escolhido;
+};
 const escolher = async (usuario: ReturnType<typeof userEvent.setup>, campo: string, opcaoNova: string) => {
     await usuario.click(escolhaDe(campo));
     await usuario.click(await screen.findByRole("option", { name: opcaoNova }));
@@ -148,20 +153,17 @@ it("vindo do mês pendente, está tudo escolhido: conferir o que vai acontecer e
 
     await usuario.click(botao());
     await waitFor(() => expect(endereco()).toBe("/"));
-    expect(vi.mocked(createConciliacao).mock.calls).toEqual([
-        [
-            {
-                nome: "Razão 223 11/2025",
-                etapas: ["estorno", "cancelamento", "conciliacao"],
-                configConciliacaoId: 10,
-                configEstornoId: 20,
-                configCancelamentoId: 30,
-                configMapeamentoId: 40,
-                basesContabeis: [2],
-                basesFiscais: [5],
-            },
-        ],
-    ]);
+    expect(createConciliacao).toHaveBeenCalledTimes(1);
+    expect(pedido()).toEqual({
+        nome: "Razão 223 11/2025",
+        etapas: ["estorno", "cancelamento", "conciliacao"],
+        configConciliacaoId: 10,
+        configEstornoId: 20,
+        configCancelamentoId: 30,
+        configMapeamentoId: 40,
+        basesContabeis: [2],
+        basesFiscais: [5],
+    });
     // A lista tem de buscar a rodada nova.
     expect(cache.getQueryState(["conciliacoes", "lista"])?.isInvalidated).toBe(true);
     // E a de bases, saber que há uma em curso: ela pode criar colunas nelas.
@@ -465,7 +467,7 @@ it("quem vai corrigir a regra e volta encontra tudo como deixou", async () => {
     expect(escolhaDe("Regra de conciliação")).toHaveTextContent("Razão x Saídas");
     expect(screen.queryByText(/ficou de fora/)).not.toBeInTheDocument();
     await usuario.click(botao());
-    expect(vi.mocked(createConciliacao).mock.calls[1][0]).toEqual({
+    expect(pedido(1)).toEqual({
         nome: "Meu nome",
         etapas: ["cancelamento", "conciliacao"],
         configConciliacaoId: 11,
@@ -799,9 +801,66 @@ it("sem resposta do app, diz isso; mudar alguma coisa tira o recado", async () =
     vi.mocked(createConciliacao).mockRejectedValueOnce(new Error("Network Error"));
     const { usuario } = await abrir("?a=2&b=5");
     await usuario.click(botao());
-    expect(await screen.findByRole("alert")).toHaveTextContent("O app não respondeu. Veja se ele ainda está aberto e tente de novo.");
+    const recado = await screen.findByRole("alert");
+    expect(recado).toHaveTextContent(
+        "Não dá para saber se a conciliação começou. O app não respondeu. Veja em Conciliações ou tente de novo: a mesma conciliação não é criada duas vezes.",
+    );
+    expect(within(recado).getByRole("link", { name: "Conciliações" })).toHaveAttribute("href", "/");
     await usuario.click(opcao(contabil(), /^10\/2025/));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("tentar de novo o que ficou sem resposta é o mesmo pedido, também depois de mudar e voltar atrás, e outro pedido é outro", async () => {
+    vi.mocked(createConciliacao).mockRejectedValue(new Error("Network Error"));
+    const { usuario } = await abrir("?a=2&b=5");
+    const conciliar = async () => {
+        const antes = pedidos().length;
+        await usuario.click(botao());
+        await waitFor(() => expect(pedidos()).toHaveLength(antes + 1));
+        await screen.findByRole("alert");
+    };
+    await conciliar();
+    await conciliar();
+    await usuario.click(etapa("Separar notas canceladas"));
+    await conciliar();
+    await usuario.click(etapa("Separar notas canceladas"));
+    await conciliar();
+    const [a, b, c, d] = pedidos().map((p) => p.identificador);
+    expect(a).toBeTruthy();
+    expect(b).toBe(a);
+    expect(c).not.toBe(a);
+    expect(d).toBe(a);
+});
+
+it("o pedido diz as regras e as bases como a tela as mostrou, só as que vão ser usadas", async () => {
+    servidor.bases = [{ ...RAZAO_11, leituras: 2 }, { ...LIVRO_11, leituras: 1, ingest_status: "RUNNING", ingest_in_progress: true }];
+    const { usuario } = await abrir("?a=2&b=5");
+    await usuario.click(etapa("Separar notas canceladas"));
+    await usuario.click(botao());
+    await waitFor(() => expect(createConciliacao).toHaveBeenCalled());
+    expect(pedidos()[0].mostrado).toEqual({
+        regras: { conciliacao: servidor.conciliacao[0], estorno: servidor.estorno[0], mapeamento: servidor.mapeamento[0] },
+        bases: [
+            { id: 2, nome: "Razão 223", periodo: "11/2025", leituras: 2 },
+            // Sendo lida, a tela já diz que os dados vão mudar.
+            { id: 5, nome: "Livro de Entradas", periodo: "11/2025" },
+        ],
+    });
+});
+
+it("se algo mudou em outra janela, a tela diz o quê, mostra como está agora, e tentar de novo vai com isso", async () => {
+    const error = 'A regra de estorno "Estorno por documento" mudou em Regras: as colunas. Confira e concilie de novo.';
+    vi.mocked(createConciliacao).mockRejectedValueOnce(recusa(409, { error, codigo: "TELA_ATRASADA" }));
+    const { usuario } = await abrir("?a=2&b=5");
+    servidor.estorno = [{ ...regra(20, "Estorno por número", 1), coluna_a: "numero" }];
+    servidor.bases = [{ ...RAZAO_11, rowCount: 77 }, LIVRO_11];
+    await usuario.click(botao());
+    expect(await screen.findByRole("alert")).toHaveTextContent(`A conciliação não começou. ${error}`);
+    await waitFor(() => expect(escolhaDe("Regra de estorno")).toHaveTextContent("Estorno por número"));
+    expect(opcao(contabil(), /77 linhas/)).toBeChecked();
+    await usuario.click(botao());
+    await waitFor(() => expect(endereco()).toBe("/"));
+    expect(pedidos()[1].mostrado?.regras.estorno).toMatchObject({ coluna_a: "numero" });
 });
 
 it("se não deu para carregar, diz por quê e tenta de novo", async () => {

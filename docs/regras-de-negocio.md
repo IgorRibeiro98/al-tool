@@ -295,6 +295,13 @@ A rodada lê a regra de conciliação uma vez, ao começar: o que for salvo depo
   (`usos_sem_copia`).
 - **Colunas ausentes:** ao criar a conciliação, e de novo ao iniciar, o app confere chaves, valor,
   estorno e cancelamento. Se falta alguma coluna, não roda e diz qual e em que base.
+- **O que a tela mostrou:** Nova conciliação manda as regras e as bases como as mostrou (`mostrado`). Se desde
+  então, em outra janela, uma regra foi excluída, desativada ou mudou no que altera o resultado, ou se uma
+  base foi excluída, lida de novo ou mudou de período, nada é criado (409, `TELA_ATRASADA`), e a tela diz o
+  que mudou (`services/tela_atrasada.py`). Trocar só o nome não impede. Quem não manda `mostrado` usa o que
+  houver. O que muda depois de criada, com ela na fila, vale quando ela rodar.
+- **Pedido repetido:** o pedido de criação pode levar um `identificador`: repetido, devolve a conciliação que
+  já existe.
 - **Regra excluída:** se a configuração de estorno, cancelamento ou mapeamento escolhida não existe
   mais, o job falha, em vez de rodar sem ela.
 - **Mapeamento:** vale para qualquer base que tenha as colunas. Par sem coluna gera o aviso
@@ -421,7 +428,8 @@ Ler a base de novo troca os dados dela pelos do arquivo, e o que foi copiado se 
 A atribuição guarda qual era a leitura de cada base quando rodou (`bases.leituras`, que cresce a cada
 leitura): se o número de hoje é outro, a cópia se perdeu. A de versão anterior não o tem, e compara a
 hora da leitura com a da rodada. O app não afirma nem que a cópia se perdeu nem que continua lá quando
-as duas são do mesmo segundo, ou quando a hora da rodada não está guardada (exportada e sem avisos).
+as duas são do mesmo segundo, quando a hora da rodada não está guardada (exportada e sem avisos), ou quando
+uma leitura falhou da rodada em diante: ela pode ter trocado a tabela antes de falhar.
 
 ### 3.8 Tabela de Resultados
 
@@ -759,7 +767,8 @@ Só as regras de estorno e de cancelamento têm `ativa`. Com `ativa = false`:
   tipo está ativa, ela entra no lugar.
 - As conciliações já feitas não mudam, e a regra continua na lista de Regras, onde se ativa de novo.
 
-Quem aplica isso é a tela. A API não confere: um pedido que cita uma regra inativa roda com ela.
+Quem aplica isso é a tela. A API só confere o pedido que diz o que a tela mostrou (ver 2.8.1): sem isso, um que cita
+uma regra inativa roda com ela.
 
 ---
 

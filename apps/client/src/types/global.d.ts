@@ -27,6 +27,8 @@ declare global {
         aviso?: { severidade: 'erro' | 'alerta'; mensagem: string } | null;
         // cresce quando as colunas ou a tabela mudam
         versao?: number;
+        // quantas vezes o arquivo foi lido
+        leituras?: number;
         // há conciliação ou atribuição em curso, que pode criar colunas nela
         pode_mudar?: boolean;
         // ingest job info (added to support background ingestion status)

@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { RadioGroup } from "@/components/ui/radio-group";
 import { explicarFalha, mensagemDoErro } from "@/hooks/useNotas";
 import { BASE_DO_LADO, LADOS, NOME_DO_LADO, outroLado, type Lado } from "@/lib/bases";
+import { naoCriou, novoIdentificador } from "@/lib/envio";
 import type { createRun, RecusaDaCopia } from "@/services/atribuicaoService";
 import { usePlanilha } from "../bases/usePlanilha";
 import { Problema } from "../conciliacoes/Problema";
@@ -21,7 +22,7 @@ import { ColunasDaOrigem } from "./ColunasDaOrigem";
 import { colunasDoPar, comABase, comparacao, DE_SAIDA, impedimento, porQueNaoServe, type Coluna, type Escolha, type Modo } from "./escolhaDaCopia";
 import { EscolhaDeBase } from "./EscolhaDeBase";
 import { oQueFalta, oQueVaiAcontecer, porQueNaoAparecem, naoTemMais, sairam, seraoRefeitas, type Pedaco } from "./textosDaCopia";
-import { naoCriou, recusaDaCopia, useCopiar } from "./useCopiar";
+import { recusaDaCopia, useCopiar } from "./useCopiar";
 import { useTitulosDasChaves } from "./useNovaAtribuicao";
 
 const COLUNAS = "minmax(0,1fr) minmax(320px,1.15fr) minmax(0,1fr)";
@@ -29,8 +30,6 @@ const COLUNAS = "minmax(0,1fr) minmax(320px,1.15fr) minmax(0,1fr)";
 /** Por que o clique não criou a cópia, ou não se sabe se criou. */
 type Recusa = { incerto?: boolean; motivo: string; chaves?: Extract<RecusaDaCopia, { codigo: "CHAVES_MUDARAM" }>["chaves"] };
 
-/** Não precisa ser secreto, só não se repetir. */
-const novoIdentificador = () => [...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(36)).join("-");
 
 type Estado = { daLista?: boolean; nova?: Escolha } | null;
 

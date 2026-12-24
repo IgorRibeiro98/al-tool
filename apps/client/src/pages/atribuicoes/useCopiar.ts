@@ -12,11 +12,6 @@ export const recusaDaCopia = (erro: unknown) => {
     const { status, data } = (erro as ErroDaCriacao)?.response ?? {};
     return status === 409 && data?.codigo ? (data as RecusaDaCopia) : null;
 };
-/** O app respondeu que não a criou. Um erro dele, ou nenhuma resposta, pode ter vindo depois de criar. */
-export const naoCriou = (erro: unknown) => {
-    const status = (erro as ErroDaCriacao)?.response?.status;
-    return status != null && status < 500;
-};
 
 type Criada = { id: number; falhaAoIniciar?: string };
 

@@ -42,6 +42,7 @@ from .configs import ConfigsService
 from .jobs import EM_ANDAMENTO, latest_job, mark
 from .maintenance import apagar_exportado, apagar_pasta
 from .pendencias import o_que_falta
+from .tela_atrasada import conferir as conferir_o_que_a_tela_mostrou
 
 TABLE = "jobs_conciliacao"
 _log = logging.getLogger(__name__)
@@ -78,6 +79,18 @@ class ConciliacaoService:
 
     # ------------------------------------------------------------------ create
     def create_job(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Com um `identificador` já usado, devolve a que ele criou. TelaAtrasada se algo mudou desde
+        o que a tela mostrou (`mostrado`)."""
+        # Conferir e criar na mesma transação: outra janela pode mudar a regra, ou repetir o pedido, no meio.
+        with self._store.tx():
+            return self._criar(body)
+
+    def _criar(self, body: dict[str, Any]) -> dict[str, Any]:
+        identificador = body.get("identificador") or None
+        # A resposta da primeira vez pode ter se perdido.
+        if identificador and (ja := self._store.query_one(
+                f"SELECT id FROM {TABLE} WHERE identificador = ?", (identificador,))):
+            return _publico(self._job(int(ja["id"])) or {})
         job: dict[str, Any] = {
             coluna: _int_or_none(body.get(campo)) for campo, coluna in _CAMPOS_DO_JOB.items()}
         job["etapas"] = _etapas_pedidas(body.get("etapas"), job)
@@ -90,18 +103,31 @@ class ConciliacaoService:
             if ids:
                 job[uma] = ids[0]
         lido = self._fotos.com_regra(job)
+        if mostrado := body.get("mostrado"):
+            conferir_o_que_a_tela_mostrou(self._store, mostrado, self._regras_usadas(lido), [
+                int(i) for campo in ("basesContabeis", "basesFiscais") for i in body.get(campo) or []])
         self._conferir_regras(lido)
         if self._fotos.importadas(lido):
             bases = self._fotos.bases(lido)
             self._conferir_colunas(lido, self._fotos.montar({**lido, "id": 0}, bases), bases)
         with self._store.tx() as con:
             cur = con.execute(
-                f"INSERT INTO {TABLE} (nome, status, {', '.join(job)}, pipeline_stage, "
-                f"pipeline_progress) VALUES (?, 'PENDING', {'?, ' * len(job)}'queued', 0)",
-                (body.get("nome"), *job.values()),
+                f"INSERT INTO {TABLE} (nome, status, {', '.join(job)}, identificador, pipeline_stage, "
+                f"pipeline_progress) VALUES (?, 'PENDING', {'?, ' * len(job)}?, 'queued', 0)",
+                (body.get("nome"), *job.values(), identificador),
             )
             jid = int(cur.lastrowid or 0)
         return _publico(self._job(jid) or {})
+
+    def _regras_usadas(self, job: Any) -> dict[str, dict[str, Any] | None]:
+        """As das etapas do job, como estão agora. None: não existe mais."""
+        etapas = fotografia.etapas(job)
+        obter = {"estorno": self._configs.get_estorno, "cancelamento": self._configs.get_cancelamento,
+                 "mapeamento": self._configs.get_mapeamento}
+        return {**({"conciliacao": job["regra"]} if "regra" in job else {}),
+                **{tipo: ler(int(i)) for tipo, ler in obter.items()
+                   if (i := job[f"config_{tipo}_id"])
+                   and ("conciliacao" if tipo == "mapeamento" else tipo) in etapas}}
 
     def _conferir_regras(self, job: Any) -> None:
         """Uma regra escolhida e excluída depois não pode ser ignorada em silêncio."""
@@ -625,7 +651,7 @@ def _etapas_pedidas(pedidas: Any, job: dict[str, Any]) -> str:
 
 def _publico(job: dict[str, Any]) -> dict[str, Any]:
     """O job como a API devolve: as etapas em lista e sem o que é interno."""
-    internos = {"fotografia", "bases_a", "bases_b"}
+    internos = {"fotografia", "bases_a", "bases_b", "identificador"}
     return {**{k: v for k, v in job.items() if k not in internos},
             "etapas": _etapas_gravadas(job), "resumo": _resumo_gravado(job)}
 
