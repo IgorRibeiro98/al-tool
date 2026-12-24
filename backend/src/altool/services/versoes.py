@@ -3,6 +3,10 @@
 `bases.tabela_sqlite` aponta para a atual. Versão citada na fotografia de alguma conciliação é
 preservada; sem uso, é apagada.
 
+A trava dos dados (`DuckDBStore.use`) guarda também `tabela_sqlite`. Quem troca, apaga ou vai usar a
+tabela de uma base descobre qual é ela, age e anota nos metadados sem soltar a trava: no intervalo,
+outra janela a apagaria como sobra, ou apontaria a base de volta para a de antes.
+
 `bases.versao` é outra coisa: um número que só cresce, e muda junto com as colunas ou a tabela.
 """
 
@@ -82,8 +86,11 @@ def mudou(tx: sqlite3.Connection, base_id: int, tabela: str | None = None) -> No
     Vai na última transação da mudança, com a `tabela` que `alterar` deu. Quem leu antes dela, no
     meio, vê o número crescer e relê.
     """
-    tx.execute("UPDATE bases SET versao = versao + 1, tabela_sqlite = COALESCE(?, tabela_sqlite) "
-               "WHERE id = ?", (tabela, base_id))
+    if not tx.execute(
+            "UPDATE bases SET versao = versao + 1, tabela_sqlite = COALESCE(?, tabela_sqlite) "
+            "WHERE id = ?", (tabela, base_id)).rowcount:
+        # Desfaz a transação: não sobram colunas de uma base que não existe.
+        raise ValueError("A base foi excluída.")
 
 
 def limpar(store: MetadataStore, data: DuckDBStore, base_id: int) -> list[str]:

@@ -198,12 +198,13 @@ class MaintenanceService:
         Preserva configurações, chaves e subtipos, como na v1.
         """
         storage = self.cleanup_storage()
-        dropped_results = self._drop_tables(_RESULT_PREFIXES)
-        dropped_tables = self._drop_tables(("base_",))
-        with self._store.tx() as con:
-            deleted = {
-                table: con.execute(f"DELETE FROM {table}").rowcount for table in _DATA_TABLES
-            }
+        with self._data.use():  # uma leitura no intervalo deixaria no disco a tabela de uma base apagada
+            dropped_results = self._drop_tables(_RESULT_PREFIXES)
+            dropped_tables = self._drop_tables(("base_",))
+            with self._store.tx() as con:
+                deleted = {
+                    table: con.execute(f"DELETE FROM {table}").rowcount for table in _DATA_TABLES
+                }
         return {
             "deletedUploads": storage["deletedUploads"],
             "deletedIngests": storage["deletedIngests"],

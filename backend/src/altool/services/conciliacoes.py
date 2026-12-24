@@ -148,25 +148,26 @@ class ConciliacaoService:
     def process(self, job: Any) -> None:
         job_id = int(job["id"])
         self._conferir_regras(job)
-        bases = self._fotos.bases(job)
-        previa = self._fotos.montar(job, bases)
-        self._conferir_colunas(job, previa, bases)
-        # Antes da fotografia definitiva, para que ABS e Inverter façam parte dela.
-        for lado, valor in (("base_a", previa["valor_a"]), ("base_b", previa["valor_b"])):
-            for base in bases[lado]:
-                colunas_valor.garantir(self._store, self._data, base["id"], valor)
-        bases = self._fotos.bases(job)
-        foto = self._fotos.montar(job, bases)
-        avisos = [*verificacao.aviso_mapeamento(foto.pop("mapeamentos_ignorados")),
-                  *verificacao.aviso_inversao_dupla(foto),
-                  *verificacao.avisos_de_varias_bases(foto, bases)]
-        with self._store.tx() as con:
-            con.execute(f"UPDATE {TABLE} SET fotografia=? WHERE id=?",
-                        (json.dumps(foto, ensure_ascii=False), job_id))
-
-        a, b, e, c = foto["base_a"], foto["base_b"], foto["estorno"], foto["cancelamento"]
         result_table = f"conciliacao_result_{job_id}"
+        # A trava começa antes de ver quais são as tabelas: outra janela pode trocá-las ou apagá-las.
         with self._data.use() as con:
+            bases = self._fotos.bases(job)
+            previa = self._fotos.montar(job, bases)
+            self._conferir_colunas(job, previa, bases)
+            # Antes da fotografia definitiva, para que ABS e Inverter façam parte dela.
+            for lado, valor in (("base_a", previa["valor_a"]), ("base_b", previa["valor_b"])):
+                for base in bases[lado]:
+                    colunas_valor.garantir(self._store, self._data, base["id"], valor)
+            bases = self._fotos.bases(job)
+            foto = self._fotos.montar(job, bases)
+            avisos = [*verificacao.aviso_mapeamento(foto.pop("mapeamentos_ignorados")),
+                      *verificacao.aviso_inversao_dupla(foto),
+                      *verificacao.avisos_de_varias_bases(foto, bases)]
+            with self._store.tx() as tx:
+                tx.execute(f"UPDATE {TABLE} SET fotografia=? WHERE id=?",
+                           (json.dumps(foto, ensure_ascii=False), job_id))
+
+            a, b, e, c = foto["base_a"], foto["base_b"], foto["estorno"], foto["cancelamento"]
             for lado in fotografia.LADOS:
                 if len(bases[lado]) > 1:
                     valores = {x["nome"] for x in foto[lado]["colunas"] if x["monetaria"]} | {

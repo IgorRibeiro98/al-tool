@@ -201,7 +201,15 @@ class BasesService:
         return enqueue_ingest(self._store, base_id, automatica=automatica, reler=reler)
 
     def process_ingest(self, base_id: int) -> None:
-        """Processador do job: ingere o arquivo no DuckDB e popula base_columns."""
+        """Processador do job: ingere o arquivo no DuckDB e popula base_columns.
+
+        Uma trava só, do cadastro ao último aviso: quem pediu algo sobre esta base durante a leitura
+        espera, e age já sobre o arquivo novo.
+        """
+        with self._data.use() as con:
+            self._ler(con, base_id)
+
+    def _ler(self, con: duckdb.DuckDBPyConnection, base_id: int) -> None:
         base = self._store.query_one("SELECT * FROM bases WHERE id = ?", (base_id,))
         if base is None:
             raise ValueError(f"base {base_id} não encontrada")
@@ -213,23 +221,22 @@ class BasesService:
             start_col=int(base["header_coluna_inicial"] or 1),
         )
         # Tabela nova a cada importação: a anterior pode ser de uma conciliação já feita.
-        with self._data.use() as con:
-            table = versoes.proxima_tabela(con, base_id)
-            lido = ingest(con, path, table, spec)
-        with self._store.tx() as con:
-            con.execute("DELETE FROM base_columns WHERE base_id = ?", (base_id,))
+        table = versoes.proxima_tabela(con, base_id)
+        lido = ingest(con, path, table, spec)
+        with self._store.tx() as tx:
+            tx.execute("DELETE FROM base_columns WHERE base_id = ?", (base_id,))
             for idx, (excel, sqlite_name) in enumerate(lido.colunas):
-                con.execute(
+                tx.execute(
                     "INSERT INTO base_columns (base_id, col_index, excel_name, sqlite_name, "
                     "is_monetary) VALUES (?,?,?,?,0)",
                     (base_id, idx, excel, sqlite_name),
                 )
-            con.execute(
+            tx.execute(
                 "UPDATE bases SET tabela_sqlite=?, linhas=?, coluna_valor=NULL, "
                 "conversion_status='READY', updated_at=datetime('now') WHERE id=?",
                 (table, lido.linhas, base_id),
             )
-            versoes.mudou(con, base_id)
+            versoes.mudou(tx, base_id)
         versoes.limpar(self._store, self._data, base_id)
         avisos = _avisos_da_leitura(lido)
         # Reimportação mantém a escolha; base nova herda a do modelo de referência.

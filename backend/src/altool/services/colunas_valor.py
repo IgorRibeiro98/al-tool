@@ -262,18 +262,18 @@ def sugerir(store: MetadataStore, data: DuckDBStore, base_id: int) -> list[str]:
 
     Alíquota, peso e quantidade também passam: serve para sugerir, não para decidir.
     """
-    tabela = _tabela(store, base_id)
-    listadas = _listadas(store, base_id)
-    cols = [n for n in listadas if _fonte(n, listadas) == n]
-    if not cols:
-        return []
-    partes = []
-    for c in cols:
-        ref = f't."{c}"'
-        n = valor_sql(ref)
-        partes.append(f"count(*) FILTER (NOT {vazio_sql(ref)}), count({n}), "
-                      f"COALESCE(bool_or({n} <> trunc({n})), false)")
     with data.use() as con:
+        tabela = _tabela(store, base_id)
+        listadas = _listadas(store, base_id)
+        cols = [n for n in listadas if _fonte(n, listadas) == n]
+        if not cols:
+            return []
+        partes = []
+        for c in cols:
+            ref = f't."{c}"'
+            n = valor_sql(ref)
+            partes.append(f"count(*) FILTER (NOT {vazio_sql(ref)}), count({n}), "
+                          f"COALESCE(bool_or({n} <> trunc({n})), false)")
         total = con.execute(f'SELECT count(*) FROM "{tabela}"').fetchone()[0]  # type: ignore[index]
         passo = max(1, total // _AMOSTRA)
         r = con.execute(f'SELECT {", ".join(partes)} FROM (SELECT * FROM "{tabela}" '

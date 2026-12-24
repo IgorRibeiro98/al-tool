@@ -99,8 +99,6 @@ class AtribuicaoService:
     def process(self, run: Any) -> None:
         run_id = int(run["id"])
         origem_id, destino_id = run["base_origem_id"], run["base_destino_id"]
-        origem_table = self._base_table(origem_id)
-        destino_table = self._base_table(destino_id)
         origem_tipo = self._base_tipo(origem_id)
         destino_tipo = self._base_tipo(destino_id)
 
@@ -126,6 +124,8 @@ class AtribuicaoService:
         config = AtribuicaoConfig(keys=keys, selected_columns=selected, mode=run["mode_write"])
         result_table = f"atribuicao_result_{run_id}"
         with self._data.use() as con:
+            # Só com a trava: enquanto se espera por ela, a base pode passar a ter outra tabela.
+            origem_table, destino_table = self._base_table(origem_id), self._base_table(destino_id)
             feito = atribuir(con, config, table_origem=origem_table,
                              table_destino=destino_table, result=result_table)
             try:
