@@ -383,7 +383,8 @@ def test_o_que_ja_foi_feito_continua_abrindo(tmp_path) -> None:  # type: ignore[
         for contagens in (detalhe["metrics"]["byStatus"], detalhe["metrics"]["byGroup"]):
             contagens.sort(key=str)  # no empate o banco não fixa a ordem
         # O nome da regra some porque ela foi excluída, não por causa do par.
-        out["detalhe"] = {**detalhe, "job": {**detalhe["job"], "config_conciliacao_nome": None}}
+        out["detalhe"] = {**detalhe, "job": {**detalhe["job"], "config_conciliacao_nome": None,
+                                             "updated_at": None}}  # exportar de novo o muda
         out["export"] = c.exportar(job)
         assert atrib.export(run)[1]["status"] == "ready"
         assert client.get(f"/api/atribuicoes/runs/{run}/download-xlsx").status_code == 200
