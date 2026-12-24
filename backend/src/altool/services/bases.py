@@ -11,6 +11,7 @@ import logging
 import math
 import os
 import sqlite3
+from collections import defaultdict
 from math import ceil
 from pathlib import Path
 from typing import Any, Callable
@@ -86,18 +87,52 @@ def _numeros(
     return out
 
 
+def _por_titulo(tx: sqlite3.Connection, base_id: int) -> dict[tuple[str, str], list[sqlite3.Row]]:
+    """As colunas da planilha, na ordem dela, pelo título. Sem título, cada uma fica sozinha."""
+    grupos: dict[tuple[str, str], list[sqlite3.Row]] = defaultdict(list)
+    for c in tx.execute(
+        "SELECT id, excel_name, sqlite_name, is_monetary FROM base_columns "
+        "WHERE base_id=? AND derivada IS NULL ORDER BY col_index", (base_id,)):
+        titulo = str(c["excel_name"] or "").strip().casefold()
+        grupos[titulo, "" if titulo else c["sqlite_name"]].append(c)
+    return grupos
+
+
+def _dinheiro_pelo_titulo(tx: sqlite3.Connection, de: int, para: int) -> list[int]:
+    """As colunas de `para` que em `de` são dinheiro.
+
+    Título repetido as mesmas vezes: a primeira com a primeira. Em número diferente não dá para saber
+    qual é qual, e só vale o que vale para todas de lá. Marca na coluna errada muda a conciliação.
+    """
+    la = _por_titulo(tx, de)
+    ids: list[int] = []
+    for chave, aqui in _por_titulo(tx, para).items():
+        marcas = [bool(c["is_monetary"]) for c in la.get(chave, [])]
+        if len(marcas) != len(aqui):
+            marcas = [bool(marcas) and all(marcas)] * len(aqui)
+        ids += [c["id"] for c, dinheiro in zip(aqui, marcas) if dinheiro]
+    return ids
+
+
+def _dinheiro_pelo_nome_interno(tx: sqlite3.Connection, de: int, para: int) -> list[int]:
+    return [r["id"] for r in tx.execute(
+        "SELECT id FROM base_columns WHERE base_id=? AND derivada IS NULL AND sqlite_name IN "
+        "(SELECT sqlite_name FROM base_columns WHERE base_id=? AND is_monetary=1 "
+        "AND derivada IS NULL)", (para, de))]
+
+
 def _copiar_dinheiro(
     tx: sqlite3.Connection, de: int, para: int, *, por: str = "excel_name", todas: bool = False
 ) -> int:
     """Marca em `para` as colunas que são dinheiro em `de`. Devolve quantas mudaram.
 
-    Título repetido marca todas as que o têm. As do app ficam fora dos dois lados: seguem a coluna
-    de valor, e um "ABS" que veio da planilha não é o dele. `todas` conta também as já marcadas.
+    As do app ficam fora dos dois lados: seguem a coluna de valor, e um "ABS" que veio da planilha
+    não é o dele. `todas` conta também as já marcadas.
     """
-    return tx.execute(
-        "UPDATE base_columns SET is_monetary=1 WHERE base_id=? AND derivada IS NULL "
-        f"{'' if todas else 'AND is_monetary=0 '}AND {por} IN (SELECT {por} FROM base_columns "
-        "WHERE base_id=? AND is_monetary=1 AND derivada IS NULL)", (para, de)).rowcount
+    achar = _dinheiro_pelo_titulo if por == "excel_name" else _dinheiro_pelo_nome_interno
+    return tx.executemany(
+        f"UPDATE base_columns SET is_monetary=1 WHERE id=?{'' if todas else ' AND is_monetary=0'}",
+        [(i,) for i in achar(tx, de, para)]).rowcount
 
 
 class BasesService:

@@ -1129,7 +1129,7 @@ it("lista as bases lidas do mesmo tipo e subtipo, e usa o formato da escolhida",
     const painel = await abrirFormato(usuario);
     expect(within(painel).getAllByRole("radio")).toHaveLength(1);
     expect(within(painel).getByRole("radio", { name: "Modelo" })).toHaveAccessibleDescription("10/2025");
-    expect(painel).toHaveTextContent("As colunas de mesmo nome que são dinheiro lá passam a ser dinheiro aqui.");
+    expect(painel).toHaveTextContent("As colunas que são dinheiro lá passam a ser dinheiro aqui, pelo nome ou, sem nome, pelo lugar na planilha. Se um nome se repete e não dá para saber qual é qual, nenhuma delas muda.");
     await usuario.click(within(painel).getByRole("radio", { name: "Modelo" }));
     await usuario.dblClick(within(painel).getByRole("button", { name: "Usar formato" }));
     expect(await within(painel).findByText("2 colunas passaram a ser dinheiro.")).toBeInTheDocument();

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
 import { useBasesQuery } from "@/hooks/useBases";
@@ -6,6 +7,7 @@ import { useSoltoFora } from "@/hooks/useSoltoFora";
 import { pegarArquivos } from "@/lib/arquivosPendentes";
 import { LADOS, TIPO_DO_LADO, type Lado } from "@/lib/bases";
 import { ArquivoParaImportar } from "./ArquivoParaImportar";
+import { ilegiveis } from "./ilegiveis";
 import { doLado, importacao, NOME_DO_LADO, outroLado, VAZIA } from "./importacao";
 import { LadoDaImportacao } from "./LadoDaImportacao";
 import { idDoItem, problemasDe, temProblema, type Escrito } from "./paraImportar";
@@ -58,10 +60,23 @@ export default function ImportarBases() {
         if (soltos) agir({ tipo: "soltar", lado: ladoDoTipo(soltos.lado)!, arquivos: soltos.arquivos, pedido });
     }, [pedido]);
 
+    const chegando = useRef<Promise<void> | null>(null);
     const soltar = (lado: Lado, arquivos: File[]) => {
-        agir({ tipo: "soltar", lado, arquivos, pedido });
-        // O primeiro por último: se não couberem todos, é ele que fica à vista.
-        depois(() => [proximo + arquivos.length - 1, proximo].forEach((id) => document.getElementById(idDoItem(id))?.scrollIntoView({ block: "nearest" })));
+        const receber = (perdidos: File[]) => {
+            agir({ tipo: "soltar", lado, arquivos, pedido, ilegiveis: perdidos });
+            const trocados = itens.filter((i) => perdidos.includes(i.arquivo)).map((i) => i.id);
+            // O primeiro por último: se não couberem todos, é ele que fica à vista.
+            depois(() =>
+                [proximo + arquivos.length - 1, proximo, ...trocados].forEach((id) => document.getElementById(idDoItem(id))?.scrollIntoView({ block: "nearest" })),
+            );
+        };
+        const deMesmoNome = doLado(itens, lado).filter((i) => arquivos.some((a) => a.name === i.arquivo.name));
+        if (deMesmoNome.length === 0) return receber([]);
+        const chegada = Promise.all([ilegiveis(deMesmoNome.map((i) => i.arquivo)), chegando.current]).then(([perdidos]) => {
+            if (chegando.current === chegada) chegando.current = null;
+            flushSync(() => receber(perdidos)); // quem espera por eles precisa da tela já com eles
+        });
+        chegando.current = chegada;
     };
 
     // Estáveis, para o `memo` de cada arquivo valer.
@@ -86,6 +101,8 @@ export default function ImportarBases() {
     const importar = (e: FormEvent) => {
         e.preventDefault();
         if (enviando) return;
+        // Os que acabaram de ser soltos vão junto.
+        if (chegando.current) return void chegando.current.then(() => formulario.current?.requestSubmit());
         if (itens.length === 0) return areas.current[ladoPedido ?? "a"]?.focus();
         agir({ tipo: "conferir", bases });
         if (incompletos > 0) return depois(() => formulario.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());

@@ -65,8 +65,8 @@ export function MaisOpcoes({ item, problemas, aoEscrever }: MaisOpcoesProps) {
                     // As duas primeiras vão nos campos abaixo; o resto, a leitura copia (`BasesService._ler`).
                     recado={
                         referencia && !referencia.coluna_valor
-                            ? "Copia a linha do cabeçalho, a coluna inicial e quais colunas são dinheiro, pelo nome delas. Essa base não tem coluna de valor."
-                            : "Copia a linha do cabeçalho, a coluna inicial, a coluna de valor e quais colunas são dinheiro, pelo nome delas."
+                            ? "Copia a linha do cabeçalho, a coluna inicial e quais colunas são dinheiro, pelo nome delas ou, sem nome, pelo lugar. Essa base não tem coluna de valor."
+                            : "Copia a linha do cabeçalho, a coluna inicial, a coluna de valor e quais colunas são dinheiro, pelo nome delas ou, sem nome, pelo lugar."
                     }
                     erro={problemas.referencia}
                     falha={

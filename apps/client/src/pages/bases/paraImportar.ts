@@ -17,6 +17,8 @@ export type ParaImportar = {
     referencia?: number;
     linha: string;
     coluna: string;
+    /** O que a referência trocou nesses dois, para devolver quando ela sair. O que a pessoa escreve por cima fica. */
+    antesDaReferencia?: Partial<Record<"linha" | "coluna", string>>;
     /** "Mais opções" está à vista. */
     aberto: boolean;
     /** Já passou por uma tentativa de enviar: a partir daí, o que falta nele aparece. */

@@ -111,6 +111,12 @@ const OUTRO = `(?:[0-9]{1,2}[-_./ ]?${ANO}|${ANO}[-_./ ]?[0-9]{1,2})`;
 const LIGADO_ANTES = new RegExp(`${OUTRO}${LIGACAO}$`, "i");
 const LIGADO_DEPOIS = new RegExp(`^${LIGACAO}${OUTRO}`, "i");
 
+/** O outro mês do intervalo de que `p` faz parte: 10, em "10 e 11-2025". */
+function mesLigado(p: ReturnType<typeof mesesNoNome>[number]): number | null {
+    const outro = Number((p.anoPrimeiro ? MES_DEPOIS.exec(p.depois) : MES_ANTES.exec(p.antes))?.[1]);
+    return outro >= 1 && outro <= 12 ? outro : null;
+}
+
 /** O período que o nome do arquivo diz, como "12/2025". Na dúvida, "": sugestão errada é pior que nenhuma. */
 export function periodoDoNome(arquivo: string): string {
     const achados = new Set<string>();
@@ -125,12 +131,18 @@ export function periodoDoNome(arquivo: string): string {
             if (ligado || (!p.anoPrimeiro && /[-/]/.test(p.separador))) soltos.push(`0${p.mes}/${p.ano}`);
             continue;
         }
-        const vizinho = p.anoPrimeiro ? MES_DEPOIS.exec(p.depois) : MES_ANTES.exec(p.antes);
-        const outro = Number(vizinho?.[1]);
-        if (outro >= 1 && outro <= 12 && outro !== Number(p.mes)) return "";
+        if ((mesLigado(p) ?? Number(p.mes)) !== Number(p.mes)) return "";
         achados.add(`${p.mes}/${p.ano}`);
     }
     return achados.size && new Set([...achados, ...soltos]).size === 1 ? [...achados][0] : "";
+}
+
+/** O nome cita algum mês e ano que não é `periodo`. Vale também o que não basta para sugerir: aqui só se pede para conferir. */
+export function citaOutroPeriodo(arquivo: string, periodo: string): boolean {
+    const chave = chaveDoPeriodo(periodo);
+    return mesesNoNome(arquivo.normalize("NFC")).some(
+        (p) => !p.data && [Number(p.mes), mesLigado(p)].some((mes) => mes !== null && chaveDoPeriodo(`${mes}/${p.ano}`) !== chave),
+    );
 }
 
 // O traço de "10-11/2025". Em "Filial 3 - 12/2025", o 3 é número de outra coisa.

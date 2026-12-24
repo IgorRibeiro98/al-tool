@@ -2,7 +2,7 @@ import { ChevronRight, FileSpreadsheet, X } from "lucide-react";
 import { memo, useId, useRef } from "react";
 import { ELO } from "@/components/razonete/estilo";
 import type { Lado } from "@/lib/bases";
-import { chaveDoPeriodo, periodoDoNome } from "@/lib/periodo";
+import { chaveDoPeriodo, citaOutroPeriodo, periodoDoNome } from "@/lib/periodo";
 import { cn } from "@/lib/utils";
 import { Campo } from "./Campo";
 import { CampoPeriodo } from "./CampoPeriodo";
@@ -32,6 +32,8 @@ export const ArquivoParaImportar = memo(function ArquivoParaImportar({ item, bas
 
     const doNome = periodoDoNome(name);
     const nomeDizOutro = !!pedido && !!doNome && item.periodo === pedido && chaveDoPeriodo(doNome) !== chaveDoPeriodo(pedido);
+    // Se não é da pessoa nem do nome, o período veio do endereço.
+    const nomeCitaOutro = !item.periodoEscrito && !!item.periodo && !doNome && citaOutroPeriodo(name, item.periodo);
 
     return (
         <div
@@ -74,7 +76,7 @@ export const ArquivoParaImportar = memo(function ArquivoParaImportar({ item, bas
                     aoMudar={(periodo) => escrever({ periodo })}
                     erro={problemas.periodo}
                 >
-                    {nomeDizOutro && (
+                    {nomeDizOutro ? (
                         <p>
                             O nome do arquivo diz {doNome}.{" "}
                             <button
@@ -88,6 +90,8 @@ export const ArquivoParaImportar = memo(function ArquivoParaImportar({ item, bas
                                 Usar {doNome}
                             </button>
                         </p>
+                    ) : (
+                        nomeCitaOutro && <p>O nome do arquivo cita outro período. Confira.</p>
                     )}
                 </CampoPeriodo>
             </div>

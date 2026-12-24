@@ -189,16 +189,101 @@ def test_a_base_nova_recebe_as_marcas_de_dinheiro_da_referencia(c: Cenario) -> N
                                  "abs_valor": 1, "inverter_a_valor": 1}
 
 
-def test_as_marcas_vao_pelo_titulo_a_todas_que_o_tem(c: Cenario) -> None:
-    """Pelo nome interno, "ICMS" repetido marcaria só a primeira, e "Icms" iria por engano."""
-    fev = c.base("CONTABIL", [["ICMS", "Nota", "ICMS", "Desconto (R$)"], [2, 1, 2, 3]],
-                 reference_base_id=_modelo(c))
-    assert _dinheiro(c, fev) == {"icms": 1, "nota": 0, "icms_2": 1, "desconto__r__": 0}
-    mar = c.base("CONTABIL", [["Icms", "Nota"], [2, 1]], reference_base_id=_modelo(c))
-    assert _dinheiro(c, mar) == {"icms": 0, "nota": 0}
+def _copiar(c: Cenario, como: str, modelo: int, linhas: list[list]) -> dict[str, int]:
+    """As marcas de uma base nova com `linhas`, vindas de `modelo` por um dos dois caminhos."""
+    if como == "na leitura":
+        nova = c.base("CONTABIL", linhas, ext="csv", reference_base_id=modelo)
+    else:
+        nova = c.base("CONTABIL", linhas, ext="csv")
+        c.bases.reuse_monetary(modelo, {"targetBaseIds": [nova], "matchBy": "excel_name"})
+    return _dinheiro(c, nova)
 
 
-@pytest.mark.parametrize("como", ["na leitura", "na tela da base"])
+DOIS_CAMINHOS = pytest.mark.parametrize("como", ["na leitura", "na tela da base"])
+
+
+@DOIS_CAMINHOS
+@pytest.mark.parametrize("cabecalho", [
+    ["Data", "", "Valor", "", "Saldo"],
+    ["Valor", "Nota", "Valor", "valor "],
+    ["", "Valor", "", "Valor", "Col 2"],
+], ids=["sem título", "título repetido", "os dois"])
+def test_o_mesmo_arquivo_fica_com_as_mesmas_marcas(c: Cenario, como: str, cabecalho: list[str]) -> None:
+    """Qualquer que seja o conjunto marcado: nenhuma se perde e nenhuma vai parar em outra coluna."""
+    linhas = [cabecalho, list(range(1, len(cabecalho) + 1))]
+    modelo, nova = c.base("CONTABIL", linhas, ext="csv"), c.base("CONTABIL", linhas, ext="csv")
+    c.bases.patch_base(nova, {"reference_base_id": modelo})
+    nomes = list(_dinheiro(c, modelo))
+
+    def marcar(base_id: int, quais: set[str]) -> None:
+        for col in c.bases.get_columns(base_id):
+            c.bases.patch_column(base_id, col["id"], col["sqlite_name"] in quais)
+
+    for n in range(2 ** len(nomes)):
+        quais = {nome for i, nome in enumerate(nomes) if n >> i & 1}
+        marcar(modelo, quais)
+        if como == "na leitura":
+            c.ingerir(nova)
+        else:
+            marcar(nova, set())
+            c.bases.reuse_monetary(modelo, {"targetBaseIds": [nova], "matchBy": "excel_name"})
+        assert {nome for nome, marca in _dinheiro(c, nova).items() if marca} == quais
+
+
+@DOIS_CAMINHOS
+def test_coluna_sem_titulo_so_vale_no_mesmo_lugar(c: Cenario, como: str) -> None:
+    jan = c.base("CONTABIL", [["Nota", "", "Valor", "", "Fim"], [1, 2, 3, 4, 5]])
+    c.marcar_monetaria(jan, "col_3")
+    # Aqui a quarta tem título, ainda que ele seja o nome interno da de lá.
+    assert _copiar(c, como, jan, [["Nota", "", "Valor", "col_3", "Fim"], [1, 2, 3, 4, 5]]) == {
+        "nota": 0, "col_1": 0, "valor": 0, "col_3": 0, "fim": 0}
+    # Duas sem título, como lá, mas em outros lugares.
+    assert _copiar(c, como, jan, [["", "Nota", "", "Valor"], [1, 2, 3, 4]]) == {
+        "col_0": 0, "nota": 0, "col_2": 0, "valor": 0}
+    assert _copiar(c, como, jan, [["Nota", " ", "Conta", " ", "Fim"], [1, 2, 3, 4, 5]]) == {
+        "nota": 0, "col_1": 0, "conta": 0, "col_3": 1, "fim": 0}
+
+
+@DOIS_CAMINHOS
+def test_titulo_repetido_vale_pela_ordem_ou_por_todas(c: Cenario, como: str) -> None:
+    jan = c.base("CONTABIL", [["Documento", "Documento", "ICMS", "ICMS", "Base"], [1, 2, 3, 4, 5]])
+    c.marcar_monetaria(jan, "documento_2", "icms", "icms_2", "base")
+    # As mesmas vezes: a segunda com a segunda, onde quer que esteja.
+    assert _copiar(c, como, jan, [["Documento", "X", "Documento"], [1, 2, 3]]) == {
+        "documento": 0, "x": 0, "documento_2": 1}
+    # Vezes diferentes: não dá para saber qual é qual, e só passa o que vale para todas de lá.
+    assert _copiar(c, como, jan, [["Documento", "ICMS", "Base", "Base"], [1, 2, 3, 4]]) == {
+        "documento": 0, "icms": 1, "base": 1, "base_2": 1}
+
+
+@DOIS_CAMINHOS
+def test_espaco_nas_pontas_e_maiusculas_nao_mudam_o_titulo(c: Cenario, como: str) -> None:
+    jan = c.base("CONTABIL", [["Nota", "ICMS ", "RETENÇÃO", "Líquido"], [1, 2, 3, 4]])
+    c.marcar_monetaria(jan, *_dinheiro(c, jan))
+    # O acento conta.
+    assert list(_copiar(c, como, jan, [["Icms", "\u00a0retenção", "Liquido"], [1, 2, 3]]).values()) == [1, 1, 0]
+
+
+@pytest.mark.parametrize("cabecalho, marcada, chave", [
+    (["Data", "Nota", "", "Histórico", "Retenções", "", "Valor"], "col_5", "col_2"),
+    (["Data", "Nota", "Documento", "Histórico", "Retenções", "Documento", "Valor"], "documento_2", "documento"),
+], ids=["sem título", "título repetido"])
+def test_a_referencia_nao_muda_a_conciliacao(  # type: ignore[no-untyped-def]
+        c: Cenario, cabecalho: list[str], marcada: str, chave: str) -> None:
+    """A chave que virasse dinheiro leria a nota em branco como 0, e juntaria as que não têm nota."""
+    linhas = [cabecalho, ["01/12", "a", "", "h", 0, 1, 15], ["02/12", "b", "", "h", 0, 2, 40],
+              ["03/12", "c", "77", "h", 0, 3, 9]]
+    jan = c.base("CONTABIL", linhas)
+    c.marcar_monetaria(jan, marcada)
+    fiscal = c.base("FISCAL", [["Nota", "Valor"], ["", 55], ["77", 9]])
+    situacoes = [
+        c.situacao(c.conciliar(a, fiscal, chaves=[([chave], ["nota"])], valor=("valor", "valor")))
+        for a in (c.base("CONTABIL", linhas), c.base("CONTABIL", linhas, reference_base_id=jan))]
+    sem_nota, achada = ("03_Não Encontrado", "Sem chave"), ("01_Conciliado", "Conciliado")
+    assert situacoes == [{"A": [sem_nota, sem_nota, achada], "B": [sem_nota, achada]}] * 2
+
+
+@DOIS_CAMINHOS
 def test_as_colunas_do_app_nao_marcam_as_da_planilha(c: Cenario, como: str) -> None:
     """O "ABS" da referência é do app; o da planilha nova é outra coisa, que só tem o mesmo título."""
     jan = _modelo(c)

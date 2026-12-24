@@ -78,7 +78,10 @@ export function PainelFormato({ base, aberto, aoFechar }: { base: Base; aberto: 
             }
         >
             {servem.length > 0 ? (
-                <p className="mb-3 leading-5">As colunas de mesmo nome que são dinheiro lá passam a ser dinheiro aqui.</p>
+                <p className="mb-3 leading-5">
+                    As colunas que são dinheiro lá passam a ser dinheiro aqui, pelo nome ou, sem nome, pelo lugar na planilha. Se um nome se repete e não dá
+                    para saber qual é qual, nenhuma delas muda.
+                </p>
             ) : (
                 <p className="mb-3 leading-5">
                     Nenhuma outra {BASE_DO_LADO[ladoDaBase(base)]}

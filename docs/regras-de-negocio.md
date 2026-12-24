@@ -126,9 +126,15 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
 - A planilha enviada fica guardada, porque é dela que se lê de novo. Sai com a base excluída, ou na
   limpeza de arquivos da manutenção.
 - **Colunas monetárias:** com base de referência (`reference_base_id`), já entram na lista como
-  monetárias as colunas com o mesmo título de uma monetária de lá. Título repetido marca todas as que
-  o têm. As que o app cria (`ABS` e `Inverter`) não contam, de nenhum dos lados: vêm da coluna de
-  valor (1.6.1).
+  monetárias as colunas que são monetárias lá. A mesma regra vale para "Usar formato de outra base",
+  na tela da base. Na dúvida, a coluna fica sem a marca: uma chave marcada por engano leria o vazio
+  como zero, e a conciliação mudaria sem aviso.
+  - **Com título:** o mesmo título, sem contar espaços nas pontas nem maiúsculas. Acento conta.
+  - **Título repetido:** se as duas bases o têm o mesmo número de vezes, a primeira vale para a
+    primeira, a segunda para a segunda. Se não, só marca quando todas as de lá são monetárias.
+  - **Sem título:** só a do mesmo lugar na planilha (`col_5`), e se lá ela também não tem título.
+  - As que o app cria (`ABS` e `Inverter`) não contam, de nenhum dos lados: vêm da coluna de valor
+    (1.6.1).
 - **Ler de novo** refaz as marcas: valem as da referência e a da coluna de valor, e as feitas à mão
   se perdem. O mesmo vale sem referência, ou se ela foi excluída: aí só fica a da coluna de valor.
 

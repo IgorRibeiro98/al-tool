@@ -238,6 +238,28 @@ it("o nome diz outro período: fica o do endereço, e um botão usa o do nome", 
     expect(screen.queryByText(/O nome do arquivo diz/)).not.toBeInTheDocument();
 });
 
+it("o nome cita outro período, sem deixar claro qual: a tela pede para conferir, até a pessoa mexer no campo", async () => {
+    const { usuario } = montar("?lado=CONTABIL&periodo=12/2025");
+    const [umDigito, dois] = ["razao 1-2025.xlsx", "razao_122025_012026.xlsx"];
+    const semDuvida = ["razao.xlsx", "razao 12-2025.xlsx", "razao 20-11-2025.xlsx", "conta 3.2025 12-2025.xlsx"];
+    soltar(contabil(), ...[umDigito, dois, ...semDuvida].map((nome) => planilha(nome)));
+    const CITA = "O nome do arquivo cita outro período. Confira.";
+    for (const nome of [umDigito, dois]) {
+        expect(campo(nome, "Período")).toHaveValue("12/2025");
+        expect(campo(nome, "Período")).toHaveAccessibleDescription(CITA);
+        expect(within(arquivo(nome)).queryByRole("button", { name: /^Usar/ })).not.toBeInTheDocument();
+    }
+    for (const nome of semDuvida) expect(campo(nome, "Período")).not.toHaveAccessibleDescription();
+    // Quem conferiu e deixou como estava já respondeu.
+    await usuario.type(campo(umDigito, "Período"), "{Backspace}5");
+    expect(campo(umDigito, "Período")).toHaveValue("12/2025");
+    expect(campo(umDigito, "Período")).not.toHaveAccessibleDescription();
+    // No outro lado, o período ainda é o do endereço.
+    await usuario.click(within(arquivo(dois)).getByRole("button", { name: "Passar para Fiscal" }));
+    expect(campo(dois, "Período")).toHaveValue("12/2025");
+    expect(campo(dois, "Período")).toHaveAccessibleDescription(CITA);
+});
+
 it("período que não é mês e ano não impede, mas a tela diz o que acontece", async () => {
     const { usuario } = montar();
     soltar(contabil(), planilha("razao.xlsx"));
@@ -321,11 +343,11 @@ it("a base de referência preenche o cabeçalho e diz tudo o que vai copiar", as
     expect(campo("razao_122025.xlsx", "Coluna inicial")).toHaveValue("AB");
     const referencia = screen.getByRole("combobox", { name: "Copiar formato de" });
     expect(referencia).toHaveAccessibleDescription(
-        "Copia a linha do cabeçalho, a coluna inicial, a coluna de valor e quais colunas são dinheiro, pelo nome delas.",
+        "Copia a linha do cabeçalho, a coluna inicial, a coluna de valor e quais colunas são dinheiro, pelo nome delas ou, sem nome, pelo lugar.",
     );
     await escolher(usuario, "razao_122025.xlsx", "Copiar formato de", "Balancete, 10/2025");
     expect(referencia).toHaveAccessibleDescription(
-        "Copia a linha do cabeçalho, a coluna inicial e quais colunas são dinheiro, pelo nome delas. Essa base não tem coluna de valor.",
+        "Copia a linha do cabeçalho, a coluna inicial e quais colunas são dinheiro, pelo nome delas ou, sem nome, pelo lugar. Essa base não tem coluna de valor.",
     );
     await escolher(usuario, "razao_122025.xlsx", "Copiar formato de", "Razão 223, 11/2025");
     await usuario.click(botao());
@@ -345,6 +367,43 @@ it("com subtipo, só servem de referência as do mesmo subtipo", async () => {
     await usuario.click(botao());
     await waitFor(() => expect(createBases).toHaveBeenCalled());
     expect(enviado()[0]).toMatchObject({ subtype: "Balancete", reference_base_id: "" });
+});
+
+it.each([
+    ["Nenhuma base", (usuario: Usuario) => escolher(usuario, "razao_122025.xlsx", "Copiar formato de", "Nenhuma base")],
+    ["outro subtipo", (usuario: Usuario) => escolher(usuario, "razao_122025.xlsx", "Subtipo", "Balancete")],
+    ["o outro lado", (usuario: Usuario) => usuario.click(botao("Passar para Fiscal"))],
+])("com %s, a linha e a coluna que vieram da referência voltam a ser as de antes", async (_, tirarReferencia) => {
+    const { usuario } = montar();
+    soltar(contabil(), planilha("razao_122025.xlsx"));
+    await abrirOpcoes(usuario, "razao_122025.xlsx");
+    const cabecalho = () => ["Linha do cabeçalho", "Coluna inicial"].map((c) => (campo("razao_122025.xlsx", c) as HTMLInputElement).value);
+    await usuario.type(campo("razao_122025.xlsx", "Linha do cabeçalho"), "2");
+    // Trocar de referência não guarda como "de antes" o que a primeira pôs.
+    await escolher(usuario, "razao_122025.xlsx", "Copiar formato de", "Balancete, 10/2025");
+    expect(cabecalho()).toEqual(["3", "B"]);
+    await escolher(usuario, "razao_122025.xlsx", "Copiar formato de", "Razão 223, 11/2025");
+    expect(cabecalho()).toEqual(["6", "AB"]);
+    await tirarReferencia(usuario);
+    expect(screen.getByRole("combobox", { name: "Copiar formato de" })).toHaveTextContent("Nenhuma base");
+    expect(cabecalho()).toEqual(["12", "A"]);
+});
+
+it("o que a pessoa escreveu por cima da referência fica quando ela sai", async () => {
+    const { usuario } = montar();
+    soltar(contabil(), planilha("razao_122025.xlsx"));
+    await abrirOpcoes(usuario, "razao_122025.xlsx");
+    await escolher(usuario, "razao_122025.xlsx", "Copiar formato de", "Razão 223, 11/2025");
+    const [linha, coluna] = ["Linha do cabeçalho", "Coluna inicial"].map((c) => campo("razao_122025.xlsx", c));
+    await usuario.type(linha, "0");
+    await escolher(usuario, "razao_122025.xlsx", "Copiar formato de", "Nenhuma base");
+    expect(linha).toHaveValue("60");
+    expect(coluna).toHaveValue("A");
+    // E é o que volta depois de outra referência.
+    await escolher(usuario, "razao_122025.xlsx", "Copiar formato de", "Balancete, 10/2025");
+    expect(linha).toHaveValue("3");
+    await escolher(usuario, "razao_122025.xlsx", "Copiar formato de", "Nenhuma base");
+    expect(linha).toHaveValue("60");
 });
 
 it("a base de referência excluída em outra janela não vai em silêncio", async () => {
@@ -441,8 +500,8 @@ it("passar para o outro lado leva o que foi digitado, menos a referência do lad
         periodo: "10/2025",
         subtype: "Razão",
         reference_base_id: "",
-        header_linha_inicial: "6",
-        header_coluna_inicial: "28",
+        header_linha_inicial: "1",
+        header_coluna_inicial: "1",
     });
 });
 
@@ -507,8 +566,8 @@ it("o mesmo arquivo entra uma vez em cada lado, e a tela diz", async () => {
     soltar(contabil(), planilha("razao_122025.xlsx"), planilha("razao_122025.xlsx"));
     expect(screen.getAllByRole("group", { name: "razao_122025.xlsx" })).toHaveLength(1);
     expect(within(contabil()).getByRole("alert")).toHaveTextContent("razao_122025.xlsx: já está aqui, e entra uma vez só.");
-    soltar(contabil(), planilha("razao_122025.xlsx", 2)); // outra versão dele
-    expect(within(contabil()).getAllByRole("group", { name: "razao_122025.xlsx" })).toHaveLength(2);
+    soltar(contabil(), planilha("razao_122025.xlsx", 2)); // outra versão, e a primeira ainda se deixa ler
+    await waitFor(() => expect(within(contabil()).getAllByRole("group", { name: "razao_122025.xlsx" })).toHaveLength(2));
     soltar(fiscal(), planilha("razao_122025.xlsx"));
     expect(within(fiscal()).queryByRole("alert")).not.toBeInTheDocument();
     // Passar para o lado em que ele já está também seria entrar duas vezes.
@@ -641,28 +700,87 @@ it("com dois arquivos do nome citado, a recusa fica junto do botão", async () =
     expect(aviso).toHaveTextContent("As bases não foram importadas");
 });
 
-it.each([
-    // Como o Chromium: no que mudou, qualquer pedaço falha; o apagado passa a ter tamanho 0, e só a leitura dele inteiro falha.
-    { caso: "mudou", tamanho: 1, falha: (blob: Blob, solto: File) => blob !== solto },
-    { caso: "foi apagado", tamanho: 0, falha: (blob: Blob, solto: File) => blob === solto },
-])("arquivo que $caso no disco depois de solto: a tela diz qual, e não culpa o app", async ({ tamanho, falha }) => {
-    vi.mocked(createBases).mockRejectedValueOnce(new Error("Network Error"));
-    const solto = planilha("razao_122025.xlsx");
+const MUDOU = "O arquivo mudou ou saiu do lugar depois de solto aqui. Solte-o de novo: o que você preencheu fica.";
+const NO_DISCO = ["mudou", "foi apagado"] as const;
+
+/** Como o Chromium: no que mudou, qualquer pedaço falha; o apagado passa a ter tamanho 0, e só a leitura dele inteiro falha. */
+function mexerNoDisco(solto: File, caso: (typeof NO_DISCO)[number]) {
     const pedaco = new Blob([]);
     solto.slice = () => pedaco;
+    Object.defineProperty(solto, "size", { value: caso === "mudou" ? 1 : 0 });
+    const falha = caso === "mudou" ? pedaco : solto;
     const leitura = vi.spyOn(FileReader.prototype, "readAsArrayBuffer").mockImplementation(function (this: FileReader, blob: Blob) {
-        const doSolto = blob === solto || blob === pedaco;
-        queueMicrotask(() => this.dispatchEvent(new ProgressEvent(doSolto && falha(blob, solto) ? "error" : "load")));
+        queueMicrotask(() => this.dispatchEvent(new ProgressEvent(blob === falha ? "error" : "load")));
     });
     onTestFinished(() => leitura.mockRestore());
+}
+
+it.each(NO_DISCO)("arquivo que %s no disco depois de solto: a tela diz qual, e soltá-lo de novo guarda o que foi preenchido", async (caso) => {
+    vi.mocked(createBases).mockRejectedValueOnce(new Error("Network Error"));
+    const solto = planilha("razao_122025.xlsx");
     const { usuario } = montar();
-    soltar(contabil(), solto);
-    soltar(fiscal(), planilha("livro_122025.xlsx"));
-    Object.defineProperty(solto, "size", { value: tamanho });
+    soltar(contabil(), solto, planilha("outro_122025.xlsx"));
+    soltar(fiscal(), planilha("razao_122025.xlsx"));
+    const daqui = () => within(contabil()).getByRole("group", { name: "razao_122025.xlsx" });
+    await usuario.type(within(daqui()).getByRole("textbox", { name: "Nome" }), " final");
+    await usuario.type(within(daqui()).getByRole("textbox", { name: "Período" }), "{Backspace}4");
+    await usuario.click(within(daqui()).getByRole("button", { name: "Mais opções" }));
+    await usuario.type(within(daqui()).getByRole("textbox", { name: "Linha do cabeçalho" }), "7");
+    mexerNoDisco(solto, caso);
     await usuario.click(botao());
     const aviso = await screen.findByRole("alert");
-    expect(arquivo("razao_122025.xlsx")).toContainElement(aviso);
-    expect(aviso).toHaveTextContent("O arquivo mudou ou saiu do lugar depois de solto aqui. Tire-o e solte de novo.");
+    expect(daqui()).toContainElement(aviso);
+    expect(aviso).toHaveTextContent(MUDOU);
+
+    const novo = planilha("razao_122025.xlsx"); // até com o mesmo tamanho e a mesma data
+    soltar(contabil(), novo);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(screen.getByText("3 arquivos prontos para importar.")).toBeInTheDocument();
+    await usuario.click(botao());
+    await waitFor(() => expect(createBases).toHaveBeenCalledTimes(2));
+    expect(enviado(1)[0]).toMatchObject({ nome: "razao_122025 final", periodo: "12/2024", header_linha_inicial: "17" });
+    expect(vi.mocked(createBases).mock.calls[1][0].getAll("arquivo")[0]).toBe(novo);
+});
+
+it("quem salva a planilha depois de soltar pode trocá-la antes de enviar, também pela escolha de arquivos", async () => {
+    const abriu = vi.spyOn(HTMLInputElement.prototype, "click");
+    onTestFinished(() => abriu.mockRestore());
+    const { usuario } = montar();
+    const solto = planilha("razao.xlsx");
+    soltar(contabil(), solto);
+    await usuario.type(campo("razao.xlsx", "Período"), "10/2025");
+    mexerNoDisco(solto, "mudou");
+    await usuario.click(area(contabil()));
+    const novo = planilha("razao.xlsx", 2);
+    await usuario.upload(abriu.mock.contexts[0] as HTMLInputElement, [novo, planilha("b_122025.xlsx")]);
+    expect(await screen.findByRole("group", { name: "b_122025.xlsx" })).toBeInTheDocument();
+    expect(campo("razao.xlsx", "Período")).toHaveValue("10/2025"); // um só, o mesmo
+    // Agora ele se deixa ler: o mesmo de novo é repetido.
+    soltar(contabil(), novo);
+    expect(await within(contabil()).findByRole("alert")).toHaveTextContent("razao.xlsx: já está aqui, e entra uma vez só.");
+    await usuario.click(botao());
+    await waitFor(() => expect(createBases).toHaveBeenCalled());
+    expect(vi.mocked(createBases).mock.calls[0][0].getAll("arquivo")[0]).toBe(novo);
+});
+
+it("quem envia enquanto a tela ainda confere os que chegaram envia todos, uma vez", async () => {
+    const { usuario } = montar();
+    soltar(contabil(), planilha("razao_122025.xlsx"));
+    const lendo: Array<() => void> = [];
+    const leitura = vi.spyOn(FileReader.prototype, "readAsArrayBuffer").mockImplementation(function (this: FileReader) {
+        lendo.push(() => this.dispatchEvent(new ProgressEvent("load")));
+    });
+    onTestFinished(() => leitura.mockRestore());
+    soltar(contabil(), planilha("razao_122025.xlsx"), planilha("b_122025.xlsx"));
+    soltar(contabil(), planilha("razao_122025.xlsx"), planilha("c_122025.xlsx"));
+    await usuario.dblClick(botao());
+    const [daPrimeira, daSegunda] = lendo;
+    await act(async () => daSegunda());
+    expect(createBases).not.toHaveBeenCalled();
+    await act(async () => daPrimeira());
+    await waitFor(() => expect(createBases).toHaveBeenCalled());
+    expect(enviado().map((e) => e.arquivo)).toEqual(["razao_122025.xlsx", "b_122025.xlsx", "c_122025.xlsx"]);
+    expect(createBases).toHaveBeenCalledTimes(1);
 });
 
 it("quem já saiu da tela fica sabendo que o envio falhou, e não é levado a lugar nenhum", async () => {

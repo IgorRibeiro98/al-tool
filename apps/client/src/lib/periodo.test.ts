@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cadaPeriodo, chaveDoPeriodo, nomeSugerido, periodoDoNome, podeVirarPeriodo, rotuloPeriodo, rotuloPeriodos } from "./periodo";
+import { cadaPeriodo, chaveDoPeriodo, citaOutroPeriodo, nomeSugerido, periodoDoNome, podeVirarPeriodo, rotuloPeriodo, rotuloPeriodos } from "./periodo";
 
 it("rotuloPeriodo", () => {
     expect(rotuloPeriodo("2025-12")).toBe("12/2025");
@@ -121,6 +121,24 @@ it.each([
     ["razao 12-2025 - 2", "12/2025"],
     ["conta 3.2025 12-2025", "12/2025"],
 ])("período de %s", (nome, p) => expect(periodoDoNome(nome)).toBe(p));
+
+it.each<[string, string, boolean]>([
+    ["razao 1-2025.xlsx", "12/2025", true],
+    ["razao 1-2025.xlsx", "01/2025", false],
+    ["razao_122025_012026.xlsx", "12/2025", true],
+    ["razao 2025-1.xlsx", "2025-12", true],
+    ["razao.xlsx", "12/2025", false],
+    ["razao 2025.xlsx", "12/2025", false],
+    // o mês ligado a outro também é citado, com o ano dele
+    ["razao 10 e 11-2025.xlsx", "11/2025", true],
+    ["razao 9-10/2025", "10/2025", true],
+    ["razao 2025-10_11", "10/2025", true],
+    ["razao 11-11/2025", "11/2025", false],
+    // data completa é o dia de alguma coisa, e não um período
+    ["razao 20-11-2025.xlsx", "12/2025", false],
+    ["razao_2025-11-01", "12/2025", false],
+    ["razao_12-2025_05-01-2026", "12/2025", false],
+])("%s cita um período que não é %s: %s", (nome, periodo, cita) => expect(citaOutroPeriodo(nome, periodo)).toBe(cita));
 
 describe("nomeSugerido", () => {
     const base = (nome: string, periodoChave: string | null = null) => ({ nome, periodoChave });

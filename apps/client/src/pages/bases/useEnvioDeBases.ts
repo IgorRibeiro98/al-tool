@@ -5,17 +5,8 @@ import { toast } from "sonner";
 import { basesQueryKey } from "@/hooks/useBases";
 import { explicarFalha, mensagemDoErro } from "@/hooks/useNotas";
 import { createBases } from "@/services/baseService";
+import { ilegiveis } from "./ilegiveis";
 import { arquivoCitado, montarEnvio, type ParaImportar } from "./paraImportar";
-
-/** O navegador se recusa a ler um arquivo que mudou no disco depois de escolhido. Basta um byte, para não carregar um grande inteiro. */
-const dariaParaLer = (arquivo: File) =>
-    new Promise<boolean>((responder) => {
-        const leitor = new FileReader();
-        leitor.addEventListener("load", () => responder(true));
-        leitor.addEventListener("error", () => responder(false));
-        // O apagado diz que tem tamanho 0, e um pedaço dele se deixaria ler, vazio.
-        leitor.readAsArrayBuffer(arquivo.size > 0 ? arquivo.slice(0, 1) : arquivo);
-    });
 
 type Recusa = { mensagem: string; ids?: number[] };
 
@@ -25,9 +16,9 @@ async function explicar(erro: unknown, itens: ParaImportar[]): Promise<Recusa> {
     if (citado) return { mensagem: motivo, ids: [citado.id] };
     // Para quem envia, o arquivo que não pôde ser lido também chega como falta de resposta do servidor.
     if (!(erro as { response?: unknown }).response) {
-        const legiveis = await Promise.all(itens.map((i) => dariaParaLer(i.arquivo)));
-        const ids = itens.filter((_, i) => !legiveis[i]).map((i) => i.id);
-        if (ids.length > 0) return { mensagem: "O arquivo mudou ou saiu do lugar depois de solto aqui. Tire-o e solte de novo.", ids };
+        const mudaram = await ilegiveis(itens.map((i) => i.arquivo));
+        const ids = itens.filter((i) => mudaram.includes(i.arquivo)).map((i) => i.id);
+        if (ids.length > 0) return { mensagem: "O arquivo mudou ou saiu do lugar depois de solto aqui. Solte-o de novo: o que você preencheu fica.", ids };
     }
     return { mensagem: naoForam(itens, erro) };
 }
