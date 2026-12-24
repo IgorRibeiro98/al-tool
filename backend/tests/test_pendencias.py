@@ -205,3 +205,13 @@ def test_rodada_ou_base_estragada_nao_derruba(c) -> None:  # type: ignore[no-unt
     [torta] = c.bases.create_bases([{"tipo": "CONTABIL", "nome": "n", "periodo": "01/2026"}])
     _sql(c, "UPDATE bases SET periodo=x'00ff', nome=NULL WHERE id=?", torta["id"])
     assert _periodos(_falta(c)) == ["2025-12", "2025-11"]
+
+
+def test_fotografia_com_id_estragado_nao_derruba_a_resposta(c) -> None:  # type: ignore[no-untyped-def]
+    _conciliar(c, *_par(c, "10/2025"))
+    ruim = _conciliar(c, *_par(c, "11/2025"))
+    _sql(c, "UPDATE jobs_conciliacao SET fotografia="
+            "json_set(fotografia, '$.base_a.partes[0].id', json('[1]')) WHERE id=?", ruim)
+    assert _periodos(_falta(c)) == ["2025-11"]
+    lista = {j["id"]: j["bases"] for j in c.concil.list_jobs()["data"]}
+    assert lista[ruim]["a"] == [] and lista[ruim]["b"]

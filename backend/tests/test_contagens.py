@@ -295,9 +295,9 @@ def test_bases_dizem_a_chave_do_periodo_sem_mudar_o_texto(c) -> None:  # type: i
     job = _conciliar(c, a, b)
     c.bases.patch_base(a, {"periodo": "1º tri 2025"})
     pendente, _ = _pendente(c, a, b)
-    for bases in (_item(c, pendente)["bases"],):
-        assert [(x["periodo"], x["periodoChave"]) for lado in "ab" for x in bases[lado]] == [
-            ("1º tri 2025", None), ("11/2025", "2025-11")]
+    bases = _item(c, pendente)["bases"]
+    assert [(x["periodo"], x["periodoChave"]) for lado in "ab" for x in bases[lado]] == [
+        ("1º tri 2025", None), ("11/2025", "2025-11")]
     for bases in (_item(c, job)["bases"], c.concil.get_with_metrics(job)["job"]["bases"]):
         assert [(x["periodo"], x["periodoChave"]) for lado in "ab" for x in bases[lado]] == [
             ("11/2025", "2025-11"), ("11/2025", "2025-11")]

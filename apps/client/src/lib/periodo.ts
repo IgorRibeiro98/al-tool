@@ -27,48 +27,65 @@ export function rotuloPeriodos(chaves: string[]): string {
     return emLista(unicas.map(rotuloPeriodo));
 }
 
-// Mês e ano não colados a outro dígito. O lookahead acha também os que se sobrepõem.
-const NO_NOME = /(?<![0-9])(?=((?:(0[1-9]|1[0-2])([-_. ]?)((?:19|20)[0-9]{2})|((?:19|20)[0-9]{2})([-_. ]?)(0[1-9]|1[0-2]))(?![0-9])))/g;
-const LIGACAO = "[\\s_.-]+(?:a|e|até)[\\s_.-]+";
-const NUMERO_ANTES = new RegExp(`(?<![0-9])([0-9]{1,2})(?:${LIGACAO}|[^0-9a-z]+)$`, "i");
-const LIGADO_ANTES = new RegExp(`(?<![0-9])([0-9]{1,2})${LIGACAO}$`, "i");
-const NUMERO_DEPOIS = new RegExp(`^(?:${LIGACAO}|[^0-9a-z]+)([0-9]{1,2})(?![0-9])`, "i");
+// Mês e ano, nas duas ordens, sem encostar em outro dígito. O lookahead acha também os que se sobrepõem.
+const MES = "(1[0-2]|0?[1-9])";
+const ANO = "((?:19|20)[0-9]{2})";
+const SEPARADOR = "([-_./ ]?)";
+const MES_E_ANO = new RegExp(`(?<![0-9])(?=((?:${MES}${SEPARADOR}${ANO}|${ANO}${SEPARADOR}${MES})(?![0-9])))`, "g");
 
-/** O número vizinho é outro mês: pode ser um intervalo, ou dia e mês trocados. */
-const outroMes = (vizinho: RegExpExecArray | null, mes: string) => {
-    const n = Number(vizinho?.[1]);
-    return n >= 1 && n <= 12 && n !== Number(mes);
-};
+/** Cada mês e ano escrito no nome. `data`: é pedaço de uma data completa, e não um período. */
+function mesesNoNome(nome: string) {
+    const datas: Array<[number, number]> = [];
+    const meses = [...nome.matchAll(MES_E_ANO)].flatMap((m) => {
+        const [, texto, mesAntes, sepAntes, anoDepois, anoAntes, sepDepois, mesDepois] = m;
+        const mes = mesAntes ?? mesDepois;
+        const separador = mesAntes ? sepAntes : sepDepois;
+        // Colado, só com o mês em dois dígitos: "12025" não é janeiro.
+        if (!separador && mes.length < 2) return [];
+        const antes = nome.slice(0, m.index);
+        const depois = nome.slice(m.index + texto.length);
+        // Data: o dia vem ligado pelo mesmo separador (DD-MM-AAAA ou AAAA-MM-DD).
+        const [vizinho, dia] = mesAntes
+            ? [antes.slice(-1), /(?<![0-9])[0-9]{1,2}$/.exec(antes.slice(0, -1))]
+            : [depois.charAt(0), /^[0-9]{1,2}(?![0-9])/.exec(depois.slice(1))];
+        const inicio = m.index;
+        const fim = inicio + texto.length;
+        if (separador && vizinho === separador && dia) {
+            const resto = dia[0].length + 1;
+            datas.push(mesAntes ? [inicio - resto, fim] : [inicio, fim + resto]);
+        }
+        return [{ inicio, fim, mes, ano: anoDepois ?? anoAntes, antes, depois, anoPrimeiro: !mesAntes }];
+    });
+    // O que encosta numa data é leitura dela: em "12-2025_05-01-2026", "2025_05" não é maio.
+    return meses.map((p) => ({ ...p, data: datas.some(([de, ate]) => p.inicio < ate && de < p.fim) }));
+}
+
+// "01 a 12 2025", "10 e 11/2025", "10, 11-2025": o outro mês está ligado por palavra ou pontuação de lista.
+const LIGACAO = "(?:[\\s_.-]+(?:a|e|até)[\\s_.-]+|\\s*[,+]\\s*)";
+const MES_ANTES = new RegExp(`(?<![0-9])([0-9]{1,2})${LIGACAO}$`, "i");
+const MES_DEPOIS = new RegExp(`^${LIGACAO}([0-9]{1,2})(?![0-9])`, "i");
 
 /** O período que o nome do arquivo diz, como "12/2025". Na dúvida, "": sugestão errada é pior que nenhuma. */
 export function periodoDoNome(arquivo: string): string {
-    const nome = arquivo.normalize("NFC");
     const achados = new Set<string>();
-    for (const m of nome.matchAll(NO_NOME)) {
-        const [, texto, mesAntes, separador, anoDepois, anoAntes, , mesDepois] = m;
-        const mes = mesAntes ?? mesDepois;
-        const antes = nome.slice(0, m.index);
-        const depois = nome.slice(m.index + texto.length);
-        if (mesAntes) {
-            if (outroMes((separador ? NUMERO_ANTES : LIGADO_ANTES).exec(antes), mes)) return "";
-        } else {
-            // 2025-12-01 é data ISO e não deixa dúvida.
-            const iso = texto[4] === "-" && /^-[0-9]{2}(?![0-9])/.test(depois);
-            if (!iso && outroMes(NUMERO_DEPOIS.exec(depois), mes)) return "";
-        }
-        achados.add(`${mes}/${anoDepois ?? anoAntes}`);
+    for (const p of mesesNoNome(arquivo.normalize("NFC"))) {
+        // Data completa costuma ser o dia da exportação, e uma sugestão errada passa sem ser notada.
+        if (p.mes.length < 2 || p.data) continue;
+        const vizinho = p.anoPrimeiro ? MES_DEPOIS.exec(p.depois) : MES_ANTES.exec(p.antes);
+        const outro = Number(vizinho?.[1]);
+        if (outro >= 1 && outro <= 12 && outro !== Number(p.mes)) return "";
+        achados.add(`${p.mes}/${p.ano}`);
     }
     return achados.size === 1 ? [...achados][0] : "";
 }
 
-// O período no fim do nome, de qualquer jeito aceito, com o que o separa.
-const NO_FIM = /[\s_.,–—-]*\(?(?<![0-9])(?:([0-9]{1,2})[-_./ ]?((?:19|20)[0-9]{2})|((?:19|20)[0-9]{2})[-_./ ]?([0-9]{1,2}))\)?\s*$/;
-
+/** Tira do fim do nome o período da própria base. Data completa fica inteira. */
 function semOPeriodo(nome: string, chave: string | null): string {
-    const m = chave ? NO_FIM.exec(nome) : null;
-    if (!m) return nome.trim();
-    const escrito = `${m[2] ?? m[3]}-${(m[1] ?? m[4]).padStart(2, "0")}`;
-    return (escrito === chave ? nome.slice(0, m.index) : nome).trim();
+    const inteiro = nome.trim();
+    const semParentese = inteiro.replace(/\s*\)$/, "");
+    const final = mesesNoNome(semParentese).find((p) => p.fim === semParentese.length);
+    if (!final || final.data || `${final.ano}-${final.mes.padStart(2, "0")}` !== chave) return inteiro;
+    return inteiro.slice(0, final.inicio).replace(/[\s_.,–—-]*\(?$/, "");
 }
 
 const LIMITE = 80;

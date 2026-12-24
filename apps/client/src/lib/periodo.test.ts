@@ -26,11 +26,17 @@ it.each([
     ["livro 12.2025.xlsx", "12/2025"], ["livro_2025_12.xlsx", "12/2025"], ["livro 12 2025.xlsx", "12/2025"],
     ["razao 12-2025 (122025).xlsx", "12/2025"], ["livro_189912.csv", ""], ["livro_210001.csv", ""],
     ["nota 1122025.csv", ""], ["parte_1_2025.csv", ""], ["razao 223 12-2025.xlsx", "12/2025"],
-    // data completa: só quando não dá para ler de outro jeito
-    ["razao 20-12-2025.xlsx", "12/2025"], ["razao 2025-12-20.xlsx", "12/2025"], ["razao 2025-12-01.xlsx", "12/2025"],
-    ["razao 12.12.2025.xlsx", "12/2025"], ["razao 05-12-2025.xlsx", ""], ["razao 12-20-2025.xlsx", ""],
+    // data completa não é período: costuma ser o dia da exportação
+    ["razao 20-12-2025.xlsx", ""], ["razao_20-12-2025", ""], ["razao_05-12-2025", ""], ["razao_2025-12-01", ""],
+    ["10_11_2025", ""], ["razao 12.12.2025.xlsx", ""], ["razao 2025-12-20.xlsx", ""], ["razao 12-20-2025.xlsx", ""],
+    ["Razão 31/12/2025", ""],
+    // e não anula outro período do nome
+    ["razao_12-2025_05-01-2026", "12/2025"], ["razao_122025_20260105", "12/2025"],
+    // número solto ou ligado por outra coisa não faz data
+    ["empresa 2 12-2025", "12/2025"], ["razao 2025-12 (1).xlsx", "12/2025"], ["razao_202512 (2).xlsx", "12/2025"],
+    ["razao_202012", "12/2020"], ["razao_201907", "07/2019"],
     // intervalo de meses não é o último deles
-    ["razao 10 e 11-2025.xlsx", ""], ["razao 01 a 12 2025.xlsx", ""], ["razao_10_11_2025.xlsx", ""],
+    ["razao 10 e 11-2025.xlsx", ""], ["razao 01 a 12 2025.xlsx", ""], ["01 a 12-2025", ""], ["razao 10, 11-2025.xlsx", ""],
     ["razao 2025-01 a 12.xlsx", ""], ["razao 01 até 122025.xlsx", ""],
 ])("período de %s", (nome, p) => expect(periodoDoNome(nome)).toBe(p));
 
@@ -49,6 +55,22 @@ describe("nomeSugerido", () => {
         }
         expect(nomeSugerido([base("Razão 10/2025", "2025-10"), base("Razão 11/2025", "2025-11")])).toBe("Razão 10 e 11/2025");
         expect(nomeSugerido([base("12/2025", "2025-12")])).toBe("12/2025");
+    });
+
+    it.each([
+        ["razao_20-12-2025", "razao_20-12-2025 12/2025"],
+        ["Razão 01.12.2025", "Razão 01.12.2025 12/2025"],
+        ["Razão 31/12/2025", "Razão 31/12/2025 12/2025"],
+        ["razao_2025-12-01", "razao_2025-12-01 12/2025"],
+        ["empresa 2 12-2025", "empresa 2 12/2025"],
+    ])("data completa no fim fica inteira: %s", (nome, sugerido) => {
+        expect(nomeSugerido([base(nome, "2025-12")])).toBe(sugerido);
+    });
+
+    it("reconhece AAAAMM de 2019 e 2020 no fim do nome", () => {
+        expect(nomeSugerido([base("razao_202012", "2020-12")])).toBe("razao 12/2020");
+        expect(nomeSugerido([base("razao_201907", "2019-07")])).toBe("razao 07/2019");
+        expect(nomeSugerido([base("razao 1/2025", "2025-01")])).toBe("razao 01/2025");
     });
 
     it("mantém o que é de outro período", () => {

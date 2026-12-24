@@ -642,7 +642,9 @@ def _resumo_gravado(job: dict[str, Any]) -> dict[str, Any] | None:
 
 def _bases_da_foto(foto: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     return {x: [{"id": p["id"], "nome": p["nome"], "periodo": p["periodo"]} for p in
-                fotografia.partes(foto.get(f"base_{x}")) if p["nome"]] for x in "ab"}
+                fotografia.partes(foto.get(f"base_{x}"))
+                # Id que não é número é fotografia estragada, e derrubaria a consulta de todas.
+                if p["nome"] and isinstance(p["id"], int)] for x in "ab"}
 
 
 def _completar_periodo(
