@@ -7,6 +7,8 @@ tabelas de resultado (conciliacao_result_*/atribuicao_result_*).
 from __future__ import annotations
 
 import os
+import re
+import stat
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -24,13 +26,70 @@ _DATA_TABLES = (
 )
 
 
+def _atalho(p: Path) -> bool:
+    """Link simbólico ou junção do Windows: apaga-se o atalho, nunca o que está do outro lado."""
+    return p.is_symlink() or getattr(p.lstat(), "st_reparse_tag", 0) == getattr(
+        stat, "IO_REPARSE_TAG_MOUNT_POINT", -1)
+
+
+def apagar_pasta(pasta: Path) -> tuple[int, int]:
+    """Apaga a pasta inteira de uma conciliação. Devolve quantos arquivos apagou e quantos não."""
+    apagados = falhas = 0
+    try:
+        if _atalho(pasta):
+            pasta.unlink()
+            return 1, 0
+        for f in list(pasta.iterdir()):
+            if f.is_dir() and not _atalho(f):
+                a, n = apagar_pasta(f)
+                apagados, falhas = apagados + a, falhas + n
+                continue
+            try:
+                f.unlink()
+                apagados += 1
+            except OSError:
+                falhas += 1
+    except FileNotFoundError:
+        return apagados, falhas
+    except OSError:
+        return apagados, falhas + 1
+    _remover_se_vazia(pasta)
+    return apagados, falhas
+
+
+def _remover_se_vazia(pasta: Path) -> None:
+    try:
+        pasta.rmdir()
+    except OSError:  # sobrou um arquivo, já contado, ou a pasta está aberta
+        pass
+
+
+def _clear_exports() -> tuple[int, int]:
+    """Como `_clear_dir`, mais as pastas das conciliações (`EXPORT_DIR/{id}`), e só elas."""
+    apagados, falhas = _clear_dir("EXPORT_DIR")
+    d = os.environ.get("EXPORT_DIR")
+    if not d or not Path(d).is_dir():
+        return apagados, falhas
+    for pasta in Path(d).iterdir():
+        if re.fullmatch(r"[0-9]+", pasta.name) and pasta.is_dir() and not _atalho(pasta):
+            a, n = _clear_dir_em(pasta)
+            apagados, falhas = apagados + a, falhas + n
+            _remover_se_vazia(pasta)
+    return apagados, falhas
+
+
 def _clear_dir(env_key: str) -> tuple[int, int]:
     """Apaga os arquivos da pasta. Devolve quantos apagou e quantos não conseguiu apagar."""
     d = os.environ.get(env_key)
     if not d or not Path(d).is_dir():
         return 0, 0
+    return _clear_dir_em(Path(d))
+
+
+def _clear_dir_em(pasta: Path) -> tuple[int, int]:
+    """Só os arquivos diretamente na pasta; subpastas ficam."""
     apagados = falhas = 0
-    for f in Path(d).iterdir():
+    for f in pasta.iterdir():
         try:
             if f.is_file():
                 f.unlink()
@@ -48,7 +107,7 @@ class MaintenanceService:
     def cleanup_storage(self) -> dict[str, Any]:
         uploads, uploads_falhos = _clear_dir("UPLOAD_DIR")
         ingests, ingests_falhos = _clear_dir("INGESTS_DIR")
-        exports, exports_falhos = _clear_dir("EXPORT_DIR")
+        exports, exports_falhos = _clear_exports()
         self._esquecer_exportados()
         return {
             "deletedUploads": uploads,
@@ -92,7 +151,7 @@ class MaintenanceService:
     def cleanup_results(self, ttl_days: int = 7) -> dict[str, Any]:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=ttl_days)).isoformat()
         dropped = self._drop_tables(_RESULT_PREFIXES)
-        deleted_exports, _ = _clear_dir("EXPORT_DIR")
+        deleted_exports, _ = _clear_exports()
         with self._store.tx() as con:
             updated = con.execute(
                 "UPDATE jobs_conciliacao SET arquivo_exportado=NULL, export_status=NULL"

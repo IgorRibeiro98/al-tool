@@ -543,6 +543,13 @@ qual chave casou a linha, `Estorno c/` ou `NULL`.
 
 O Excel aceita 1.048.576 linhas por aba. Acima disso, o arquivo continua em `Resultado (2)`.
 
+Cada conciliação grava o ZIP na própria pasta, `exports/{id}/nome.zip`, com o nome dela sem
+acentos nem símbolos e com até 80 caracteres. Sem nome aproveitável, `conciliacao_{id}.zip`.
+Excluir a conciliação apaga a pasta. Um ZIP gravado por versão anterior continua baixando de onde
+está, e só é apagado se estiver dentro de `exports/` e nada mais apontar para ele. Arquivo aberto
+em outro programa não impede a exclusão: fica no disco, e a resposta traz a contagem em
+`failedFiles`.
+
 ### 7.2 Valores
 
 - A coluna de valor, `ABS`, `Inverter` e as marcadas como monetárias são números, `#,##0.00`.

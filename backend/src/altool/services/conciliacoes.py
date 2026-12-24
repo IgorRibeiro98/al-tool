@@ -39,6 +39,7 @@ from . import busca, colunas_valor, fotografia, notas, verificacao, versoes
 from .avisos import AvisosService
 from .configs import ConfigsService
 from .jobs import EM_ANDAMENTO
+from .maintenance import apagar_pasta
 
 TABLE = "jobs_conciliacao"
 _log = logging.getLogger(__name__)
@@ -348,10 +349,15 @@ class ConciliacaoService:
         key_ids = [k["id"] for k in foto["chaves"]]
 
         table = job.get("result_table_name") or f"conciliacao_result_{job_id}"
-        out_path = _export_dir() / f"{_safe_filename(job.get('nome'), job_id)}.zip"
+        pasta = _export_dir() / str(job_id)
+        out_path = pasta / f"{_safe_filename(job.get('nome'), job_id)}.zip"
         self._set_export(job_id, "STARTING", 0)
-        try:
-            with self._data.use() as con:
+        # A trava vai até o caminho gravado: a exclusão vê o arquivo ou a exportação vê que sumiu.
+        with self._data.use() as con:
+            job = self._job(job_id)
+            if job is None:
+                raise ValueError("job de conciliação não encontrado")
+            try:
                 export_zip(
                     con, str(out_path), result_table=table, meta_a=meta_a, meta_b=meta_b,
                     key_ids=key_ids, mapping_pairs=fotografia.pares_ligados(foto),
@@ -359,15 +365,18 @@ class ConciliacaoService:
                     inverter=foto["inverter"],
                     progress=lambda code, pct: self._set_export(job_id, code, pct),
                 )
-        except Exception:
-            self._set_export(job_id, "FAILED", None)
-            raise
-        with self._store.tx() as con:
-            con.execute(
-                f"UPDATE {TABLE} SET arquivo_exportado=?, export_status='READY', "
-                "export_progress=100, updated_at=datetime('now') WHERE id=?",
-                (str(out_path), job_id),
-            )
+            except Exception:
+                self._set_export(job_id, "FAILED", None)
+                raise
+            with self._store.tx() as tx:
+                tx.execute(
+                    f"UPDATE {TABLE} SET arquivo_exportado=?, export_status='READY', "
+                    "export_progress=100, updated_at=datetime('now') WHERE id=?",
+                    (str(out_path), job_id),
+                )
+            anterior = job.get("arquivo_exportado")
+            if anterior:
+                self._apagar_gravado(job_id, Path(anterior), novo=out_path)
 
     def export_status(self, job_id: int) -> dict[str, Any] | None:
         job = self._job(job_id)
@@ -396,20 +405,52 @@ class ConciliacaoService:
             )
 
     def delete(self, job_id: int) -> dict[str, Any]:
-        job = self._job(job_id)
-        table = (job or {}).get("result_table_name") or f"conciliacao_result_{job_id}"
+        falhas = 0
         with self._data.use() as con:
+            # Lido com a trava: uma exportação pode ter acabado de gravar o caminho.
+            job = self._job(job_id)
+            table = (job or {}).get("result_table_name") or f"conciliacao_result_{job_id}"
             for t in (table, f"conciliacao_{job_id}_a", f"conciliacao_{job_id}_b"):
                 con.execute(f'DROP TABLE IF EXISTS "{t}"')
-        with self._store.tx() as con:
-            con.execute(f"DELETE FROM {TABLE} WHERE id = ?", (job_id,))
+            with self._store.tx() as tx:
+                tx.execute(f"DELETE FROM {TABLE} WHERE id = ?", (job_id,))
+            if job:
+                falhas = self._apagar_exportados(job_id, job.get("arquivo_exportado"))
         self._avisos.apagar("conciliacao", job_id)
         if job and job.get("fotografia"):
             foto = json.loads(job["fotografia"])
             for lado in fotografia.LADOS:
                 for parte in fotografia.partes(foto[lado]):
                     versoes.limpar(self._store, self._data, parte["id"])
-        return {"success": True}
+        return {"success": True, "failedFiles": falhas}
+
+    def _apagar_exportados(self, job_id: int, gravado: str | None) -> int:
+        """A pasta da conciliação e o ZIP de versão anterior. Devolve quantos arquivos ficaram."""
+        pasta = _export_dir() / str(job_id)
+        falhas = apagar_pasta(pasta)[1]
+        if gravado and not Path(gravado).resolve().is_relative_to(pasta.resolve()):
+            falhas += self._apagar_gravado(job_id, Path(gravado))
+        return falhas
+
+    def _apagar_gravado(self, job_id: int, arquivo: Path, novo: Path | None = None) -> int:
+        """Apaga um ZIP que a conciliação deixou de usar. Devolve 1 se não conseguiu.
+
+        Só dentro de `EXPORT_DIR`, e nunca o que outra conciliação ou atribuição ainda usa.
+        """
+        if not arquivo.resolve().is_relative_to(_export_dir().resolve()) or not os.path.isfile(arquivo):
+            return 0
+        em_uso = [r["arquivo_exportado"] for r in self._store.query_all(
+            f"SELECT arquivo_exportado FROM {TABLE} WHERE id != ? AND arquivo_exportado IS NOT NULL "
+            "UNION ALL SELECT arquivo_exportado FROM atribuicao_runs "
+            "WHERE arquivo_exportado IS NOT NULL", (job_id,))]
+        if any(_mesmo_arquivo(arquivo, outro) for outro in [*em_uso, *([novo] if novo else [])]):
+            return 0
+        try:
+            arquivo.unlink()
+        except OSError as e:  # aberto em outro programa ou sem permissão
+            _log.warning("Não foi possível apagar %s: %s", arquivo, e)
+            return 1
+        return 0
 
     # ------------------------------------------------------------------ helpers
     def _job(self, job_id: int) -> dict[str, Any] | None:
@@ -514,16 +555,24 @@ def _parse_sheets(export_row: Any) -> list[str] | None:
     return list(val) if isinstance(val, list) else None
 
 
+def _mesmo_arquivo(a: Path, b: str | Path) -> bool:
+    """Pelo sistema de arquivos: no Windows, maiúsculas e minúsculas dão no mesmo arquivo."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:  # o outro não existe
+        return False
+
+
 def _safe_filename(nome: object, job_id: int) -> str:
     """Nome de arquivo seguro a partir do nome do job (fiel à v1): sem acento/char inseguro.
 
-    Remove diacríticos, mantém só [a-zA-Z0-9-_. espaço] e troca espaços por '_'. Vazio →
-    `conciliacao_{job_id}`.
+    Remove diacríticos, mantém só [a-zA-Z0-9-_. espaço], troca espaços por '_' e corta em 80
+    caracteres. Vazio → `conciliacao_{job_id}`.
     """
     raw = str(nome).strip() if nome and str(nome).strip() else f"conciliacao_{job_id}"
     no_accents = unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode("ascii")
     sanitized = re.sub(r"[^a-zA-Z0-9\-_. ]+", "", no_accents)
-    sanitized = re.sub(r"\s+", "_", sanitized).strip("_")
+    sanitized = re.sub(r"\s+", "_", sanitized).strip("_")[:80].rstrip("_")
     return sanitized or f"conciliacao_{job_id}"
 
 

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import io
+import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
 from fastapi.testclient import TestClient
 
 from altool.api.app import create_app
@@ -234,7 +238,7 @@ def test_http(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
 
     assert client.get("/api/conciliacoes").json()["total"] == 1
     assert client.get("/api/conciliacoes/99999").status_code == 404
-    assert client.delete(f"/api/conciliacoes/{jid}").json() == {"success": True}
+    assert client.delete(f"/api/conciliacoes/{jid}").json() == {"success": True, "failedFiles": 0}
 
 
 def test_resultado_informa_a_chave_que_casou(tmp_path) -> None:  # type: ignore[no-untyped-def]
@@ -402,3 +406,253 @@ def test_limpeza_nao_mexe_na_exportacao_em_andamento(tmp_path, monkeypatch) -> N
     assert process_pending_once(store, "export_jobs", concil.process_export) is True
     assert concil.export_status(jid)["export_status"] == "READY"
     assert zip_.exists()
+
+
+@pytest.fixture
+def c(tmp_path, monkeypatch):  # type: ignore[no-untyped-def]
+    """O service com duas bases lidas, `EXPORT_DIR` próprio e atalhos para rodar e exportar."""
+    exports = tmp_path / "exports"
+    monkeypatch.setenv("EXPORT_DIR", str(exports))
+    store, data, bases, configs, concil, config = _setup(tmp_path)
+
+    def rodar(nome=None, config_id=config["id"]):  # type: ignore[no-untyped-def]
+        jid = concil.create_job({"configConciliacaoId": config_id, "nome": nome})["id"]
+        process_pending_once(store, "jobs_conciliacao", concil.process)
+        return jid
+
+    def exportar(jid, sheets=None):  # type: ignore[no-untyped-def]
+        concil.exportar(jid, sheets)
+        assert process_pending_once(store, "export_jobs", concil.process_export)
+        return Path(concil.export_status(jid)["arquivo_exportado"])
+
+    def antigo(jid, caminho):  # type: ignore[no-untyped-def]
+        """Como a versão anterior do app gravava: o caminho fora da pasta da conciliação."""
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        if not caminho.exists():
+            caminho.write_bytes(b"zip antigo")
+        with store.tx() as con:
+            con.execute("UPDATE jobs_conciliacao SET arquivo_exportado=?, export_status='READY' "
+                        "WHERE id=?", (str(caminho), jid))
+        return caminho
+
+    return SimpleNamespace(store=store, data=data, bases=bases, configs=configs, concil=concil,
+                           config=config, exports=exports, tmp=tmp_path,
+                           rodar=rodar, exportar=exportar, antigo=antigo)
+
+
+def _valores_de_a(caminho: str) -> str:
+    with zipfile.ZipFile(caminho) as zf, zipfile.ZipFile(io.BytesIO(zf.read("Base_A.xlsx"))) as x:
+        return "".join(x.read(n).decode() for n in x.namelist() if n.endswith(".xml"))
+
+
+def test_mesmo_nome_nao_sobrescreve(c) -> None:  # type: ignore[no-untyped-def]
+    _csv(c.tmp / "outra.csv", [("K9", "777")])
+    [outra] = c.bases.create_bases([{"tipo": "CONTABIL", "subtype": "x",
+                                     "arquivo_caminho": str(c.tmp / "outra.csv")}])
+    c.bases.enqueue_ingest(outra["id"])
+    process_pending_once(c.store, "ingest_jobs", lambda r: c.bases.process_ingest(r["base_id"]))
+    cfg = c.configs.create_conciliacao(
+        nome="outra", base_contabil_id=outra["id"], base_fiscal_id=c.config["base_fiscal_id"],
+        chaves_contabil={"CHAVE_1": ["nota"]}, chaves_fiscal={"CHAVE_1": ["nota"]},
+        coluna_conciliacao_contabil="valor", coluna_conciliacao_fiscal="valor")
+
+    um, dois = c.rodar("Fechamento"), c.rodar("Fechamento", cfg["id"])
+    assert c.exportar(um) == c.exports / str(um) / "Fechamento.zip"
+    assert c.exportar(dois) == c.exports / str(dois) / "Fechamento.zip"
+
+    a, b = c.concil.download_info(um), c.concil.download_info(dois)
+    assert a["filename"] == b["filename"] == "Fechamento.zip"
+    assert "K1" in _valores_de_a(a["path"]) and "K9" not in _valores_de_a(a["path"])
+    assert "K9" in _valores_de_a(b["path"]) and "K1" not in _valores_de_a(b["path"])
+
+
+def test_excluir_apaga_o_zip(c) -> None:  # type: ignore[no-untyped-def]
+    um, dois = c.rodar("Fechamento"), c.rodar("Fechamento")
+    c.exportar(um)
+    zip_dois = c.exportar(dois)
+
+    assert c.concil.delete(um) == {"success": True, "failedFiles": 0}
+
+    assert not (c.exports / str(um)).exists()
+    assert zip_dois.exists()
+
+
+def test_excluir_apaga_a_pasta_mesmo_sem_caminho_gravado(c) -> None:  # type: ignore[no-untyped-def]
+    """A exportação pode terminar de escrever enquanto a exclusão espera."""
+    jid = c.rodar()
+    (c.exports / str(jid) / "sub").mkdir(parents=True)
+    (c.exports / str(jid) / "x.zip").write_text("x")
+    (c.exports / str(jid) / "sub" / "y").write_text("y")
+
+    c.concil.delete(jid)
+
+    assert not (c.exports / str(jid)).exists() and c.exports.is_dir()
+
+
+def test_excluir_nao_segue_atalho_para_fora_da_pasta(c) -> None:  # type: ignore[no-untyped-def]
+    jid, outro = c.rodar(), c.rodar()
+    fora = c.tmp / "fora"
+    fora.mkdir()
+    (fora / "contrato.pdf").write_text("x")
+    pasta = c.exports / str(jid)
+    pasta.mkdir(parents=True)
+    try:
+        (pasta / "atalho").symlink_to(fora, target_is_directory=True)
+        (pasta / "solto").symlink_to(fora / "contrato.pdf")
+        (c.exports / str(outro)).symlink_to(fora, target_is_directory=True)
+    except OSError:
+        pytest.skip("sem permissão para criar atalho")
+
+    c.concil.delete(jid)
+    c.concil.delete(outro)
+
+    assert (fora / "contrato.pdf").exists()
+    assert not pasta.exists() and not (c.exports / str(outro)).is_symlink()
+
+
+def test_zip_antigo_compartilhado_fica(c) -> None:  # type: ignore[no-untyped-def]
+    um, dois = c.rodar(), c.rodar()
+    zip_ = c.antigo(um, c.exports / "x.zip")
+    c.antigo(dois, zip_)
+    assert c.concil.download_info(um)["path"] == str(zip_)  # o antigo continua baixando
+
+    assert c.concil.delete(um) == {"success": True, "failedFiles": 0}
+    assert zip_.exists() and c.concil.download_info(dois) is not None
+
+    c.concil.delete(dois)
+    assert not zip_.exists()
+
+
+def test_zip_antigo_usado_por_uma_atribuicao_fica(c) -> None:  # type: ignore[no-untyped-def]
+    jid = c.rodar()
+    zip_ = c.antigo(jid, c.exports / "x.zip")
+    with c.store.tx() as con:
+        con.execute("INSERT INTO atribuicao_runs (arquivo_exportado) VALUES (?)", (str(zip_),))
+
+    c.concil.delete(jid)
+
+    assert zip_.exists()
+
+
+@pytest.mark.parametrize("caminho", ["outro_lugar/x.zip", "exports/../outro_lugar/x.zip"])
+def test_caminho_gravado_fora_de_export_dir_fica(c, caminho) -> None:  # type: ignore[no-untyped-def]
+    jid = c.rodar()
+    c.exports.mkdir()
+    zip_ = c.antigo(jid, c.tmp / caminho)
+
+    assert c.concil.delete(jid) == {"success": True, "failedFiles": 0}
+    assert zip_.exists()
+
+
+def test_exportar_de_novo_tira_o_zip_antigo_so_quando_e_so_dela(c) -> None:  # type: ignore[no-untyped-def]
+    um, dois, tres = c.rodar("x"), c.rodar("x"), c.rodar("y")
+    zip_ = c.antigo(um, c.exports / "x.zip")
+    c.antigo(dois, zip_)
+    fora = c.antigo(tres, c.tmp / "outro_lugar" / "y.zip")
+
+    assert c.exportar(um, ["comparativo"]) == c.exports / str(um) / "x.zip"
+    assert zip_.exists()  # a outra ainda aponta para ele
+    c.exportar(dois, ["comparativo"])
+    assert not zip_.exists()
+    c.exportar(tres, ["comparativo"])
+    assert fora.exists()
+    # Exportar outra vez grava por cima do próprio arquivo, que fica.
+    assert c.exportar(um, ["base_a"]).exists()
+
+
+def test_excluir_com_arquivo_preso(c, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    jid = c.rodar("preso")
+    zip_ = c.exportar(jid)
+    (zip_.parent / "solto").write_text("x")
+    with monkeypatch.context() as m:
+        _travar(m, zip_.name)
+        assert c.concil.delete(jid) == {"success": True, "failedFiles": 1}
+
+    assert c.concil.export_status(jid) is None and c.concil.resultado(jid) is None
+    assert zip_.exists() and not (zip_.parent / "solto").exists()
+
+    # O número não é reaproveitado: a próxima não oferece o que sobrou.
+    novo = c.rodar("preso")
+    assert novo > jid
+    assert c.concil.download_info(novo) is None
+    assert c.concil.export_status(novo)["arquivo_exportado"] is None
+
+
+def test_zip_antigo_preso_e_contado(c, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    jid = c.rodar()
+    zip_ = c.antigo(jid, c.exports / "x.zip")
+    with monkeypatch.context() as m:
+        _travar(m, zip_.name)
+        assert c.concil.delete(jid) == {"success": True, "failedFiles": 1}
+    assert zip_.exists()
+
+
+def test_excluida_durante_a_exportacao_nao_recria_a_pasta(c, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    jid = c.rodar()
+    c.concil.exportar(jid)
+    meta = c.concil._sheet_meta
+
+    def excluir_no_meio(*args):  # type: ignore[no-untyped-def]
+        resultado = meta(*args)
+        if c.concil.export_status(jid):
+            c.concil.delete(jid)
+        return resultado
+
+    monkeypatch.setattr(c.concil, "_sheet_meta", excluir_no_meio)
+    process_pending_once(c.store, "export_jobs", c.concil.process_export)
+
+    assert not (c.exports / str(jid)).exists()
+
+
+def test_nome_longo_ou_so_simbolos(c) -> None:  # type: ignore[no-untyped-def]
+    longo, simbolos = c.rodar("á" * 300), c.rodar("///")
+    assert c.exportar(longo).name == "a" * 80 + ".zip"
+    assert c.exportar(simbolos).name == f"conciliacao_{simbolos}.zip"
+    for jid in (longo, simbolos):
+        assert Path(c.concil.download_info(jid)["path"]).is_file()
+
+
+def test_limpeza_entra_nas_pastas(c) -> None:  # type: ignore[no-untyped-def]
+    from altool.services.maintenance import MaintenanceService
+
+    (c.exports / "1").mkdir(parents=True)
+    (c.exports / "1" / "x.zip").write_text("x")
+    for alheio in ("minhas/guardar", "2/dentro/guardar"):
+        (c.exports / alheio).parent.mkdir(parents=True)
+        (c.exports / alheio).write_text("x")
+
+    r = MaintenanceService(c.store, c.data).cleanup_storage()
+
+    assert (r["deletedExports"], r["failedFiles"]) == (1, 0)
+    assert not (c.exports / "1").exists()
+    assert (c.exports / "minhas/guardar").exists() and (c.exports / "2/dentro/guardar").exists()
+
+
+def test_limpeza_nao_recursiva_nas_outras_pastas(c, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from altool.services.maintenance import MaintenanceService
+
+    for var in ("UPLOAD_DIR", "INGESTS_DIR"):
+        monkeypatch.setenv(var, str(c.tmp / var))
+        (c.tmp / var / "1").mkdir(parents=True)
+        (c.tmp / var / "1" / "fica").write_text("x")
+
+    MaintenanceService(c.store, c.data).cleanup_storage()
+
+    assert (c.tmp / "UPLOAD_DIR/1/fica").exists() and (c.tmp / "INGESTS_DIR/1/fica").exists()
+
+
+def test_limpeza_durante_a_exportacao_nao_a_derruba(c, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """A limpeza tira pasta vazia, e a da conciliação fica vazia enquanto as planilhas saem."""
+    from altool.services.maintenance import MaintenanceService
+
+    jid = c.rodar()
+    marcar = c.concil._set_export
+
+    def limpar_no_meio(job_id, status, progresso):  # type: ignore[no-untyped-def]
+        marcar(job_id, status, progresso)
+        if status == "EXPORT_BUILT_A":
+            MaintenanceService(c.store, c.data).cleanup_storage()
+
+    monkeypatch.setattr(c.concil, "_set_export", limpar_no_meio)
+
+    assert c.exportar(jid).is_file()
