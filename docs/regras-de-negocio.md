@@ -6,7 +6,7 @@
 
 > **Atenção.** O documento nasceu do código da v1 (Node). A referência hoje é a **conciliação
 > feita pelo contador**; onde ela diverge da v1, vale o que está aqui. As seções 1.1, 1.5 a 1.7, 2.4 a
-> 2.8.1, 2.11 a 2.13, 3.4, 3.5, 3.10, 4, 5 e 7 descrevem o app atual (Python). As demais ainda descrevem a v1.
+> 2.8.1, 2.11 a 2.13, 3.4, 3.5, 3.10, 4, 5, 7 e 8.2.1 descrevem o app atual (Python). As demais ainda descrevem a v1.
 
 Este documento consolida todas as regras de negócio extraídas do código-fonte da API do AL-Tool, organizadas por domínio funcional.
 
@@ -635,6 +635,18 @@ Define correspondência entre colunas de bases diferentes:
 - `columns` não pode ser vazio
 - Cada coluna deve ser string não-vazia
 
+### 8.2.1 Subtipos (`base_subtypes`)
+
+O subtipo separa bases do mesmo tipo, como razão e balancete. Bases (`bases.subtype`) e chaves
+(`keys_definitions.base_subtipo`) guardam o **nome** dele, e não o id.
+
+- O nome é gravado sem espaço nas pontas e não pode ser vazio (400).
+- Não há dois com o mesmo nome, sem diferença entre maiúsculas e minúsculas (409).
+- **Renomear** troca o nome também nas bases e nas chaves que o usam, tudo ou nada. Vale quem tem o texto
+  exatamente como estava gravado.
+- **Excluir** não mexe nas bases nem nas chaves: elas continuam com o nome.
+- A lista e a consulta de um trazem quantas `bases` e quantas `chaves` têm o nome dele.
+
 ### 8.3 Pares de Chaves (`keys_pairs`)
 
 ```typescript
@@ -935,6 +947,7 @@ Ver a seção 1.1.
 | 01/02/2026 | 1.0 | Versão inicial extraída do código-fonte |
 | 23/12/2026 | 1.1 | Valores, chaves, três passadas, estorno e cancelamento conforme o contador |
 | 23/12/2026 | 1.2 | Exportação: números, sinal da Base B, coluna chave e limite de linhas |
+| 24/12/2026 | 1.3 | Subtipos: nome único, e renomear leva junto bases e chaves |
 
 ---
 

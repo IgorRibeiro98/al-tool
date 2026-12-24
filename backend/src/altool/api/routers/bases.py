@@ -7,12 +7,12 @@ import shutil
 import uuid
 from pathlib import Path
 
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import APIRouter, Body, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
 
-from ...services.bases import BasesService, upload_dir
+from ...services.bases import BasesService, NomeRepetido, upload_dir
 
 router = APIRouter(prefix="/bases", tags=["bases"])
 
@@ -27,11 +27,20 @@ def list_subtypes(request: Request) -> dict:
     return {"data": _svc(request).list_subtypes()}
 
 
+def _subtipo(gravar: Callable[[], dict[str, Any] | None], status: int = 200) -> JSONResponse:
+    try:
+        s = gravar()
+    except (ValueError, NomeRepetido) as e:
+        return JSONResponse(status_code=409 if isinstance(e, NomeRepetido) else 400,
+                            content={"error": str(e)})
+    if s is None:
+        return JSONResponse(status_code=404, content={"error": "not found"})
+    return JSONResponse(status_code=status, content={"data": s})
+
+
 @router.post("/subtypes")
-def create_subtype(request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
-    if not body.get("name"):
-        return JSONResponse(status_code=400, content={"error": "name é obrigatório"})
-    return JSONResponse(status_code=201, content={"data": _svc(request).create_subtype(body["name"])})
+def create_subtype(request: Request, body: dict[str, Any] = Body(default={})) -> JSONResponse:
+    return _subtipo(lambda: _svc(request).create_subtype(body.get("name")), 201)
 
 
 @router.get("/subtypes/{sub_id:int}")
@@ -41,9 +50,10 @@ def get_subtype(sub_id: int, request: Request):  # type: ignore[no-untyped-def]
 
 
 @router.put("/subtypes/{sub_id:int}")
-def update_subtype(sub_id: int, request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
-    s = _svc(request).update_subtype(sub_id, body.get("name"))
-    return {"data": s} if s else JSONResponse(status_code=404, content={"error": "not found"})
+def update_subtype(
+    sub_id: int, request: Request, body: dict[str, Any] = Body(default={})
+) -> JSONResponse:
+    return _subtipo(lambda: _svc(request).update_subtype(sub_id, body.get("name")))
 
 
 @router.delete("/subtypes/{sub_id:int}")

@@ -34,6 +34,17 @@ _DERIVED_SYNC_MAX = 10_000  # acima disso, derivação vira job assíncrono (igu
 _DERIVED_OPS = ("ABS", "INVERTER")
 
 
+# Cada subtipo com quantas bases e chaves têm o nome dele, como está gravado.
+_SUBTIPOS = """
+    SELECT s.*, (SELECT count(*) FROM bases b WHERE b.subtype = s.name) AS bases,
+           (SELECT count(*) FROM keys_definitions k WHERE k.base_subtipo = s.name) AS chaves
+      FROM base_subtypes s"""
+
+
+class NomeRepetido(Exception):
+    """Já existe um com esse nome. A mensagem diz qual."""
+
+
 def upload_dir() -> Path:
     """Pasta onde o app guarda as planilhas enviadas."""
     return Path(os.environ.get("UPLOAD_DIR") or (Path(os.environ.get("DATA_DIR", ".")) / "uploads"))
@@ -49,6 +60,18 @@ def _delete_upload(path: str | None) -> None:
             f.unlink(missing_ok=True)
         except OSError:
             pass  # arquivo em uso (Windows): a base sai mesmo assim, como na v1
+
+
+def _nome_do_subtipo(tx: sqlite3.Connection, name: Any, sub_id: int | None = None) -> str:
+    """O nome sem espaço nas pontas, se nenhum outro subtipo o tem."""
+    nome = name.strip() if isinstance(name, str) else ""
+    if not nome:
+        raise ValueError("Dê um nome ao subtipo.")
+    # Aqui, e não no SQL: o SQLite só ignora maiúsculas nas letras sem acento.
+    for outro in tx.execute("SELECT id, name FROM base_subtypes"):
+        if outro["id"] != sub_id and outro["name"].strip().casefold() == nome.casefold():
+            raise NomeRepetido(f"Já existe um subtipo com esse nome: {outro['name'].strip()}.")
+    return nome
 
 
 def _avisos_da_leitura(lido: ResultadoIngestao) -> list[Aviso]:
@@ -458,28 +481,36 @@ class BasesService:
 
     # ------------------------------------------------------------------ subtypes
     def list_subtypes(self) -> list[dict[str, Any]]:
-        return [dict(r) for r in self._store.query_all("SELECT * FROM base_subtypes ORDER BY id")]
+        return [dict(r) for r in self._store.query_all(f"{_SUBTIPOS} ORDER BY s.id")]
 
     def get_subtype(self, sub_id: int) -> dict[str, Any] | None:
-        row = self._store.query_one("SELECT * FROM base_subtypes WHERE id=?", (sub_id,))
+        row = self._store.query_one(f"{_SUBTIPOS} WHERE s.id=?", (sub_id,))
         return dict(row) if row else None
 
-    def create_subtype(self, name: str) -> dict[str, Any]:
+    def create_subtype(self, name: Any) -> dict[str, Any]:
+        """ValueError sem nome. NomeRepetido se outro já o tem."""
         with self._store.tx() as con:
-            cur = con.execute("INSERT INTO base_subtypes (name) VALUES (?)", (name,))
-            sid = int(cur.lastrowid or 0)
-        return self.get_subtype(sid)  # type: ignore[return-value]
+            nome = _nome_do_subtipo(con, name)
+            cur = con.execute("INSERT INTO base_subtypes (name) VALUES (?)", (nome,))
+            return self.get_subtype(int(cur.lastrowid or 0))  # type: ignore[return-value]
 
-    def update_subtype(self, sub_id: int, name: str | None) -> dict[str, Any] | None:
-        if self.get_subtype(sub_id) is None:
-            return None
-        if name is not None:
-            with self._store.tx() as con:
+    def update_subtype(self, sub_id: int, name: Any) -> dict[str, Any] | None:
+        """Bases e chaves guardam o nome, e não o id: elas mudam junto, ou a chave deixaria de servir
+        às bases sem ninguém dizer. A tabela e as colunas da base não mudam, nem a `versao` dela."""
+        with self._store.tx() as con:
+            antes = self.get_subtype(sub_id)
+            if antes is None:
+                return None
+            nome = _nome_do_subtipo(con, name, sub_id)
+            for tabela, coluna, onde, valor in (
+                ("base_subtypes", "name", "id", sub_id),
+                ("bases", "subtype", "subtype", antes["name"]),
+                ("keys_definitions", "base_subtipo", "base_subtipo", antes["name"]),
+            ):
                 con.execute(
-                    "UPDATE base_subtypes SET name=?, updated_at=datetime('now') WHERE id=?",
-                    (name, sub_id),
-                )
-        return self.get_subtype(sub_id)
+                    f"UPDATE {tabela} SET {coluna}=?, updated_at=datetime('now') WHERE {onde}=?",
+                    (nome, valor))
+            return self.get_subtype(sub_id)
 
     def delete_subtype(self, sub_id: int) -> dict[str, Any]:
         with self._store.tx() as con:
