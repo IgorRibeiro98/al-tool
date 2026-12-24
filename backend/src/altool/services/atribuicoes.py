@@ -21,7 +21,7 @@ from ..metadata.store import MetadataStore
 from . import colunas_valor, versoes
 from .avisos import AvisosService
 from .jobs import EM_ANDAMENTO
-from .keys import KeysService
+from .keys import KeysService, exigir_par
 
 RUNS = "atribuicao_runs"
 _log = logging.getLogger(__name__)
@@ -73,6 +73,7 @@ class AtribuicaoService:
             )
             run_id = int(cur.lastrowid or 0)
             for i, kp in enumerate(keys_pairs):
+                exigir_par(con, kp.get("keysPairId"))
                 con.execute(
                     "INSERT INTO atribuicao_run_keys (atribuicao_run_id, keys_pair_id, "
                     "key_identifier, ordem) VALUES (?,?,?,?)",

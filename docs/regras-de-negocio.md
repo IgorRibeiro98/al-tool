@@ -272,7 +272,13 @@ monetário das colunas, que segue o atual.
 ### 2.8.1 Conferência da configuração (`services/verificacao.py`)
 
 - **Chaves:** a configuração guarda quais chaves usa e lê as colunas delas na hora de rodar. Editar
-  uma chave vale na próxima conciliação. Uma chave ou par em uso não pode ser excluído.
+  uma chave vale na próxima conciliação.
+- **Excluir chave:** um par usado por uma regra de conciliação, ou por uma atribuição não concluída
+  (inclusive a que falhou, que pode ser iniciada de novo), não pode ser excluído. Excluir o par apaga
+  também a chave de cada lado que nenhum outro par e nenhuma regra usa. Uma chave que está num par
+  não é excluída sozinha. O que já foi feito continua abrindo.
+- **Onde é usado:** as listas de pares dizem quais regras e atribuições usam cada um; as de regras,
+  quantas conciliações da lista foram feitas, ou estão sendo feitas, com cada uma.
 - **Colunas ausentes:** ao criar a conciliação, e de novo ao iniciar, o app confere chaves, valor,
   estorno e cancelamento. Se falta alguma coluna, não roda e diz qual e em que base.
 - **Regra excluída:** se a configuração de estorno, cancelamento ou mapeamento escolhida não existe

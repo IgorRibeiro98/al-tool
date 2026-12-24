@@ -12,7 +12,19 @@ import json
 from typing import Any
 
 from ..metadata.store import MetadataStore
-from .keys import KeysService
+from .keys import KeysService, exigir_par
+
+
+def _com_usos(tabela: str, coluna: str, etapa: str) -> str:
+    """As regras, cada uma com quantas conciliações da lista a usam.
+
+    A etapa que ficou de fora não usou a regra escolhida; sem "etapas" (versão antiga), usou.
+    """
+    return (
+        f"SELECT c.*, (SELECT count(*) FROM jobs_conciliacao j WHERE j.{coluna} = c.id "
+        f"""AND (coalesce(j.etapas, '') = '' OR instr(j.etapas, '"{etapa}"') > 0)) AS usos """
+        f"FROM {tabela} c ORDER BY c.id DESC"
+    )
 
 
 class ConfigNotFound(Exception):
@@ -26,8 +38,11 @@ class ConfigsService:
 
     # ============================================================ conciliação
     def list_conciliacao(self) -> list[dict[str, Any]]:
-        rows = self._store.query_all("SELECT id FROM configs_conciliacao ORDER BY id DESC")
-        return [self.get_conciliacao(int(r["id"])) for r in rows]  # type: ignore[misc]
+        rows = self._store.query_all(
+            _com_usos("configs_conciliacao", "config_conciliacao_id", "conciliacao"))
+        # Sem a regra: outra janela a excluiu depois de a lista ser lida.
+        return [{**regra, "usos": r["usos"]}
+                for r in rows if (regra := self.get_conciliacao(int(r["id"])))]
 
     def get_conciliacao(self, config_id: int) -> dict[str, Any] | None:
         row = self._store.query_one("SELECT * FROM configs_conciliacao WHERE id = ?", (config_id,))
@@ -127,6 +142,8 @@ class ConfigsService:
 
     def _insert_keys(self, con: Any, config_id: int, key_rows: list[dict]) -> None:
         for kr in key_rows:
+            if kr.get("keys_pair_id"):
+                exigir_par(con, kr["keys_pair_id"])
             con.execute(
                 "INSERT INTO configs_conciliacao_keys (config_conciliacao_id, key_identifier, "
                 "keys_pair_id, contabil_key_id, fiscal_key_id, ordem) VALUES (?,?,?,?,?,?)",
@@ -170,7 +187,8 @@ class ConfigsService:
 
     # ============================================================ estorno
     def list_estorno(self) -> list[dict[str, Any]]:
-        return [dict(r) for r in self._store.query_all("SELECT * FROM configs_estorno ORDER BY id DESC")]
+        return [dict(r) for r in self._store.query_all(
+            _com_usos("configs_estorno", "config_estorno_id", "estorno"))]
 
     def get_estorno(self, config_id: int) -> dict[str, Any] | None:
         row = self._store.query_one("SELECT * FROM configs_estorno WHERE id = ?", (config_id,))
@@ -209,7 +227,8 @@ class ConfigsService:
 
     # ============================================================ cancelamento
     def list_cancelamento(self) -> list[dict[str, Any]]:
-        return [dict(r) for r in self._store.query_all("SELECT * FROM configs_cancelamento ORDER BY id DESC")]
+        return [dict(r) for r in self._store.query_all(
+            _com_usos("configs_cancelamento", "config_cancelamento_id", "cancelamento"))]
 
     def get_cancelamento(self, config_id: int) -> dict[str, Any] | None:
         row = self._store.query_one("SELECT * FROM configs_cancelamento WHERE id = ?", (config_id,))
@@ -247,7 +266,9 @@ class ConfigsService:
 
     # ============================================================ mapeamento
     def list_mapeamento(self) -> list[dict[str, Any]]:
-        rows = self._store.query_all("SELECT * FROM configs_mapeamento_bases ORDER BY id DESC")
+        # O mapeamento não é uma etapa: vale na conciliação.
+        rows = self._store.query_all(
+            _com_usos("configs_mapeamento_bases", "config_mapeamento_id", "conciliacao"))
         return [self._parse_map(dict(r)) for r in rows]
 
     def get_mapeamento(self, config_id: int) -> dict[str, Any] | None:

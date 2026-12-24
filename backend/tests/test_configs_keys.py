@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
+from cenario import Cenario
 from fastapi.testclient import TestClient
+from passos import em_cada_passo
 
 from altool.api.app import create_app
 from altool.engine.data_store import DuckDBStore
 from altool.metadata.store import MetadataStore
+from altool.services.keys import KeyInUse
 
 
 def _client():  # type: ignore[no-untyped-def]
@@ -132,3 +138,330 @@ def test_mapeamento_parse() -> None:
     assert r.status_code == 201
     assert r.json()["mapeamentos"] == maps
     assert client.get("/api/configs/mapeamento/99999").status_code == 404
+
+
+# ------------------------------------------------------------------ onde é usado
+def _atribuicao(client, pair_id: int, status: str = "CREATED", nome: str | None = "atr") -> int:  # type: ignore[no-untyped-def]
+    store = client.app.state.store
+    with store.tx() as con:
+        ids = [con.execute("INSERT INTO bases (tipo, nome) VALUES (?, ?)", (t, t)).lastrowid
+               for t in ("CONTABIL", "FISCAL")]
+    r = client.post("/api/atribuicoes/runs", json={
+        "nome": nome, "baseOrigemId": ids[0], "baseDestinoId": ids[1],
+        "keysPairs": [{"keysPairId": pair_id}]})
+    assert r.status_code == 201, r.text
+    with store.tx() as con:
+        con.execute("UPDATE atribuicao_runs SET status=? WHERE id=?", (status, r.json()["id"]))
+    return int(r.json()["id"])
+
+
+def _regra(client, chaves: list[dict[str, Any]], nome: str = "cfg") -> int:  # type: ignore[no-untyped-def]
+    r = client.post("/api/configs/conciliacao", json={
+        "nome": nome, "keys": chaves,
+        "coluna_conciliacao_contabil": "v", "coluna_conciliacao_fiscal": "v"})
+    assert r.status_code == 201, r.text
+    return int(r.json()["id"])
+
+
+def _pares(client) -> dict[int, dict[str, Any]]:  # type: ignore[no-untyped-def]
+    return {p["id"]: p for p in client.get("/api/keys-pairs").json()["data"]}
+
+
+def _existe(client, chave: dict[str, Any]) -> bool:  # type: ignore[no-untyped-def]
+    return client.get(f"/api/keys/{chave['id']}").status_code == 200
+
+
+def test_par_diz_quem_o_usa() -> None:
+    client = _client()
+    _ck, _fk, pair = _mk_pair(client)
+    assert _pares(client)[pair["id"]]["usos"] == []
+
+    chaves = [{"keys_pair_id": pair["id"]}, {"keys_pair_id": pair["id"]}]
+    cfg = _regra(client, chaves, "Regra do mês")
+    run = _atribuicao(client, pair["id"], nome="Levar conta")
+    _atribuicao(client, pair["id"], "DONE")
+
+    assert _pares(client)[pair["id"]]["usos"] == [
+        {"tipo": "conciliacao", "id": cfg, "nome": "Regra do mês"},
+        {"tipo": "atribuicao", "id": run, "nome": "Levar conta"},
+    ]
+
+
+# FAILED conta: o app deixa iniciar de novo.
+@pytest.mark.parametrize("status", ["CREATED", "PENDING", "RUNNING", "FAILED"])
+def test_par_de_atribuicao_nao_concluida_nao_exclui(status: str) -> None:
+    client = _client()
+    ck, fk, pair = _mk_pair(client)
+    run = _atribuicao(client, pair["id"], status, nome="Levar conta")
+
+    r = client.delete(f"/api/keys-pairs/{pair['id']}")
+    assert r.status_code == 409
+    assert r.json() == {
+        "error": 'Não dá para excluir: em uso por atribuição "Levar conta".',
+        "usos": [{"tipo": "atribuicao", "id": run, "nome": "Levar conta"}],
+    }
+    assert pair["id"] in _pares(client) and _existe(client, ck) and _existe(client, fk)
+
+
+def test_atribuicao_sem_nome_tem_o_nome_da_lista() -> None:
+    client = _client()
+    _ck, _fk, pair = _mk_pair(client)
+    run = _atribuicao(client, pair["id"], nome=None)
+    assert _pares(client)[pair["id"]]["usos"][0]["nome"] == f"Atribuição #{run}"
+
+
+def test_excluir_par_de_atribuicao_concluida_apaga_as_chaves() -> None:
+    client = _client()
+    ck, fk, pair = _mk_pair(client)
+    _atribuicao(client, pair["id"], "DONE")
+
+    assert client.delete(f"/api/keys-pairs/{pair['id']}").status_code == 204
+    assert _pares(client) == {}
+    assert not _existe(client, ck) and not _existe(client, fk)
+
+
+def _outro_par(client, contabil: int) -> tuple[dict[str, Any], dict[str, Any]]:  # type: ignore[no-untyped-def]
+    fk = client.post("/api/keys", json={"nome": "fk2", "base_tipo": "FISCAL",
+                                        "base_subtipo": "x", "columns": ["nf2"]}).json()
+    par = client.post("/api/keys-pairs", json={"nome": "p2", "contabil_key_id": contabil,
+                                               "fiscal_key_id": fk["id"]}).json()
+    return fk, par
+
+
+def test_chave_dividida_com_outro_par_fica() -> None:
+    client = _client()
+    ck, fk, pair = _mk_pair(client)
+    fk2, par2 = _outro_par(client, ck["id"])
+
+    assert client.delete(f"/api/keys-pairs/{pair['id']}").status_code == 204
+    assert _existe(client, ck) and not _existe(client, fk)
+    assert _existe(client, fk2) and list(_pares(client)) == [par2["id"]]
+
+
+def test_chave_citada_direto_por_regra_antiga_fica() -> None:
+    client = _client()
+    ck, fk, pair = _mk_pair(client)
+    fk2, par2 = _outro_par(client, ck["id"])
+    _regra(client, [{"contabil_key_id": ck["id"], "fiscal_key_id": fk["id"]}])
+    assert client.delete(f"/api/keys-pairs/{par2['id']}").status_code == 204
+
+    # Citar a chave direto não é usar o par.
+    assert client.delete(f"/api/keys-pairs/{pair['id']}").status_code == 204
+    assert _existe(client, ck) and _existe(client, fk) and not _existe(client, fk2)
+
+
+def test_excluir_par_sem_um_lado_ou_que_nao_existe() -> None:
+    client = _client()
+    ck, fk, pair = _mk_pair(client)
+    with client.app.state.store.tx() as con:  # type: ignore[attr-defined]
+        con.execute("DELETE FROM keys_definitions WHERE id=?", (fk["id"],))
+
+    assert client.delete(f"/api/keys-pairs/{pair['id']}").status_code == 204
+    assert not _existe(client, ck)
+    assert client.delete(f"/api/keys-pairs/{pair['id']}").status_code == 204
+    assert client.delete("/api/keys-pairs/999").status_code == 204
+
+
+def test_excluir_chave_de_atribuicao_nao_concluida_diz_qual() -> None:
+    client = _client()
+    ck, fk, pair = _mk_pair(client)
+    cfg = _regra(client, [{"keys_pair_id": pair["id"]}])
+    run = _atribuicao(client, pair["id"], "FAILED")
+
+    for chave in (ck, fk):
+        r = client.delete(f"/api/keys/{chave['id']}")
+        assert r.status_code == 409
+        assert r.json() == {
+            "error": 'Não dá para excluir: em uso por par "p", configuração "cfg", atribuição "atr".',
+            "usos": [{"tipo": "conciliacao", "id": cfg, "nome": "cfg"},
+                     {"tipo": "atribuicao", "id": run, "nome": "atr"}],
+        }
+
+
+def test_regra_conta_as_conciliacoes_que_a_usam() -> None:
+    client = _client()
+    store = client.app.state.store  # type: ignore[attr-defined]
+    _ck, _fk, pair = _mk_pair(client)
+    urls = {
+        "conciliacao": {"nome": "c", "keys": [{"keys_pair_id": pair["id"]}],
+                        "coluna_conciliacao_contabil": "v", "coluna_conciliacao_fiscal": "v"},
+        "estorno": {"nome": "e"}, "cancelamento": {"nome": "c"}, "mapeamento": {"nome": "m"},
+    }
+    ids = {tipo: [client.post(f"/api/configs/{tipo}", json=corpo).json()["id"] for _ in range(2)]
+           for tipo, corpo in urls.items()}
+    colunas = ", ".join(f"config_{t}_id" for t in urls)
+
+    def job(status: str, etapas: str | None) -> None:
+        with store.tx() as con:
+            con.execute(f"INSERT INTO jobs_conciliacao (status, etapas, {colunas}) "
+                        "VALUES (?,?,?,?,?,?)", (status, etapas, *(ids[t][0] for t in urls)))
+
+    for status in ("PENDING", "RUNNING", "DONE", "FAILED"):
+        job(status, '["estorno", "cancelamento", "conciliacao"]')
+    job("DONE", None)  # de antes de "etapas": conciliação e as regras escolhidas
+    job("DONE", '["estorno"]')  # a etapa que ficou de fora não usou a regra
+
+    def usos(tipo: str) -> list[int]:
+        do_tipo = {x["id"]: x["usos"] for x in client.get(f"/api/configs/{tipo}").json()}
+        return [do_tipo[i] for i in ids[tipo]]
+
+    assert usos("estorno") == [6, 0]
+    assert usos("conciliacao") == usos("cancelamento") == usos("mapeamento") == [5, 0]
+
+    with store.tx() as con:  # excluída da lista, deixa de contar
+        con.execute("DELETE FROM jobs_conciliacao")
+    assert usos("estorno") == [0, 0]
+
+
+def _consultas(client, url: str, tabela: str, monkeypatch) -> int:  # type: ignore[no-untyped-def]
+    store = client.app.state.store
+    feitas: list[str] = []
+    with monkeypatch.context() as m:
+        for nome in ("query_one", "query_all"):
+            def contar(sql, params=(), original=getattr(store, nome)):  # type: ignore[no-untyped-def]
+                feitas.append(sql)
+                return original(sql, params)
+
+            m.setattr(store, nome, contar)
+        assert client.get(url).status_code == 200
+    return sum(tabela in sql for sql in feitas)
+
+
+def test_contar_os_usos_e_uma_consulta_so(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    client = _client()
+    _ck, _fk, pair = _mk_pair(client)
+    corpos = {
+        "/api/keys-pairs": ({"contabil_key_id": pair["contabil_key_id"],
+                             "fiscal_key_id": pair["fiscal_key_id"]}, "atribuicao_runs"),
+        "/api/configs/conciliacao": ({"keys": [{"keys_pair_id": pair["id"]}]}, "jobs_conciliacao"),
+        **{f"/api/configs/{t}": ({"nome": t}, "jobs_conciliacao")
+           for t in ("estorno", "cancelamento", "mapeamento")},
+    }
+    for url, (corpo, tabela) in corpos.items():
+        if url != "/api/keys-pairs":
+            client.post(url, json=corpo)
+        assert _consultas(client, url, tabela, monkeypatch) == 1, url
+        for _ in range(49):
+            assert client.post(url, json=corpo).status_code == 201
+        assert _consultas(client, url, tabela, monkeypatch) == 1, url
+
+
+def test_o_que_ja_foi_feito_continua_abrindo(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    c = Cenario(tmp_path)
+    client = TestClient(create_app(store=c.store, data=c.data))
+    a = c.base("CONTABIL", [["nota", "valor", "conta"], ["1", 10, "A"], ["2", 5, "B"]])
+    b = c.base("FISCAL", [["nf", "valor"], ["1", 10], ["3", 7]])
+    ck, fk, pair = _mk_pair(client)
+    cfg = client.post("/api/configs/conciliacao", json={
+        "nome": "cfg", "base_contabil_id": a, "base_fiscal_id": b,
+        "keys": [{"keys_pair_id": pair["id"]}],
+        "coluna_conciliacao_contabil": "valor", "coluna_conciliacao_fiscal": "valor"}).json()["id"]
+    job = c.rodar({"configConciliacaoId": cfg, "nome": "job"})
+    atrib = client.app.state.atribuicoes  # type: ignore[attr-defined]
+    run = atrib.create_run({"baseOrigemId": a, "baseDestinoId": b, "selectedColumns": ["conta"],
+                            "keysPairs": [{"keysPairId": pair["id"]}]})["id"]
+    atrib.start_run(run)
+    c._rodar("atribuicao_runs", atrib.process)
+    with c.store.tx() as con:  # o que o JobWorker faria
+        con.execute("UPDATE jobs_conciliacao SET status='DONE' WHERE id=?", (job,))
+        con.execute("UPDATE atribuicao_runs SET status='DONE' WHERE id=?", (run,))
+
+    atrib.export(run)
+    c._rodar("atribuicao_export_jobs", atrib.process_export)
+    c.exportar(job)
+
+    def abrir() -> dict[str, Any]:
+        urls = [f"/api/conciliacoes/{job}/resultado", f"/api/conciliacoes/{job}/resultado?search=1",
+                f"/api/atribuicoes/runs/{run}", f"/api/atribuicoes/runs/{run}/results?search=1",
+                "/api/atribuicoes/runs"]
+        out = {}
+        for url in urls:
+            r = client.get(url)
+            assert r.status_code == 200, url
+            out[url] = r.json()
+        detalhe = client.get(f"/api/conciliacoes/{job}").json()
+        for contagens in (detalhe["metrics"]["byStatus"], detalhe["metrics"]["byGroup"]):
+            contagens.sort(key=str)  # no empate o banco não fixa a ordem
+        # O nome da regra some porque ela foi excluída, não por causa do par.
+        out["detalhe"] = {**detalhe, "job": {**detalhe["job"], "config_conciliacao_nome": None}}
+        out["export"] = c.exportar(job)
+        assert atrib.export(run)[1]["status"] == "ready"
+        assert client.get(f"/api/atribuicoes/runs/{run}/download-xlsx").status_code == 200
+        return out
+
+    antes = abrir()
+    assert antes[f"/api/conciliacoes/{job}/resultado"]["keys"] == ["CHAVE_1"]
+    assert antes[f"/api/conciliacoes/{job}/resultado?search=1"]["total"] == 2
+    assert client.delete(f"/api/configs/conciliacao/{cfg}").status_code == 204
+    assert client.delete(f"/api/keys-pairs/{pair['id']}").status_code == 204
+    assert not _existe(client, ck) and not _existe(client, fk)
+    assert abrir() == antes
+
+
+# ------------------------------------------------------------------ duas janelas
+def test_excluido_no_meio_da_listagem_fica_de_fora(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    client = _client()
+    _ck, _fk, pair = _mk_pair(client)
+    _regra(client, [{"keys_pair_id": pair["id"]}])
+    state = client.app.state  # type: ignore[attr-defined]
+    monkeypatch.setattr(state.keys, "get_pair", lambda _id: None)
+    monkeypatch.setattr(state.configs, "get_conciliacao", lambda _id: None)
+    assert client.get("/api/keys-pairs").json()["data"] == []
+    assert client.get("/api/configs/conciliacao").json() == []
+
+
+def _criar_e_excluir(criar: str, excluir_na_frente: bool):  # type: ignore[no-untyped-def]
+    """Uma janela cria ou edita a regra (ou cria a atribuição) enquanto a outra exclui o par dela."""
+    def montar(pasta):  # type: ignore[no-untyped-def]
+        c = Cenario(pasta)
+        client = TestClient(create_app(store=c.store, data=c.data))
+        _ck, _fk, pair = _mk_pair(client)
+        with c.store.tx() as con:
+            ids = [con.execute("INSERT INTO bases (tipo, nome) VALUES (?, ?)", (t, t)).lastrowid
+                   for t in ("CONTABIL", "FISCAL")]
+        state = client.app.state  # type: ignore[attr-defined]
+        antiga = state.configs.create_conciliacao(
+            nome="antiga", base_contabil_id=ids[0], base_fiscal_id=ids[1], chaves_contabil={},
+            chaves_fiscal={}, coluna_conciliacao_contabil="v", coluna_conciliacao_fiscal="v")["id"]
+
+        def regra() -> None:
+            corpo = {"nome": "r", "keys": [{"keys_pair_id": pair["id"]}]}
+            if criar == "atribuicao":
+                state.atribuicoes.create_run({"baseOrigemId": ids[0], "baseDestinoId": ids[1],
+                                              "keysPairs": [{"keysPairId": pair["id"]}]})
+            elif criar == "edicao":
+                state.configs.update_conciliacao(antiga, corpo)
+            else:
+                state.configs.create_conciliacao_from_body(corpo)
+
+        def excluir() -> None:
+            state.keys.delete_pair(pair["id"])
+
+        def tentar() -> None:
+            try:
+                (regra if excluir_na_frente else excluir)()
+            except (ValueError, KeyInUse):
+                pass  # quem chegou depois é recusado
+
+        def conferir(_saida: Any) -> None:
+            citado = c.store.query_one(
+                "SELECT 1 FROM configs_conciliacao_keys UNION ALL SELECT 1 FROM atribuicao_run_keys")
+            assert not citado or state.keys.get_pair(pair["id"]), "ficou citando um par excluído"
+
+        def principal() -> None:
+            try:
+                (excluir if excluir_na_frente else regra)()
+            except (ValueError, KeyInUse):
+                pass
+
+        return c, principal, tentar, conferir
+
+    return montar
+
+
+@pytest.mark.parametrize("excluir_na_frente", [False, True])
+@pytest.mark.parametrize("criar", ["conciliacao", "edicao", "atribuicao"])
+def test_criar_enquanto_o_par_e_excluido(  # type: ignore[no-untyped-def]
+    tmp_path, monkeypatch, criar: str, excluir_na_frente: bool
+) -> None:
+    em_cada_passo(tmp_path, monkeypatch, _criar_e_excluir(criar, excluir_na_frente))

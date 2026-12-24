@@ -62,7 +62,7 @@ def delete_key(key_id: int, request: Request):  # type: ignore[no-untyped-def]
     try:
         _svc(request).delete_key(key_id)
     except KeyInUse as e:
-        return JSONResponse(status_code=409, content={"error": str(e)})
+        return JSONResponse(status_code=409, content={"error": str(e), "usos": e.usos})
     return Response(status_code=204)
 
 
@@ -101,5 +101,5 @@ def delete_pair(pair_id: int, request: Request) -> Response:
     try:
         _svc(request).delete_pair(pair_id)
     except KeyInUse as e:
-        return JSONResponse(status_code=409, content={"error": str(e)})
+        return JSONResponse(status_code=409, content={"error": str(e), "usos": e.usos})
     return Response(status_code=204)
