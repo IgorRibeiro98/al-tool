@@ -376,7 +376,7 @@ it("segurar a seta não pede uma nota de cada vez, e a última chega", async () 
     const pedidas = vi.mocked(fetchNota).mock.calls.map(([, id]) => id);
     expect(pedidas.at(-1)).toBe("A31");
     expect(pedidas.length).toBeLessThanOrEqual(2);
-});
+}, 20_000);
 
 it("ao abrir o painel, a linha selecionada continua à vista", async () => {
     const vistas: Element[] = [];

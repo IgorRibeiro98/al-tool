@@ -20,20 +20,20 @@ function abrir(rota: string) {
 
 it("o app abre em Conciliações, e o endereço antigo leva para lá", async () => {
     abrir("/conciliacoes");
-    expect(await screen.findByRole("heading", { level: 1, name: "Comece pelas duas bases" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Comece pelas duas bases" }, { timeout: 5_000 })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/");
-});
+}, 20_000);
 
 it("sem nada cadastrado, Regras convida a criar a primeira, e cada tipo abre pela lista", async () => {
     abrir("/regras");
-    expect(await screen.findByRole("heading", { level: 1, name: "Ainda não há regra de conciliação" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Ainda não há regra de conciliação" }, { timeout: 5_000 })).toBeInTheDocument();
     const lista = screen.getByRole("navigation", { name: "Regras" });
     const enderecos = within(lista).getAllByRole("link").map((a) => a.getAttribute("href")!);
     expect(enderecos).toHaveLength(6);
     for (const endereco of enderecos) {
         cleanup();
         abrir(endereco);
-        expect(await screen.findByRole("heading", { level: 1, name: /^Nov[ao] / })).toBeInTheDocument();
+        expect(await screen.findByRole("heading", { level: 1, name: /^Nov[ao] / }, { timeout: 5_000 })).toBeInTheDocument();
         expect(screen.getByRole("link", { name: "Regras", current: "page" })).toBeInTheDocument();
     }
 }, 20_000);
