@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -10,9 +11,9 @@ import pytest
 from cenario import Cenario
 
 from altool.engine import atribuicao as motor
-from altool.services import atribuicoes, retroativo
+from altool.services import atribuicoes, colunas_valor, retroativo
 from altool.services.atribuicoes import AtribuicaoService
-from altool.services.jobs import process_pending_once, recuperar_interrompidos
+from altool.services.jobs import JobWorker, process_pending_once, recuperar_interrompidos
 from altool.services.keys import KeysService
 
 LIVRO = [["Nota", "CFOP", "Situação", None, "Nº", "Nª"],
@@ -29,6 +30,7 @@ class Copias(Cenario):
         self.svc = AtribuicaoService(self.store, self.data, self.keys)
         self.fiscal = self.base("FISCAL", LIVRO, nome="Livro", periodo="11/2025")
         self.contabil = self.base("CONTABIL", RAZAO, nome="Razão", periodo="11/2025")
+        self._uma_hora_antes("ingest_jobs")
         lados = [self.keys.create_key(nome="k", base_tipo=t, base_subtipo="x", columns=["nota"])["id"]
                  for t in ("CONTABIL", "FISCAL")]
         self.par = self.keys.create_pair(nome="p", contabil_key_id=lados[0], fiscal_key_id=lados[1])
@@ -58,10 +60,8 @@ class Copias(Cenario):
 
     def reler(self, base: int, linhas: list[list]) -> None:
         """Outra planilha na mesma base, uma hora depois do que já foi feito."""
+        self._uma_hora_antes("atribuicao_runs", "ingest_jobs")
         with self.store.tx() as con:
-            for tabela in ("atribuicao_runs", "ingest_jobs"):
-                con.execute(f"UPDATE {tabela} SET created_at=datetime(created_at, '-1 hour'), "
-                            "updated_at=datetime(updated_at, '-1 hour')")
             con.execute("UPDATE avisos SET created_at=datetime(created_at, '-1 hour')")
             con.execute("UPDATE atribuicao_runs SET fotografia=json_set(fotografia, '$.quando', "
                         "datetime(json_extract(fotografia, '$.quando'), '-1 hour')) "
@@ -69,6 +69,12 @@ class Copias(Cenario):
             con.execute("UPDATE bases SET arquivo_caminho=? WHERE id=?",
                         (str(self.arquivo(linhas)), base))
         self.ingerir(base)
+
+    def _uma_hora_antes(self, *tabelas: str) -> None:
+        with self.store.tx() as con:
+            for tabela in tabelas:
+                con.execute(f"UPDATE {tabela} SET created_at=datetime(created_at, '-1 hour'), "
+                            "updated_at=datetime(updated_at, '-1 hour')")
 
     def sem_fotografia(self) -> None:
         with self.store.tx() as con:
@@ -159,6 +165,10 @@ def test_atribuicao_antiga_so_ganha_titulo_que_e_certo(c: Copias) -> None:
     c.reler(c.fiscal, TROCADO)
     c.sem_fotografia()
     assert c.titulos(run) == ["n_"]
+    # Lida no segundo em que ela foi criada, não se sabe o que veio antes.
+    with c.store.tx() as con:
+        con.execute("UPDATE ingest_jobs SET updated_at=(SELECT created_at FROM atribuicao_runs)")
+    assert c.titulos(run) == ["n_"]
 
 
 def test_base_de_origem_excluida_mantem_os_titulos(c: Copias) -> None:
@@ -236,6 +246,9 @@ def test_antiga_e_fotografada_ao_abrir_o_app(c: Copias) -> None:
 @pytest.mark.parametrize("com_aviso,mexida,leitura,relida", [
     # O aviso é gravado ao fim da rodada: diz quando ela foi, mesmo exportada depois.
     (True, "14:00", "11:00", False), (True, "14:00", "13:00", True),
+    # No mesmo segundo, não se sabe o que veio antes.
+    (True, "14:00", "12:00", None), (False, None, "12:00", None),
+    (False, "14:00", "10:00", None), (False, "14:00", "14:00", None),
     # Nunca exportada: a última mudança foi o fim da rodada.
     (False, None, "11:00", False), (False, None, "13:00", True),
     # Exportada às 14:00 e sem aviso, só se sabe que rodou entre as 10:00 e as 14:00.
@@ -265,11 +278,67 @@ def test_antiga_corrigida_e_relida_antes_de_rodar_nao_diz_que_a_copia_se_perdeu(
     run = c.criar()
     c.reler(c.fiscal, LIVRO)
     c.reler(c.contabil, RAZAO)
+    c._uma_hora_antes("ingest_jobs")
     c.svc.start_run(run)
     c.processar()
     c.sem_fotografia()
     assert [x["cfop"] for x in c.bases.preview(c.contabil)["rows"]] == ["1101", "1556", None]
     assert c.run(run)["base_destino"]["relida"] is False
+
+
+def _relida(c: Copias, run: int, lado: str) -> bool | None:
+    return c.run(run)[f"base_{lado}"]["relida"]  # type: ignore[no-any-return]
+
+
+@pytest.mark.parametrize("antiga", [False, True])
+@pytest.mark.parametrize("lado", ["origem", "destino"])
+def test_relida_logo_depois_da_copia(
+    c: Copias, monkeypatch: pytest.MonkeyPatch, lado: str, antiga: bool
+) -> None:
+    """Pedida durante a cópia, a leitura vem logo depois dela, no mesmo segundo."""
+    outro = {"origem": "destino", "destino": "origem"}[lado]
+    base = {"origem": c.fiscal, "destino": c.contabil}[lado]
+    original = atribuicoes.atribuir
+
+    def pedir_no_meio(*a: Any, **k: Any) -> Any:
+        c.bases.enqueue_ingest(base, reler=True)
+        return original(*a, **k)
+
+    monkeypatch.setattr(atribuicoes, "atribuir", pedir_no_meio)
+    run = c.criar()
+    c.svc.start_run(run)
+    worker = JobWorker(c.store, [
+        ("ingest_jobs", lambda j: c.bases.process_ingest(int(j["base_id"]))),
+        ("atribuicao_runs", c.svc.process)], poll_interval=0.01)
+    worker.start()
+    try:
+        limite = time.monotonic() + 20
+        while [r["status"] for r in c.store.query_all(
+                "SELECT status FROM atribuicao_runs UNION ALL "
+                "SELECT status FROM ingest_jobs WHERE id=3")] != ["DONE", "DONE"]:
+            assert time.monotonic() < limite
+            time.sleep(0.01)
+    finally:
+        worker.stop()
+    if antiga:
+        c.sem_fotografia()
+        assert _relida(c, run, lado) is not False
+    else:
+        assert _relida(c, run, lado) is True
+    assert _relida(c, run, outro) is False
+
+
+def test_mudar_a_base_sem_a_ler_de_novo_nao_e_relida(c: Copias) -> None:
+    run = c.copiar()
+    c.copiar("situa__o")
+    colunas_valor.criar_manual(c.store, c.data, c.contabil, "valor", "ABS")
+    with c.store.tx() as con:
+        con.execute("UPDATE bases SET arquivo_caminho='sumiu.xlsx'")
+    c.bases.enqueue_ingest(c.contabil, reler=True)
+    assert process_pending_once(
+        c.store, "ingest_jobs", lambda j: c.bases.process_ingest(int(j["base_id"])))
+    assert c.store.query_one("SELECT 1 FROM ingest_jobs WHERE status='FAILED'")
+    assert _relida(c, run, "destino") is False
 
 
 def test_antiga_sem_nenhuma_base_abre_sem_inventar_nada(c: Copias) -> None:

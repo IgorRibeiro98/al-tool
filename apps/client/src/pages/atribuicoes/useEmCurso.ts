@@ -17,18 +17,18 @@ const comoTerminou = async (id: number) => {
 };
 
 /**
- * Com um filtro ligado, a que termina sai da lista, ou nem estava nela. Aqui vêm as que estão na fila ou rodando e as
- * que deixaram de estar. `naLista`: as que a tela mostra, que também contam como vistas.
+ * As que estão na fila ou rodando e as que deixaram de estar, apareçam ou não na lista: com um filtro ligado, a que
+ * termina sai dela, e em Todas a antiga pode estar mais abaixo. `naLista`: as que a tela mostra, que também contam
+ * como vistas.
  */
-export function useEmCurso(queryKey: readonly unknown[], comFiltro: boolean, naLista: AtribuicaoRun[], intervalo: number | false) {
+export function useEmCurso(queryKey: readonly unknown[], naLista: AtribuicaoRun[], intervalo: number | false) {
     const vistas = useRef(new Set<number>());
     const jaTerminaram = useRef<AtribuicaoRun[]>([]);
     useEffect(() => {
         for (const { id, status } of naLista) {
             if (isRunActive(status)) vistas.current.add(id);
-            else if (!comFiltro) vistas.current.delete(id); // a lista já disse como ela terminou
         }
-    }, [naLista, comFiltro]);
+    }, [naLista]);
 
     const { data } = useQuery({
         queryKey,
@@ -45,7 +45,6 @@ export function useEmCurso(queryKey: readonly unknown[], comFiltro: boolean, naL
             jaTerminaram.current = [...jaTerminaram.current.filter((r) => !ativas.has(r.id) && !sairam.includes(r.id)), ...terminadas];
             return [...ativas.values(), ...jaTerminaram.current];
         },
-        enabled: comFiltro,
         staleTime: 0,
         gcTime: 0,
         // Mais uma vez depois da última, que é quando se sabe como ela terminou.

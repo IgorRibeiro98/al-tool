@@ -244,7 +244,8 @@ def aplicar_no_destino(
     """Grava as colunas atribuídas na própria base de destino, criando as que faltam.
 
     `result` já traz o valor final de cada célula (modo de escrita aplicado); as linhas sem
-    correspondência não são tocadas. `columns` são as mesmas de `atribuir`, na mesma ordem. Chame numa transação: quem lê não pode ver a coluna vazia.
+    correspondência não são tocadas. `columns` são as mesmas de `atribuir`, na mesma ordem. Chame
+    numa transação: quem lê não pode ver a coluna vazia.
     """
     if not columns:
         return

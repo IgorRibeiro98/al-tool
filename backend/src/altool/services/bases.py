@@ -305,7 +305,8 @@ class BasesService:
                 )
             tx.execute(
                 "UPDATE bases SET tabela_sqlite=?, linhas=?, coluna_valor=NULL, "
-                "conversion_status='READY', updated_at=datetime('now') WHERE id=?",
+                "conversion_status='READY', leituras=leituras+1, updated_at=datetime('now') "
+                "WHERE id=?",
                 (table, lido.linhas, base_id),
             )
             versoes.mudou(tx, base_id)

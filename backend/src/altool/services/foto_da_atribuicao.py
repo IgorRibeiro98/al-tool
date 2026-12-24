@@ -1,9 +1,13 @@
 """A fotografia de uma atribuição: as bases e os títulos das colunas copiadas, como eram.
 
     {"quando": "2026-12-24 12:00:00", "origem": base | None, "destino": base | None,
-     "titulos": {coluna: título na planilha de origem}}
+     "titulos": {coluna: título na planilha de origem}, "leituras": {"origem": 2, "destino": 1}}
 
-`quando` é a hora da rodada. Nulo, se não se sabe: vai no lugar `entre`, [a criação, a última mudança].
+`leituras` é `bases.leituras`, que só `BasesService._ler` muda, junto com a tabela e as colunas:
+outro número é outra leitura. A tirada depois da rodada (`tirar_depois`) não o tem, e compara a hora.
+
+`quando` é a hora da rodada. Nulo, se não se sabe: vai no lugar `entre`, [a criação, a última
+mudança].
 
 É tirada ao criar e de novo ao rodar, com a trava dos dados, das tabelas que foram usadas. Relida, a
 base pode dar o mesmo nome interno a outra coluna: sem a fotografia, o título seria o da outra.
@@ -23,13 +27,17 @@ LADOS = ("origem", "destino")
 def tirar(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, Any]:
     """Das bases como estão agora."""
     agora = store.query_one("SELECT datetime('now') t")
+    leituras = _leituras(store, {run[f"base_{lado}_id"] for lado in LADOS})
     return {"quando": agora["t"], **_lados(store, run),  # type: ignore[index]
-            "titulos": _titulos(store, run)}
+            "titulos": _titulos(store, run),
+            "leituras": {lado: leituras[run[f"base_{lado}_id"]]["leituras"] for lado in LADOS
+                         if run[f"base_{lado}_id"] in leituras}}
 
 
 def tirar_depois(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, Any]:
     """Para a que é de antes de haver fotografia: só o que ainda é certo."""
     foto = {**tirar(store, run), "quando": _hora_da_rodada(store, run)}
+    del foto["leituras"]  # são as de hoje, e não as da rodada
     if foto["quando"] is None:
         foto["entre"] = [run["created_at"], run["updated_at"]]
     # Sem saber a hora, título e contagem só valem se a base não foi lida desde a criação.
@@ -41,9 +49,13 @@ def tirar_depois(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, Any]
 
 
 def _hora_da_rodada(store: MetadataStore, run: Mapping[str, Any]) -> str | None:
-    """Os avisos são gravados quando ela termina. Sem eles, `updated_at`, que só a exportação muda depois."""
+    """Os avisos são gravados quando ela termina.
+
+    Sem eles, vale `updated_at`, que só a exportação muda depois.
+    """
     aviso = store.query_one(
-        "SELECT min(created_at) t FROM avisos WHERE escopo='atribuicao' AND escopo_id=?", (run["id"],))
+        "SELECT min(created_at) t FROM avisos WHERE escopo='atribuicao' AND escopo_id=?",
+        (run["id"],))
     if aviso and aviso["t"]:
         return str(aviso["t"])
     exportada = run["export_status"] or store.query_one(
@@ -51,41 +63,49 @@ def _hora_da_rodada(store: MetadataStore, run: Mapping[str, Any]) -> str | None:
     return None if exportada else run["updated_at"]
 
 
-def _lida_depois(leitura: str | None, foto: Mapping[str, Any]) -> bool | None:
-    """Se a última leitura da base foi depois da rodada. None se não se sabe qual veio antes."""
-    if leitura is None:
+def _lida_depois(
+    leitura: Mapping[str, Any] | None, foto: Mapping[str, Any], lado: str
+) -> bool | None:
+    """Se a última leitura da base foi depois da rodada. None se não se sabe qual veio antes.
+
+    A hora é em segundos: a leitura do mesmo segundo pode ter sido antes ou depois.
+    """
+    if leitura is None:  # a base foi excluída
         return False
-    if foto["quando"] is not None:
-        return leitura > foto["quando"]
-    criada, mexida = foto["entre"]
-    return True if leitura > mexida else False if leitura <= criada else None
+    if lado in foto.get("leituras", {}):
+        return bool(leitura["leituras"] != foto["leituras"][lado])
+    hora = leitura["quando"]
+    if hora is None:
+        return False
+    antes, depois = foto.get("entre") or (foto["quando"], foto["quando"])
+    return True if hora > depois else False if hora < antes else None
 
 
 def relida(store: MetadataStore, base_id: object, desde: str) -> bool:
-    """Se a base foi lida de novo depois de `desde`: as linhas e as colunas podem ser outras.
+    """Se a base pode ter sido lida de novo depois de `desde`: linhas e colunas podem ser outras.
 
     Uma leitura em andamento ou que falhou também conta: a tabela pode já ter sido trocada.
     """
     return store.query_one(
-        "SELECT 1 FROM ingest_jobs WHERE base_id=? AND status <> 'PENDING' AND updated_at > ?",
+        "SELECT 1 FROM ingest_jobs WHERE base_id=? AND status <> 'PENDING' AND updated_at >= ?",
         (base_id, desde)) is not None
 
 
 def descrever(store: MetadataStore, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Cada atribuição com `base_origem`, `base_destino` e `colunas`, sem consultar o DuckDB.
 
-    `linhas` são as da rodada ou, antes dela, as de hoje; None se não se sabe. A base excluída vem da
-    fotografia, com `excluida`; None só se nem ela diz qual era. `relida`: tem outros dados desde a
+    `linhas` são as da rodada ou, antes dela, as de hoje; None se não se sabe. A base excluída vem
+    da fotografia, com `excluida`; None só se nem ela diz qual era. `relida`: tem outros dados desde a
     rodada, e o que foi gravado nela se perdeu; None se não se sabe.
     """
     ids = {run[f"base_{lado}_id"] for run in runs for lado in LADOS}
-    hoje, leituras = _bases(store, ids), _ultimas_leituras(store, ids)
+    hoje, leituras = _bases(store, ids), _leituras(store, ids)
     return [_descrever(store, run, hoje, leituras) for run in runs]
 
 
 def _descrever(
     store: MetadataStore, run: dict[str, Any], hoje: dict[int, dict[str, Any]],
-    leituras: dict[int, str],
+    leituras: dict[int, dict[str, Any]],
 ) -> dict[str, Any]:
     guardada = run.pop("fotografia", None)
     foto = json.loads(guardada) if guardada else tirar_depois(store, run)
@@ -96,9 +116,10 @@ def _descrever(
         if base:
             linhas = base["linhas"]
             if rodou:
-                linhas = run["total_destino"] if lado == "destino" else (foto[lado] or {}).get("linhas")
+                da_foto = (foto[lado] or {}).get("linhas")
+                linhas = run["total_destino"] if lado == "destino" else da_foto
             base = {**base, "linhas": linhas, "excluida": base_id not in hoje,
-                    "relida": rodou and _lida_depois(leituras.get(base_id), foto)}
+                    "relida": rodou and _lida_depois(leituras.get(base_id), foto, lado)}
         run[f"base_{lado}"] = base
     # A que não rodou vai copiar o que tiver esse nome na hora.
     titulos = foto["titulos"] if rodou else {**foto["titulos"], **_titulos(store, run)}
@@ -125,16 +146,17 @@ def _bases(store: MetadataStore, ids: Iterable[object]) -> dict[int, dict[str, A
                 f"WHERE id IN ({', '.join('?' * len(unicos))})", unicos)}
 
 
-def _ultimas_leituras(store: MetadataStore, ids: Iterable[object]) -> dict[int, str]:
-    """A que falhou não conta: a base continua com os dados que tinha."""
+def _leituras(store: MetadataStore, ids: Iterable[object]) -> dict[int, dict[str, Any]]:
+    """Quantas foram e a hora da última. A que falhou não conta: a base continua com o que tinha."""
     unicos = tuple(ids)
-    return {r["base_id"]: r["quando"] for r in store.query_all(
-        "SELECT base_id, max(updated_at) quando FROM ingest_jobs WHERE status='DONE' "
-        f"AND base_id IN ({', '.join('?' * len(unicos))}) GROUP BY base_id", unicos)}
+    return {r["id"]: dict(r) for r in store.query_all(
+        "SELECT id, leituras, (SELECT max(updated_at) FROM ingest_jobs "
+        "WHERE base_id=bases.id AND status='DONE') quando FROM bases "
+        f"WHERE id IN ({', '.join('?' * len(unicos))})", unicos)}
 
 
 def _titulos(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, str]:
-    """Os das colunas escolhidas; fica de fora a que a planilha não intitula, ou que a base não tem."""
+    """Os das colunas escolhidas, menos a que a planilha não intitula ou que a base não tem."""
     escolhidas = set(_escolhidas(run))
     return {r["sqlite_name"]: titulo for r in store.query_all(
                 "SELECT sqlite_name, excel_name FROM base_columns WHERE base_id=?",

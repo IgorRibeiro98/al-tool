@@ -61,6 +61,7 @@ const copia = (campos: Partial<AtribuicaoRun> = {}): AtribuicaoRun => ({
     avisos: 0,
     export_status: null,
     created_at: "2026-12-23 12:00:00",
+    updated_at: "2026-12-23 12:00:00",
     ...campos,
 });
 const POR_INICIAR: Partial<AtribuicaoRun> = { status: "CREATED", linhas: null, total_destino: null };
@@ -72,12 +73,15 @@ const FALHOU: Partial<AtribuicaoRun> = { ...POR_INICIAR, status: "FAILED", erro:
 let servidor: { runs: AtribuicaoRun[]; bases: Array<Pick<Base, "id" | "tipo" | "nome">> };
 const resposta = (data: unknown) => ({ data }) as never;
 const recusa = (status: number, error?: string) => ({ response: { status, data: { error } } });
+let mudancas = 0;
 const mudar = (id: number, campos: Partial<AtribuicaoRun>) => {
-    servidor.runs = servidor.runs.map((r) => (r.id === id ? { ...r, ...campos } : r));
+    const updated_at = `2026-12-23 13:00:${String(++mudancas).padStart(2, "0")}`;
+    servidor.runs = servidor.runs.map((r) => (r.id === id ? { ...r, ...campos, updated_at } : r));
 };
 
 beforeEach(() => {
     vi.resetAllMocks();
+    mudancas = 0;
     // Todo arquivo que monta um roteador imprime isto, que não é daqui.
     const { warn } = console;
     vi.spyOn(console, "warn").mockImplementation((...ditos) => void (/Future Flag/.test(String(ditos[0])) || warn(...ditos)));
@@ -612,6 +616,74 @@ it.each<[string, string, string]>([
     await passar(20_000);
     expect(listRuns).toHaveBeenCalledTimes(paradas);
     expect(getRun).toHaveBeenCalledTimes(1);
+});
+
+const filtrar = async (usuario: Usuario, nome: RegExp) => {
+    await usuario.click(screen.getByRole("button", { name: nome }));
+    await passar(3000);
+};
+/** Tudo que foi dito em voz alta, na ordem. */
+const ouvir = () => {
+    const ditos: string[] = [];
+    const regiao = screen.getAllByRole("status")[0];
+    new MutationObserver(() => ditos.push(regiao.textContent!)).observe(regiao, { childList: true, characterData: true, subtree: true });
+    return ditos;
+};
+const FIM = "Um terminou. Achou par para 901 de 1.034 linhas";
+
+it.each<[string, string, RegExp[], RegExp[]]>([
+    ["de Prontas", "prontas", [/^Todas/], [/^Prontas/, /^Todas/, /^Prontas/, /^Todas/]],
+    ["de Rodando", "rodando", [/^Todas/], [/^Prontas/, /^Todas/, /^Prontas/]],
+    ["de Todas, e termina com o filtro", "", [/^Prontas/], [/^Todas/, /^Prontas/, /^Todas/]],
+    ["de Todas, e termina na volta", "", [/^Prontas/, /^Todas/], [/^Prontas/, /^Todas/]],
+])("trocar de filtro não repete o fim: %s", async (_, situacao, antes, depois) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    servidor.runs = [copia({ id: 2, nome: "Dois" }), copia({ nome: "Um", ...RODANDO })];
+    const { usuario } = abrir(`/atribuicoes?situacao=${situacao}`);
+    await linha(situacao === "prontas" ? "Dois" : "Um");
+    await passar(2000);
+    for (const filtro of antes) await filtrar(usuario, filtro);
+    const ditos = ouvir();
+    mudar(1, copia({ nome: "Um" }));
+    await passar(4000);
+    expect(anuncio()).toBe(FIM);
+    for (const filtro of depois) await filtrar(usuario, filtro);
+    expect(ditos).toEqual([FIM]);
+});
+
+it("a antiga que rodava com o filtro é anunciada em Todas, onde ainda não aparece", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const novas = Array.from({ length: 25 }, (_, i) => copia({ id: 100 - i, nome: `Nova ${i}` }));
+    servidor.runs = [...novas, copia({ nome: "Um", ...RODANDO })];
+    const { usuario } = abrir("/atribuicoes?situacao=prontas");
+    await linha("Nova 3");
+    await passar(2000);
+    await filtrar(usuario, /^Todas/);
+    mudar(1, copia({ nome: "Um" }));
+    await passar(4000);
+    expect(anuncio()).toBe(FIM);
+});
+
+it("a que falhou e foi iniciada de novo só é anunciada quando falha de novo", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    servidor.runs = [copia({ nome: "Um", ...RODANDO })];
+    const { usuario } = abrir();
+    await linha("Um");
+    const ditos = ouvir();
+    mudar(1, FALHOU);
+    await passar(4000);
+    expect(ditos).toEqual(["Um não rodou"]);
+    await filtrar(usuario, /^Falharam/);
+    mudar(1, { ...RODANDO, erro: null });
+    await filtrar(usuario, /^Rodando/);
+    // O guardado de Todas e o de Falharam ainda a dão como falha: são de antes.
+    await filtrar(usuario, /^Todas/);
+    await filtrar(usuario, /^Falharam/);
+    expect(ditos).toHaveLength(1);
+    mudar(1, FALHOU);
+    await passar(4000);
+    await filtrar(usuario, /^Todas/);
+    expect(ditos).toEqual(["Um não rodou", "Um não rodou"]);
 });
 
 it("com filtro, a excluída em outra janela enquanto rodava não é anunciada, nem procurada para sempre", async () => {

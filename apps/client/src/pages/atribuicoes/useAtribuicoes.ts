@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { useAnuncioDoFim } from "@/hooks/useAnuncioDoFim";
 import { basesQueryKey, useBasesQuery } from "@/hooks/useBases";
 import { useListaEmPaginas } from "@/hooks/useListaEmPaginas";
@@ -14,7 +14,6 @@ const INTERVALO_MS = 2000;
 const SEM_CONTAGEM_MS = 5000;
 
 const LISTA = ["atribuicoes", "lista"];
-const NENHUMA: AtribuicaoRun[] = [];
 
 /** O que a lista mostra, e quando perguntar de novo. */
 export function useAtribuicoes(status?: AtribuicaoRun["status"]) {
@@ -33,8 +32,9 @@ export function useAtribuicoes(status?: AtribuicaoRun["status"]) {
     });
     const bases = useBasesQuery({ refetchOnMount: "always" });
     const { PENDING = 0, RUNNING = 0 } = lista.data?.pages[0].porSituacao ?? {};
-    const emCurso = useEmCurso([...LISTA, "em curso"], !!status, runs, PENDING + RUNNING > 0 && INTERVALO_MS);
-    const anuncio = useAnuncioDoFim(status ? (emCurso ?? NENHUMA) : runs, fimDaAtribuicao, () => void cache.invalidateQueries({ queryKey: basesQueryKey }));
+    const emCurso = useEmCurso([...LISTA, "em curso"], runs, PENDING + RUNNING > 0 && INTERVALO_MS);
+    const vistas = useMemo(() => [...runs, ...(emCurso ?? [])], [runs, emCurso]);
+    const anuncio = useAnuncioDoFim(vistas, fimDaAtribuicao, () => void cache.invalidateQueries({ queryKey: basesQueryKey }));
 
     const porSituacao = lista.data?.pages[0].porSituacao;
     const total = Object.values(porSituacao ?? {}).reduce((soma, n) => soma + n, 0);

@@ -418,8 +418,10 @@ update_original_base: boolean  // default: true
 
 O que foi gravado **continua na base** quando a atribuição é excluída: some só o resultado e o XLSX.
 Ler a base de novo troca os dados dela pelos do arquivo, e o que foi copiado se perde.
-O app só diz que a cópia se perdeu quando sabe que a leitura foi depois da rodada: numa atribuição de
-versão anterior, exportada e sem avisos, a hora em que ela rodou pode não estar guardada.
+A atribuição guarda qual era a leitura de cada base quando rodou (`bases.leituras`, que cresce a cada
+leitura): se o número de hoje é outro, a cópia se perdeu. A de versão anterior não o tem, e compara a
+hora da leitura com a da rodada. O app não afirma nem que a cópia se perdeu nem que continua lá quando
+as duas são do mesmo segundo, ou quando a hora da rodada não está guardada (exportada e sem avisos).
 
 ### 3.8 Tabela de Resultados
 

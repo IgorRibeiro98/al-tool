@@ -300,6 +300,8 @@ _MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE bases ADD COLUMN versao INTEGER NOT NULL DEFAULT 1",  # ver `versoes.mudou`
     "ALTER TABLE derived_column_jobs ADD COLUMN ja_existia INTEGER",  # a cópia já estava na base
     "ALTER TABLE atribuicao_runs ADD COLUMN fotografia TEXT",  # ver `foto_da_atribuicao`
+    # Quantas vezes o arquivo da base foi lido, desde que se conta.
+    "ALTER TABLE bases ADD COLUMN leituras INTEGER NOT NULL DEFAULT 0",
 )
 
 
