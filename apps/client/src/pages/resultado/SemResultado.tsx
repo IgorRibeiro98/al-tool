@@ -6,11 +6,16 @@ import { Button } from "@/components/ui/button";
 import { etapaDaRodada } from "@/lib/conciliacaoStatus";
 
 /** O que aparece no lugar do resultado, quando ainda não há ou não vai haver um. */
-function Aviso({ titulo, apoio, children }: { titulo: string; apoio?: ReactNode; children: ReactNode }) {
+function Corpo({ children }: { children: ReactNode }) {
+    return <div className="mx-5 border-t-[3px] border-foreground pt-4 text-sm">{children}</div>;
+}
+
+/** O mesmo, quando também não há conciliação para dar o título. */
+function Aviso({ titulo, children }: { titulo: string; children: ReactNode }) {
     return (
         <>
-            <CabecalhoPagina titulo={titulo} apoio={apoio} />
-            <div className="mx-5 border-t-[3px] border-foreground pt-4 text-sm">{children}</div>
+            <CabecalhoPagina titulo={titulo} />
+            <Corpo>{children}</Corpo>
         </>
     );
 }
@@ -26,23 +31,21 @@ export function NaoExiste() {
     );
 }
 
-type DaRodada = { titulo: string; apoio: ReactNode; job: JobConciliacao };
-
-export function Rodando({ titulo, apoio, job }: DaRodada) {
+export function Rodando({ job }: { job: JobConciliacao }) {
     return (
-        <Aviso titulo={titulo} apoio={apoio}>
+        <Corpo>
             <p role="status" className="flex items-center gap-2 font-semibold">
                 <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin" />
                 {job.status === "DONE" ? "Abrindo o resultado" : etapaDaRodada(job)}
             </p>
             <p className="mt-1 text-muted-foreground">O resultado aparece aqui quando a rodada terminar.</p>
-        </Aviso>
+        </Corpo>
     );
 }
 
-export function NaoRodou({ titulo, apoio, job }: DaRodada) {
+export function NaoRodou({ job }: { job: JobConciliacao }) {
     return (
-        <Aviso titulo={titulo} apoio={apoio}>
+        <Corpo>
             <div role="alert">
                 <h2 className="titulo text-[17px] leading-6">Não rodou</h2>
                 <p className="mt-1 max-w-[70ch] [overflow-wrap:anywhere]">{job.erro || "A rodada parou sem dizer o motivo."}</p>
@@ -50,7 +53,7 @@ export function NaoRodou({ titulo, apoio, job }: DaRodada) {
             <Button asChild className="mt-4 h-9 px-3">
                 <Link to="/conciliacoes/new">Rodar de novo</Link>
             </Button>
-        </Aviso>
+        </Corpo>
     );
 }
 

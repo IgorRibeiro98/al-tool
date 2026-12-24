@@ -9,12 +9,11 @@ import { APOIO, CelulaDeTexto, CelulaDeValor, CelulaVazia, Titulo, type Vazio } 
 import { LADOS, NOMES_DOS_LADOS, type Lado } from "./filtros";
 import { Grade, type GradeProps } from "./Grade";
 import {
-    ESPINHA_MINIMA,
     larguraDeNumero,
     largurasDasColunas,
-    letrasDaEspinha,
     letrasDoValor,
     linhasDoLado,
+    partesDoT,
     somaDaDiferenca,
     vaoDoTexto,
 } from "./medidas";
@@ -50,8 +49,7 @@ export function TabelaNotas({
     // Só há o que ordenar, e o que somar, onde houve comparação.
     const semComparacao = pedido.situacao === "nao" || pedido.situacao === "nav";
     const doValor = larguraDeNumero(letrasDoValor(pagina));
-    // Os dois lados com a mesma largura: a espinha fica no meio, e não muda de lugar com o conteúdo.
-    const partes = `minmax(0,1fr) max(${ESPINHA_MINIMA}px,${larguraDeNumero(letrasDaEspinha(pagina, pedido))}) minmax(0,1fr)`;
+    const partes = partesDoT(pagina, pedido);
 
     const [larguraA, larguraB] = LADOS.map((l) => largurasDasColunas(colunas[l], linhasDoLado(notas, l), [doValor]));
     const larguras = { a: [...larguraA, doValor].join(" "), b: [doValor, ...larguraB].join(" ") };

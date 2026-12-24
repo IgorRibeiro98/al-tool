@@ -38,6 +38,10 @@ export const letrasDaEspinha = (pagina: PaginaDeNotas, pedido: FiltroNotas) =>
         ...pagina.data.map((n) => (n.diferenca === null ? "" : diferenca(n.diferenca))),
     ]);
 
+/** As três partes do T. Os dois lados têm a mesma largura: a espinha fica no meio, e não muda de lugar com o conteúdo. */
+export const partesDoT = (pagina: PaginaDeNotas, pedido: FiltroNotas) =>
+    `minmax(0,1fr) max(${ESPINHA_MINIMA}px,${larguraDeNumero(letrasDaEspinha(pagina, pedido))}) minmax(0,1fr)`;
+
 /** Separar canceladas não lê valor nenhum da fiscal. */
 export const temValor = ({ data }: PaginaDeNotas, lado: Lado) => lado === "a" || data.some((n) => n.valorB !== null);
 

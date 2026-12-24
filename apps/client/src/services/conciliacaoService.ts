@@ -22,20 +22,24 @@ export function getConciliacao(id: number) {
     return api.get(`/conciliacoes/${id}`);
 }
 
-export function fetchConciliacaoResultado(id: number, page: number, pageSize: number, status?: string | null, search?: string | null, searchColumn?: string | null) {
-    const params: { page: number; pageSize: number; status?: string; search?: string; searchColumn?: string } = { page, pageSize };
-    // special token for filtering NULL status
-    if (status === null) params.status = '__NULL__';
-    else if (typeof status === 'string' && status.length > 0) params.status = status;
-    if (typeof search === 'string' && search.trim().length > 0) params.search = search.trim();
-    if (typeof searchColumn === 'string' && searchColumn.trim().length > 0) params.searchColumn = searchColumn.trim();
-    return api.get(`/conciliacoes/${id}/resultado`, { params });
-}
-
 export type ExportSheet = 'base_a' | 'base_b' | 'comparativo';
 
 export function exportConciliacao(id: number, sheets?: ExportSheet[]) {
     return api.post(`/conciliacoes/${id}/exportar`, sheets && sheets.length ? { sheets } : {});
+}
+
+/** A última exportação. `arquivo_exportado` pode ser de uma anterior, que continua valendo se esta falhar. */
+export type StatusDaExportacao = {
+    id: number;
+    export_status: string | null;
+    export_progress: number | null;
+    arquivo_exportado: string | null;
+    /** O motivo, quando ela falhou. */
+    erro: string | null;
+};
+
+export function fetchExportStatus(id: number) {
+    return api.get<StatusDaExportacao>(`/conciliacoes/${id}/export-status`);
 }
 
 export function downloadConciliacaoFile(id: number) {
@@ -46,4 +50,4 @@ export function deleteConciliacao(id: number) {
     return api.delete(`/conciliacoes/${id}`);
 }
 
-export default { fetchConciliacoes, createConciliacao, getConciliacao, fetchConciliacaoResultado, exportConciliacao, downloadConciliacaoFile, deleteConciliacao };
+export default { fetchConciliacoes, createConciliacao, getConciliacao, exportConciliacao, fetchExportStatus, downloadConciliacaoFile, deleteConciliacao };

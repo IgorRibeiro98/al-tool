@@ -129,7 +129,7 @@ declare global {
     type JobStatus = 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED';
 
     type EtapaConciliacao = 'estorno' | 'cancelamento' | 'conciliacao';
-    type BaseDoJob = { nome: string; periodo?: string | null };
+    type BaseDoJob = { id: number; nome: string; periodo?: string | null };
 
     interface JobConciliacao {
         id: number;
@@ -141,7 +141,6 @@ declare global {
         config_estorno_id?: number | null;
         config_cancelamento_id?: number | null;
         config_mapeamento_id?: number | null;
-        config_mapeamento_nome?: string | null;
         base_contabil_id_override?: number | null;
         base_fiscal_id_override?: number | null;
         status: JobStatus;
@@ -152,30 +151,13 @@ declare global {
         pipeline_stage?: string | null;
         pipeline_stage_label?: string | null;
         pipeline_progress?: number | null;
-        // denormalized config names
+        // nome de hoje de cada regra usada (só nos detalhes); nulo com id: a regra foi excluída
+        config_conciliacao_nome?: string | null;
         config_estorno_nome?: string | null;
         config_cancelamento_nome?: string | null;
+        config_mapeamento_nome?: string | null;
         created_at?: string | null;
         updated_at?: string | null;
-    }
-
-    interface ConciliacaoResultRow {
-        origem: 'A' | 'B';
-        row_id: number;
-        chave_valor?: string | null; // preenchida quando a linha tem par
-        chave?: string | null;
-        status?: string | null;
-        grupo?: string | null;
-        a_row_id?: number | null;
-        b_row_id?: number | null;
-        a_values?: Record<string, unknown> | string | null; // JSON serialized values from base A
-        b_values?: Record<string, unknown> | string | null; // JSON serialized values from base B
-        value_a?: number | null;
-        value_b?: number | null;
-        difference?: number | null;
-        base_de_origem?: string | null; // com mais de uma base no lado
-        periodo?: string | null;
-        created_at?: string | null;
     }
 
     interface PaginatedResult<T> {
@@ -184,12 +166,6 @@ declare global {
         total: number;
         totalPages: number;
         data: T[];
-    }
-
-    interface ConciliacaoResultado extends PaginatedResult<ConciliacaoResultRow> {
-        keys: string[];
-        searchColumns: Array<{ id: string; label: string }>;
-        rowColumns: Array<{ id: string; label: string }>; // sem conciliar: o que identifica a linha
     }
 
     interface ExportInfo {

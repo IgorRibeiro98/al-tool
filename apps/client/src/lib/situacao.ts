@@ -1,3 +1,5 @@
+import { inteiro } from "./formato";
+
 export type Situacao = "dif" | "nao" | "nav" | "conc";
 export type Contagem = Record<Situacao, number>;
 
@@ -8,6 +10,18 @@ export const SITUACOES: ReadonlyArray<{ id: Situacao; nome: string }> = [
     { id: "nav", nome: "Não avaliado" },
     { id: "conc", nome: "Conciliado" },
 ];
+
+const CONTADAS: Record<Situacao, { uma: string; varias: string }> = {
+    dif: { uma: "com diferença", varias: "com diferença" },
+    nao: { uma: "não encontrada", varias: "não encontradas" },
+    nav: { uma: "não avaliada", varias: "não avaliadas" },
+    conc: { uma: "conciliada", varias: "conciliadas" },
+};
+
+/** "143 com diferença"; "1 não encontrada" */
+export function quantasNotas(situacao: Situacao, n: number): string {
+    return `${inteiro(n)} ${n === 1 ? CONTADAS[situacao].uma : CONTADAS[situacao].varias}`;
+}
 
 /** Pendente é tudo o que não é Conciliado. */
 export function pendentes(c: Contagem): number {

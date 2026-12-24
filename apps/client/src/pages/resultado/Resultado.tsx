@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import { NaBarra } from "@/components/BarraSuperior";
 import { CarregandoPagina } from "@/components/Layout";
-import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
 import { mensagemDoErro, naoExiste, podeExistir, useNotas, useRodada } from "@/hooks/useNotas";
+import { usePainelNota } from "@/hooks/usePreferencias";
 import {
     colunasMarcadas,
     completarPadrao,
@@ -14,15 +14,18 @@ import {
     type EscolhaDeColunas,
 } from "@/lib/colunasVisiveis";
 import { shouldPollJob } from "@/lib/conciliacaoStatus";
+import { copiarSemMenosTipografico } from "@/lib/copiar";
 import { usaBaseContabil, usaBaseFiscal } from "@/lib/etapas";
-import { data } from "@/lib/formato";
 import { cn } from "@/lib/utils";
 import type { FiltroNotas, PaginaDeNotas } from "@/services/notasService";
+import { descreverBases } from "./bases";
 import { BuscaNotas } from "./BuscaNotas";
+import { CabecalhoDaRodada } from "./CabecalhoDaRodada";
 import { escolherFiltro, filtrosDaComparacao, filtrosDosGrupos, LADOS, NOMES_DOS_LADOS, type Lado } from "./filtros";
 import { FiltrosSituacao } from "./FiltrosSituacao";
 import { colunasNaTela } from "./medidas";
 import { MenuColunas } from "./MenuColunas";
+import { PainelNota } from "./PainelNota";
 import { Falha, NaoAbriu, NaoExiste, NaoRodou, Rodando } from "./SemResultado";
 import { NomeDoLado, TabelaNotas } from "./TabelaNotas";
 import { TabelaSimples } from "./TabelaSimples";
@@ -40,15 +43,19 @@ const buscaDe = (pedido?: FiltroNotas) => JSON.stringify([pedido?.search, pedido
 
 /** "Razão 223, 10/2025 e 11/2025"; bases de nomes diferentes: "2 bases juntas", com os nomes no `title`. */
 function BasesDoLado({ bases = [] }: { bases?: BaseDoJob[] }) {
-    const descrever = (nome: string, delas: BaseDoJob[]) => {
-        const periodos = delas.flatMap((b) => b.periodo || []);
-        const ultimo = periodos.pop();
-        return [nome, ultimo && [periodos.join(", "), ultimo].filter(Boolean).join(" e ")].filter(Boolean).join(", ");
-    };
     if (bases.length === 0) return null;
-    const mesma = bases.every((b) => b.nome === bases[0].nome);
-    const completo = mesma ? descrever(bases[0].nome, bases) : bases.map((b) => descrever(b.nome, [b])).join("; ");
-    return <span title={completo}>{mesma ? completo : `${bases.length} bases juntas`}</span>;
+    const descricoes = descreverBases(bases);
+    return <span title={descricoes.join("; ")}>{descricoes.length === 1 ? descricoes[0] : `${bases.length} bases juntas`}</span>;
+}
+
+/** A tela de uma rodada, em qualquer estado dela. O cabeçalho vem primeiro em todos, e o que está aberto nele fica. */
+function Tela({ job, children }: { job: JobConciliacao; children: ReactNode }) {
+    return (
+        <div className="flex h-full min-h-[420px] flex-col" onCopy={copiarSemMenosTipografico}>
+            <CabecalhoDaRodada job={job} />
+            {children}
+        </div>
+    );
 }
 
 export default function Resultado() {
@@ -121,6 +128,14 @@ function Conciliacao({ id }: { id: number }) {
     const marcada = selecao.lista === lista ? naPagina.findIndex((n) => n.id === selecao.id) : 0;
     /** A posição dela na página; a nota é `naPagina[indice]`. */
     const indice = Math.max(0, marcada);
+    const selecionada = naPagina[indice];
+
+    const [painelAberto, abrirPainel] = usePainelNota();
+    const refTabela = useRef<HTMLDivElement>(null);
+    // Aberto, o painel toma altura da tabela, e a linha dele podia ficar embaixo.
+    useLayoutEffect(() => {
+        if (painelAberto) refTabela.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+    }, [painelAberto]);
 
     if (!podeExistir(id) || naoExiste(rodada.error) || naoExiste(notas.erro)) return <NaoExiste />;
     if (!job) {
@@ -128,14 +143,23 @@ function Conciliacao({ id }: { id: number }) {
         return <NaoAbriu mensagem={mensagemDoErro(rodada.error)} aoTentar={() => void rodada.refetch()} />;
     }
 
-    const titulo = job.nome || `Conciliação ${job.id}`;
-    const criada = data(job.created_at);
-    const apoio = [criada && `Criada em ${criada}.`, !comparou && "Esta rodada não comparou as bases."].filter(Boolean).join(" ");
-    if (job.status === "FAILED") return <NaoRodou titulo={titulo} apoio={apoio} job={job} />;
+    if (job.status === "FAILED") {
+        return (
+            <Tela job={job}>
+                <NaoRodou job={job} />
+            </Tela>
+        );
+    }
 
     const { inicio, dados } = notas;
     const espera = !inicio || (!dados && !notas.erro);
-    if (rodando || (acompanhou && espera && !notas.erro)) return <Rodando titulo={titulo} apoio={apoio} job={job} />;
+    if (rodando || (acompanhou && espera && !notas.erro)) {
+        return (
+            <Tela job={job}>
+                <Rodando job={job} />
+            </Tela>
+        );
+    }
     if (!inicio && notas.erro) return <NaoAbriu mensagem={mensagemDoErro(notas.erro)} aoTentar={() => void notas.tentarDeNovo()} />;
     if (espera) return <CarregandoPagina />;
 
@@ -205,7 +229,7 @@ function Conciliacao({ id }: { id: number }) {
     };
 
     return (
-        <div className="flex h-full min-h-[420px] flex-col pb-2">
+        <Tela job={job}>
             <NaBarra>
                 <BuscaNotas
                     refCampo={refBusca}
@@ -216,8 +240,7 @@ function Conciliacao({ id }: { id: number }) {
                     aoMudarOnde={(c) => mudar({ c: c === inicio.searchColumns[0].id ? null : c, p: null }, true)}
                 />
             </NaBarra>
-            <CabecalhoPagina titulo={titulo} apoio={apoio} />
-            <div className="mx-5 flex min-h-0 flex-1 flex-col gap-3">
+            <div className={cn("mx-5 flex min-h-0 flex-1 flex-col gap-3", !selecionada && "pb-2")}>
                 <FiltrosSituacao
                     filtros={filtrosDe(inicio, lado, resumo)}
                     atual={filtroDe(inicio).id}
@@ -233,7 +256,7 @@ function Conciliacao({ id }: { id: number }) {
                         aoTrocar={aoTrocarColuna}
                     />
                 </FiltrosSituacao>
-                <div className="flex min-h-0 flex-1 flex-col">
+                <div ref={refTabela} className="flex min-h-0 flex-1 flex-col">
                     {!comparou && (
                         <CabecalhoDaBase
                             usadas={usadas}
@@ -246,7 +269,19 @@ function Conciliacao({ id }: { id: number }) {
                     {tabela()}
                 </div>
             </div>
-        </div>
+            {dados && selecionada && (
+                <PainelNota
+                    id={id}
+                    nota={selecionada}
+                    pagina={dados.pagina}
+                    pedido={dados.pedido}
+                    comparou={comparou}
+                    bases={job.bases}
+                    aberto={painelAberto}
+                    aoAlternar={() => abrirPainel(!painelAberto)}
+                />
+            )}
+        </Tela>
     );
 }
 

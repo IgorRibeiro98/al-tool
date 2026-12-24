@@ -103,19 +103,20 @@ const EXPORT_STATUS_MESSAGES: Readonly<Record<string, string>> = {
     PENDING: 'Exportação na fila',
     IN_PROGRESS: 'Exportação em andamento',
     STARTING: 'Preparando exportação',
-    EXPORT_BUILDING_A: 'Exportando resultados da Base A',
-    EXPORT_BUILT_A: 'Base A concluída',
-    EXPORT_BUILDING_B: 'Exportando resultados da Base B',
-    EXPORT_BUILT_B: 'Base B concluída',
-    EXPORT_BUILDING_COMBINED: 'Gerando planilha comparativa',
-    EXPORT_BUILT_COMBINED: 'Comparativo concluído',
-    EXPORT_ZIPPED: 'Compactando arquivos',
+    EXPORT_BUILDING_A: 'Montando a base contábil',
+    EXPORT_BUILT_A: 'Base contábil montada',
+    EXPORT_BUILDING_B: 'Montando a base fiscal',
+    EXPORT_BUILT_B: 'Base fiscal montada',
+    EXPORT_BUILDING_COMBINED: 'Montando o Comparativo',
+    EXPORT_BUILT_COMBINED: 'Comparativo montado',
+    EXPORT_ZIPPED: 'Compactando as planilhas',
     EXPORT_DONE: 'Exportação finalizada',
     READY: 'Exportação finalizada',
     FAILED: 'Exportação falhou',
 };
 
-const EXPORT_DONE_STATUSES = new Set(['READY', 'DONE', 'EXPORT_DONE']);
+// EXPORT_DONE ainda não: ele vem antes de o arquivo ser gravado na conciliação.
+const EXPORT_DONE_STATUSES = new Set(['READY', 'DONE']);
 
 function normalizeExportStatus(code?: string | null): string {
     return String(code ?? '').trim().toUpperCase();

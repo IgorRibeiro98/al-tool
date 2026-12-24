@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
-import { inteiro } from "@/lib/formato";
-import { SITUACOES, totalDeNotas, type Contagem, type Situacao } from "@/lib/situacao";
+import { quantasNotas, SITUACOES, totalDeNotas, type Contagem, type Situacao } from "@/lib/situacao";
 import { cn } from "@/lib/utils";
 
 const MARCAS: Record<Situacao, { cor: string; forma: ReactNode }> = {
@@ -28,25 +27,22 @@ export function MarcaSituacao({ situacao }: { situacao: Situacao }) {
     );
 }
 
-const SEGMENTOS: Record<Situacao, { fundo: string; um: string; varios: string }> = {
-    dif: { fundo: "bg-warning", um: "com diferença", varios: "com diferença" },
-    nao: { fundo: "bg-marca-erro", um: "não encontrada", varios: "não encontradas" },
-    nav: { fundo: "bg-muted-foreground", um: "não avaliada", varios: "não avaliadas" },
-    conc: { fundo: "bg-success", um: "conciliada", varios: "conciliadas" },
+const FUNDOS: Record<Situacao, string> = {
+    dif: "bg-warning",
+    nao: "bg-marca-erro",
+    nav: "bg-muted-foreground",
+    conc: "bg-success",
 };
 
 /** Com `destaque`, as outras situações ficam apagadas. */
 export function BarraProporcional({ contagem, destaque }: { contagem: Contagem; destaque?: Situacao }) {
-    const rotulo = SITUACOES.map(({ id }) => {
-        const { um, varios } = SEGMENTOS[id];
-        return `${inteiro(contagem[id])} ${contagem[id] === 1 ? um : varios}`;
-    }).join(", ");
+    const rotulo = SITUACOES.map(({ id }) => quantasNotas(id, contagem[id])).join(", ");
     return (
         <div role="img" aria-label={rotulo} className={cn("flex h-2 gap-0.5", totalDeNotas(contagem) === 0 && "bg-muted")}>
             {SITUACOES.filter(({ id }) => contagem[id] > 0).map(({ id }) => (
                 <span
                     key={id}
-                    className={cn("min-w-[5px] basis-0", SEGMENTOS[id].fundo, destaque && destaque !== id && "opacity-35")}
+                    className={cn("min-w-[5px] basis-0", FUNDOS[id], destaque && destaque !== id && "opacity-35")}
                     style={{ flexGrow: contagem[id] }}
                 />
             ))}

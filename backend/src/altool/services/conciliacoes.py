@@ -38,7 +38,7 @@ from ..metadata.store import MetadataStore
 from . import busca, colunas_valor, fotografia, notas, verificacao, versoes
 from .avisos import AvisosService
 from .configs import ConfigsService
-from .jobs import EM_ANDAMENTO
+from .jobs import EM_ANDAMENTO, latest_job, mark
 from .maintenance import apagar_pasta
 
 TABLE = "jobs_conciliacao"
@@ -206,10 +206,24 @@ class ConciliacaoService:
         if job is None:
             return None
         foto = json.loads(job["fotografia"]) if job.get("fotografia") else {}
-        bases = {lado: [{"nome": p["nome"], "periodo": p["periodo"]} for p in
+        bases = {lado: [{"id": p["id"], "nome": p["nome"], "periodo": p["periodo"]} for p in
                         fotografia.partes(foto.get(f"base_{lado}")) if p["nome"]] for lado in "ab"}
-        return {"job": {**_publico(job), "bases": bases},
+        return {"job": {**_publico(job), **self._nomes_das_regras(job), "bases": bases},
                 "metrics": self._metrics(job)}
+
+    def _nomes_das_regras(self, job: dict[str, Any]) -> dict[str, str | None]:
+        """O nome de hoje. None: a rodada não usou a regra (sem id no job) ou ela foi excluída."""
+        nomes: dict[str, str | None] = {}
+        for regra, obter in (
+            ("conciliacao", self._configs.get_conciliacao),
+            ("estorno", self._configs.get_estorno),
+            ("cancelamento", self._configs.get_cancelamento),
+            ("mapeamento", self._configs.get_mapeamento),
+        ):
+            config_id = job[f"config_{regra}_id"]
+            config = obter(int(config_id)) if config_id else None
+            nomes[f"config_{regra}_nome"] = config["nome"] if config else None
+        return nomes
 
     def resultado(
         self, job_id: int, *, page: int = 1, page_size: int = 50,
@@ -364,7 +378,9 @@ class ConciliacaoService:
                     inverter=foto["inverter"],
                     progress=lambda code, pct: self._set_export(job_id, code, pct),
                 )
-            except Exception:
+            except Exception as e:
+                # O motivo primeiro: a tela pode consultar entre uma gravação e a outra.
+                mark(self._store, "export_jobs", int(export_row["id"]), "FAILED", str(e) or "erro")
                 self._set_export(job_id, "FAILED", None)
                 raise
             with self._store.tx() as tx:
@@ -381,10 +397,16 @@ class ConciliacaoService:
         job = self._job(job_id)
         if job is None:
             return None
+        status, progresso, erro = job["export_status"], job["export_progress"], None
+        ultima = latest_job(self._store, "export_jobs", "conciliacao_id", job_id)
+        if ultima and ultima["status"] == "FAILED":
+            # Se falhou antes de começar, ou o app fechou antes, a conciliação ainda diz "na fila".
+            if status not in (None, "READY", "DONE", "FAILED"):
+                status, progresso = "FAILED", None
+            erro = ultima["erro"] if status == "FAILED" else None
         return {
-            "id": job_id, "export_status": job.get("export_status"),
-            "export_progress": job.get("export_progress"),
-            "arquivo_exportado": job.get("arquivo_exportado"),
+            "id": job_id, "export_status": status, "export_progress": progresso,
+            "arquivo_exportado": job["arquivo_exportado"], "erro": erro,
         }
 
     def download_info(self, job_id: int) -> dict[str, Any] | None:
@@ -476,7 +498,7 @@ class ConciliacaoService:
         table = job.get("result_table_name") or f"conciliacao_result_{job['id']}"
         with self._data.ler() as con:
             if job["status"] in EM_ANDAMENTO or not _table_exists(con, table):
-                return {"totalRows": 0, "byStatus": [], "byGroup": []}
+                return {"totalRows": 0, "byStatus": [], "byGroup": [], "notas": None}
             total = con.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
             by_status = [
                 {"status": r[0], "count": r[1]}
@@ -490,7 +512,8 @@ class ConciliacaoService:
                     f'SELECT grupo, count(*) FROM "{table}" GROUP BY grupo ORDER BY 2 DESC'
                 ).fetchall()
             ]
-        return {"totalRows": total, "byStatus": by_status, "byGroup": by_group}
+            contagem = notas.contar(con, table)
+        return {"totalRows": total, "byStatus": by_status, "byGroup": by_group, "notas": contagem}
 
 
 def _etapas_pedidas(pedidas: Any, job: dict[str, Any]) -> str:

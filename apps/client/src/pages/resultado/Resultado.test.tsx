@@ -7,7 +7,7 @@ import { Layout } from "@/components/Layout";
 import type { Situacao } from "@/lib/situacao";
 import { getConciliacao } from "@/services/conciliacaoService";
 import { fetchLicenseStatus } from "@/services/licenseService";
-import { fetchNotas, type Coluna, type FiltroNotas, type Nota, type PaginaDeNotas } from "@/services/notasService";
+import { fetchNota, fetchNotas, type Coluna, type FiltroNotas, type Nota, type PaginaDeNotas } from "@/services/notasService";
 import Resultado from "./Resultado";
 
 vi.mock("@/services/conciliacaoService");
@@ -60,7 +60,7 @@ const conciliacao = (campos: Partial<JobConciliacao> = {}): JobConciliacao => ({
     config_conciliacao_id: 7,
     created_at: "2026-12-23 12:00:00",
     updated_at: "2026-12-23 12:00:00",
-    bases: { a: [{ nome: "Razão 223", periodo: "10/2025" }], b: [{ nome: "Livro de Entradas", periodo: "10/2025" }] },
+    bases: { a: [{ id: 1, nome: "Razão 223", periodo: "10/2025" }], b: [{ id: 2, nome: "Livro de Entradas", periodo: "10/2025" }] },
     ...campos,
 });
 
@@ -120,6 +120,7 @@ beforeEach(() => {
     vi.mocked(fetchLicenseStatus).mockResolvedValue({ data: { status: "active", expiresAt: null } } as never);
     vi.mocked(getConciliacao).mockImplementation(async () => ({ data: { job: servidor.job, metrics: null } }) as never);
     vi.mocked(fetchNotas).mockImplementation(async (_, f) => responder(f));
+    vi.mocked(fetchNota).mockReturnValue(new Promise(() => {})); // o painel da nota tem os testes dele
 });
 afterEach(() => {
     vi.useRealTimers();

@@ -16,11 +16,11 @@ from altool.api.app import create_app
 from altool.domain.avisos import ALERTA, Aviso
 from altool.engine.data_store import DuckDBStore
 from altool.metadata.store import MetadataStore
-from altool.services import versoes
+from altool.services import conciliacoes, versoes
 from altool.services.bases import BasesService
 from altool.services.conciliacoes import ConciliacaoService
 from altool.services.configs import ConfigsService
-from altool.services.jobs import process_pending_once
+from altool.services.jobs import INTERROMPIDO, process_pending_once, recuperar_interrompidos
 
 
 def _csv(path: Path, rows: list[tuple[str, str]]) -> None:
@@ -606,6 +606,78 @@ def test_excluida_durante_a_exportacao_nao_recria_a_pasta(c, monkeypatch) -> Non
     process_pending_once(c.store, "export_jobs", c.concil.process_export)
 
     assert not (c.exports / str(jid)).exists()
+
+
+def _falhar(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+    raise OSError("O disco está cheio.")
+
+
+def _tentar(c, jid):  # type: ignore[no-untyped-def]
+    c.concil.exportar(jid, ["comparativo"])
+    process_pending_once(c.store, "export_jobs", c.concil.process_export)
+
+
+def test_exportacao_que_falhou_diz_o_motivo(c, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    jid = c.rodar()
+    assert c.concil.export_status(jid)["erro"] is None
+    with monkeypatch.context() as m:
+        m.setattr(conciliacoes, "export_zip", _falhar)
+        _tentar(c, jid)
+
+    resposta = TestClient(create_app(store=c.store, data=c.data)).get(f"/api/conciliacoes/{jid}/export-status")
+    assert resposta.json() == {"id": jid, "export_status": "FAILED", "export_progress": None,
+                               "arquivo_exportado": None, "erro": "O disco está cheio."}
+
+    # O motivo é o da última exportação: a que está na fila e a que deu certo não têm.
+    c.concil.exportar(jid, ["comparativo"])
+    assert (c.concil.export_status(jid)["export_status"], c.concil.export_status(jid)["erro"]) == ("PENDING", None)
+    process_pending_once(c.store, "export_jobs", c.concil.process_export)
+    assert (c.concil.export_status(jid)["export_status"], c.concil.export_status(jid)["erro"]) == ("READY", None)
+
+
+@pytest.mark.parametrize("onde", ["_sheet_meta", "_fotos"])
+def test_exportacao_que_falha_antes_de_comecar_nao_fica_na_fila(c, monkeypatch, onde) -> None:  # type: ignore[no-untyped-def]
+    jid = c.rodar()
+    zip_ = c.exportar(jid)
+    if onde == "_fotos":  # só a conciliação de versão anterior monta a fotografia ao exportar
+        with c.store.tx() as con:
+            con.execute("UPDATE jobs_conciliacao SET fotografia=NULL")
+        monkeypatch.setattr(c.concil._fotos, "montar", _falhar)
+    else:
+        monkeypatch.setattr(c.concil, onde, _falhar)
+    _tentar(c, jid)
+
+    assert c.concil.export_status(jid) == {
+        "id": jid, "export_status": "FAILED", "export_progress": None,
+        "arquivo_exportado": str(zip_), "erro": "O disco está cheio."}  # o ZIP anterior continua lá
+
+
+def test_app_fechado_antes_de_a_exportacao_comecar(c) -> None:  # type: ignore[no-untyped-def]
+    jid = c.rodar()
+    c.concil.exportar(jid)
+    with c.store.tx() as con:
+        con.execute("UPDATE export_jobs SET status='RUNNING'")
+    recuperar_interrompidos(c.store)
+
+    st = c.concil.export_status(jid)
+    assert (st["export_status"], st["erro"]) == ("FAILED", INTERROMPIDO)
+
+
+def test_a_falha_nunca_aparece_sem_o_motivo(c, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """A tela consulta o status a qualquer momento e para na primeira falha que vê."""
+    jid = c.rodar()
+    marcar, vistos = c.concil._set_export, []
+
+    def marcar_e_olhar(*args):  # type: ignore[no-untyped-def]
+        marcar(*args)
+        st = c.concil.export_status(jid)
+        vistos.append((st["export_status"], st["erro"]))
+
+    monkeypatch.setattr(c.concil, "_set_export", marcar_e_olhar)
+    monkeypatch.setattr(conciliacoes, "export_zip", _falhar)
+    _tentar(c, jid)
+
+    assert vistos == [("STARTING", None), ("FAILED", "O disco está cheio.")]
 
 
 def test_nome_longo_ou_so_simbolos(c) -> None:  # type: ignore[no-untyped-def]
