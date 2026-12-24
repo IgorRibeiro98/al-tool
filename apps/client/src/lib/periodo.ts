@@ -54,29 +54,38 @@ function mesesNoNome(nome: string) {
             const resto = dia[0].length + 1;
             datas.push(mesAntes ? [inicio - resto, fim] : [inicio, fim + resto]);
         }
-        return [{ inicio, fim, mes, ano: anoDepois ?? anoAntes, antes, depois, anoPrimeiro: !mesAntes }];
+        return [{ inicio, fim, mes, ano: anoDepois ?? anoAntes, separador, antes, depois, anoPrimeiro: !mesAntes }];
     });
     // O que encosta numa data é leitura dela: em "12-2025_05-01-2026", "2025_05" não é maio.
     return meses.map((p) => ({ ...p, data: datas.some(([de, ate]) => p.inicio < ate && de < p.fim) }));
 }
 
-// "01 a 12 2025", "10 e 11/2025", "10, 11-2025": o outro mês está ligado por palavra ou pontuação de lista.
-const LIGACAO = "(?:[\\s_.-]+(?:a|e|até)[\\s_.-]+|\\s*[,+]\\s*)";
-const MES_ANTES = new RegExp(`(?<![0-9])([0-9]{1,2})${LIGACAO}$`, "i");
-const MES_DEPOIS = new RegExp(`^${LIGACAO}([0-9]{1,2})(?![0-9])`, "i");
+// "01 a 12 2025", "10-11/2025", "10, 11-2025": o outro mês está ligado por palavra, traço, barra ou
+// pontuação de lista. Só o espaço não liga: "empresa 2 12-2025" é dezembro.
+const LIGACAO = "(?:[\\s_.-]+(?:a|ao|e|até)[\\s_.-]+|\\s*[-–—/&,+]\\s*)";
+// Em "parte 1 de 2 - 12-2025", o 2 é o total das partes, e não um mês.
+const MES_ANTES = new RegExp(`(?<![0-9])(?<![0-9]\\s+de\\s+)([0-9]{1,2})${LIGACAO}$`, "i");
+// Depois do ano primeiro, o "_" também liga: "2025-10_11".
+const MES_DEPOIS = new RegExp(`^(?:${LIGACAO}|_)([0-9]{1,2})(?![0-9])`, "i");
 
 /** O período que o nome do arquivo diz, como "12/2025". Na dúvida, "": sugestão errada é pior que nenhuma. */
 export function periodoDoNome(arquivo: string): string {
     const achados = new Set<string>();
+    // "1-2025" não basta para sugerir, mas é outro período se o nome já diz um.
+    const soltos: string[] = [];
     for (const p of mesesNoNome(arquivo.normalize("NFC"))) {
         // Data completa costuma ser o dia da exportação, e uma sugestão errada passa sem ser notada.
-        if (p.mes.length < 2 || p.data) continue;
+        if (p.data) continue;
+        if (p.mes.length < 2) {
+            if (!p.anoPrimeiro && /[-/]/.test(p.separador)) soltos.push(`0${p.mes}/${p.ano}`);
+            continue;
+        }
         const vizinho = p.anoPrimeiro ? MES_DEPOIS.exec(p.depois) : MES_ANTES.exec(p.antes);
         const outro = Number(vizinho?.[1]);
         if (outro >= 1 && outro <= 12 && outro !== Number(p.mes)) return "";
         achados.add(`${p.mes}/${p.ano}`);
     }
-    return achados.size === 1 ? [...achados][0] : "";
+    return achados.size && new Set([...achados, ...soltos]).size === 1 ? [...achados][0] : "";
 }
 
 /** Tira do fim do nome o período da própria base. Data completa fica inteira. */
@@ -85,7 +94,10 @@ function semOPeriodo(nome: string, chave: string | null): string {
     const semParentese = inteiro.replace(/\s*\)$/, "");
     const final = mesesNoNome(semParentese).find((p) => p.fim === semParentese.length);
     if (!final || final.data || `${final.ano}-${final.mes.padStart(2, "0")}` !== chave) return inteiro;
-    return inteiro.slice(0, final.inicio).replace(/[\s_.,–—-]*\(?$/, "");
+    const antes = inteiro.slice(0, final.inicio);
+    // "(v 12-2025)" guarda mais que o período: tirar só o fim deixaria o parêntese aberto.
+    if (semParentese !== inteiro && !/\(\s*$/.test(antes)) return inteiro;
+    return antes.replace(/[\s_.,–—-]*(\(\s*)?$/, "");
 }
 
 const LIMITE = 80;

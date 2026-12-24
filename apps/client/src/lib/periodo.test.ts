@@ -38,6 +38,47 @@ it.each([
     // intervalo de meses não é o último deles
     ["razao 10 e 11-2025.xlsx", ""], ["razao 01 a 12 2025.xlsx", ""], ["01 a 12-2025", ""], ["razao 10, 11-2025.xlsx", ""],
     ["razao 2025-01 a 12.xlsx", ""], ["razao 01 até 122025.xlsx", ""],
+    // hífen, barra e "&" também ligam um intervalo
+    ["razao 10-11/2025", ""],
+    ["razao 10 - 11-2025", ""],
+    ["Razão 10 – 11 2025", ""],
+    ["razao 10 — 11-2025", ""],
+    ["razao 10/11-2025", ""],
+    ["razao 10 & 11-2025", ""],
+    ["razao 10-11-12 2025", ""],
+    ["razao 01-03_2025", ""],
+    ["razao 01 - 12 2025", ""],
+    ["razao 2025-10/11", ""],
+    ["razao 2025-10 - 11", ""],
+    ["razao 2025-10_11", ""],
+    ["razao 9-10/2025", ""],
+    ["razao de 10-11/2025", ""],
+    ["razao 10 ao 12-2025", ""],
+    ["razao 1-2025 a 12-2025", ""],
+    ["razao 1/2025 a 12-2025", ""],
+    ["razao 1-2025", ""],
+    ["empresa 05 - 12-2025", ""],
+    ["razao 10-2025 a 12-2025", ""],
+    ["razao 10 a 12 de 2025", ""],
+    ["extrato_20251231235959", ""],
+    ["conta 2.1.01.2025", ""],
+    // e o que não é intervalo continua sugerido
+    ["razao 2025-12 (1).xlsx", "12/2025"],
+    ["razao_202512 (2).xlsx", "12/2025"],
+    ["razao_12-2025_05-01-2026", "12/2025"],
+    ["razao_122025_20260105", "12/2025"],
+    ["05_razao_12_2025", "12/2025"],
+    ["emp_12_122025", "12/2025"],
+    ["Livro de Entradas 12-2025 (1)", "12/2025"],
+    ["balancete_2025_12_v3", "12/2025"],
+    ["razao_12_2025_2", "12/2025"],
+    ["Razão 223 e 224 12-2025", "12/2025"],
+    ["parte 1 de 2 - 12-2025", "12/2025"],
+    ["CNPJ 12.345.678-0001-90 12-2025", "12/2025"],
+    ["Razão 12-2025 05.01.2026", "12/2025"],
+    ["Razão Analítico_11-2025_v2", "11/2025"],
+    ["filial 3 - 2025-11 - v2", "11/2025"],
+    ["serie_2_2025-11", "11/2025"],
 ])("período de %s", (nome, p) => expect(periodoDoNome(nome)).toBe(p));
 
 describe("nomeSugerido", () => {
@@ -71,6 +112,11 @@ describe("nomeSugerido", () => {
         expect(nomeSugerido([base("razao_202012", "2020-12")])).toBe("razao 12/2020");
         expect(nomeSugerido([base("razao_201907", "2019-07")])).toBe("razao 07/2019");
         expect(nomeSugerido([base("razao 1/2025", "2025-01")])).toBe("razao 01/2025");
+    });
+
+    it("só tira os parênteses que guardam apenas o período", () => {
+        expect(nomeSugerido([base("Razão (v 12-2025)", "2025-12")])).toBe("Razão (v 12-2025) 12/2025");
+        expect(nomeSugerido([base("Razão ( 12-2025 )", "2025-12")])).toBe("Razão 12/2025");
     });
 
     it("mantém o que é de outro período", () => {
