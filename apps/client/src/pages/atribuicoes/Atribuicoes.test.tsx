@@ -78,6 +78,9 @@ const mudar = (id: number, campos: Partial<AtribuicaoRun>) => {
 
 beforeEach(() => {
     vi.resetAllMocks();
+    // Todo arquivo que monta um roteador imprime isto, que não é daqui.
+    const { warn } = console;
+    vi.spyOn(console, "warn").mockImplementation((...ditos) => void (/Future Flag/.test(String(ditos[0])) || warn(...ditos)));
     servidor = { runs: [copia()], bases: [RAZAO, LIVRO] };
     vi.mocked(fetchLicenseStatus).mockResolvedValue(resposta({ status: "active", expiresAt: null }));
     vi.mocked(listRuns).mockImplementation(async (page = 1, pageSize = 20, status) => {
@@ -105,6 +108,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
 });
 
@@ -362,6 +366,22 @@ it("destino lido de novo depois: a linha diz que a cópia não está mais nele",
     expect(b).not.toHaveTextContent("Lida de novo");
 });
 
+it("sem saber se a base foi lida antes ou depois da rodada, a linha não diz que a cópia se perdeu", async () => {
+    servidor.runs = [copia({ base_destino: { ...RAZAO, relida: null } })];
+    abrir();
+    expect((await linha("CFOP")).a).toHaveTextContent(/^Razão 22311\/2025, 1\.034 linhas$/);
+});
+
+it("erro em inglês de versão anterior: a frase é a do app, e o original fica recolhido", async () => {
+    const erro_original = 'Binder Error: Referenced column "cfop" not found';
+    servidor.runs = [copia({ ...FALHOU, erro: "O app encontrou um erro ao copiar as colunas. Inicie de novo.", erro_original })];
+    const { usuario } = abrir();
+    await linha("O app encontrou um erro ao copiar as colunas.");
+    expect(screen.getByText(erro_original)).not.toBeVisible();
+    await usuario.click(screen.getByText("Detalhe técnico"));
+    expect(screen.getByText(erro_original)).toBeVisible();
+});
+
 // ---------------------------------------------------------------- menu e XLSX
 
 it.each<[string, Partial<AtribuicaoRun>, string[]]>([
@@ -572,12 +592,52 @@ it("anuncia a que falhou", async () => {
     await waitFor(() => expect(anuncio()).toBe("CFOP e Situação não rodou"));
 });
 
+it.each<[string, string, string]>([
+    ["na que ela sai", "rodando", "Um"],
+    ["na que ela entra", "prontas", "Outra"],
+    ["em que ela não aparece", "falharam", "Falha"],
+])("com o filtro %s, o fim também é anunciado, uma vez", async (_, situacao, naTela) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // Longe das 20 mais novas: a que roda pode ser uma antiga.
+    const novas = Array.from({ length: 25 }, (_, i) => copia({ id: 100 - i, nome: `Nova ${i}`, ...POR_INICIAR }));
+    servidor.runs = [...novas, copia({ id: 3, nome: "Outra" }), copia({ id: 2, nome: "Falha", ...FALHOU }), copia({ nome: "Um", ...RODANDO })];
+    abrir(`/atribuicoes?situacao=${situacao}`);
+    await linha(naTela);
+    await passar(2000);
+    expect(anuncio()).toBe("");
+    mudar(1, copia({ nome: "Um" }));
+    await passar(4000);
+    await waitFor(() => expect(anuncio()).toBe("Um terminou. Achou par para 901 de 1.034 linhas"));
+    const paradas = vi.mocked(listRuns).mock.calls.length;
+    await passar(20_000);
+    expect(listRuns).toHaveBeenCalledTimes(paradas);
+    expect(getRun).toHaveBeenCalledTimes(1);
+});
+
+it("com filtro, a excluída em outra janela enquanto rodava não é anunciada, nem procurada para sempre", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    servidor.runs = [copia({ id: 2, nome: "Dois" }), copia({ nome: "Um", ...RODANDO })];
+    vi.mocked(getRun).mockRejectedValue(recusa(404));
+    abrir("/atribuicoes?situacao=prontas");
+    await linha("Dois");
+    await passar(2000);
+    servidor.runs = [copia({ id: 2, nome: "Dois" })];
+    await passar(10_000);
+    expect(getRun).toHaveBeenCalledTimes(1);
+    expect(anuncio()).toBe("");
+});
+
 // ---------------------------------------------------------------- excluir
 
 it.each<[string, Partial<AtribuicaoRun>, string]>([
     ["que gravou na base", {}, "Apaga o resultado e o XLSX. O que foi copiado para a base contábil Razão 223, 11/2025 continua nela."],
     ["que não gravou", { update_original_base: false }, "Apaga o resultado e o XLSX. As bases continuam como estão."],
     ["que gravou numa base relida", { base_destino: { ...RAZAO, relida: true } }, "Apaga o resultado e o XLSX. As bases continuam como estão."],
+    [
+        "que talvez tenha gravado numa base relida",
+        { base_destino: { ...RAZAO, relida: null } },
+        "Apaga o resultado e o XLSX. A base contábil Razão 223, 11/2025 continua como está.",
+    ],
     ["que gravou numa base excluída", { base_destino: { ...RAZAO, excluida: true } }, "Apaga o resultado e o XLSX. As bases continuam como estão."],
     ["por iniciar", POR_INICIAR, "Apaga a atribuição. As bases e as chaves continuam como estão."],
     ["que falhou", FALHOU, "Apaga a atribuição. As bases e as chaves continuam como estão."],
@@ -614,6 +674,7 @@ it("excluir a única: a tela de vazia aparece, com o foco em Nova atribuição",
 });
 
 it("se não deu para excluir, o diálogo diz por quê; se o arquivo ficou, o aviso diz", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {}); // o diálogo registra a falha
     vi.mocked(deleteRun).mockRejectedValueOnce(recusa(409, "Esta atribuição está na fila ou rodando."));
     const { usuario } = abrir();
     await abrirMenu(usuario);

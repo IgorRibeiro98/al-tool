@@ -7,12 +7,14 @@ import { mensagemDoErro } from "@/hooks/useNotas";
 import { isExportStatusActive } from "@/lib/conciliacaoStatus";
 import { isRunActive, listRuns, type AtribuicaoRun, type PaginaDeAtribuicoes } from "@/services/atribuicaoService";
 import { fimDaAtribuicao } from "./textos";
+import { useEmCurso } from "./useEmCurso";
 
 const INTERVALO_MS = 2000;
 /** Ao abrir, o app conta em segundo plano o que é de versão anterior: o número chega sem nada estar rodando. */
 const SEM_CONTAGEM_MS = 5000;
 
 const LISTA = ["atribuicoes", "lista"];
+const NENHUMA: AtribuicaoRun[] = [];
 
 /** O que a lista mostra, e quando perguntar de novo. */
 export function useAtribuicoes(status?: AtribuicaoRun["status"]) {
@@ -30,7 +32,9 @@ export function useAtribuicoes(status?: AtribuicaoRun["status"]) {
         manterAnterior: true,
     });
     const bases = useBasesQuery({ refetchOnMount: "always" });
-    const anuncio = useAnuncioDoFim(runs, fimDaAtribuicao, () => void cache.invalidateQueries({ queryKey: basesQueryKey }));
+    const { PENDING = 0, RUNNING = 0 } = lista.data?.pages[0].porSituacao ?? {};
+    const emCurso = useEmCurso([...LISTA, "em curso"], !!status, runs, PENDING + RUNNING > 0 && INTERVALO_MS);
+    const anuncio = useAnuncioDoFim(status ? (emCurso ?? NENHUMA) : runs, fimDaAtribuicao, () => void cache.invalidateQueries({ queryKey: basesQueryKey }));
 
     const porSituacao = lista.data?.pages[0].porSituacao;
     const total = Object.values(porSituacao ?? {}).reduce((soma, n) => soma + n, 0);

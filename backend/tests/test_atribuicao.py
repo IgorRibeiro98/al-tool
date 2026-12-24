@@ -224,3 +224,30 @@ def test_sem_correspondencia_avisa() -> None:
     aviso = _avisos(r)["SEM_CORRESPONDENCIA"]
     assert (aviso.severidade, aviso.quantidade) == ("info", 2)
     assert {"chave": "B", "linhas do destino": 1} in aviso.exemplos
+
+
+@pytest.mark.parametrize("mode", [MODE_OVERWRITE, MODE_ONLY_EMPTY])
+@pytest.mark.parametrize("existe", [False, True])
+@pytest.mark.parametrize("colunas", [
+    ["matched_key"], ["dest_row_id"], ["orig_row_id"], ["chave_1"], ["chave_1_1", "chave_1"],
+    ["matched_key", "matched_key_1"], ["matched_key_1", "matched_key", "dest_row_id"],
+])
+def test_coluna_com_nome_de_coluna_do_resultado_grava_o_valor_dela(
+    colunas: list[str], existe: bool, mode: str
+) -> None:
+    con = duckdb.connect()
+    nomes = "".join(f', "{c}" VARCHAR' for c in colunas)
+    con.execute(f"CREATE TABLE base_origem(k1 VARCHAR{nomes})")
+    con.execute(f"CREATE TABLE base_destino(k1 VARCHAR{nomes if existe else ''})")
+    # A linha do par não é a mesma dos dois lados: um número de linha não passa por valor.
+    for k in ("B", "A"):
+        con.execute("INSERT INTO base_origem VALUES (?" + ",?" * len(colunas) + ")",
+                    [k, *(f"{k}-{c}" for c in colunas)])
+    vazio = ["0"] * len(colunas) if existe else []
+    con.executemany("INSERT INTO base_destino VALUES (?" + ",?" * len(vazio) + ")",
+                    [["A", *vazio], ["C", *vazio]])
+    atribuir(con, AtribuicaoConfig(keys=[K1], selected_columns=colunas, mode=mode))
+    aplicar_no_destino(con, colunas, table_destino="base_destino", result="atribuicao_result")
+    lidas = ", ".join(f'"{c}"' for c in colunas)
+    assert con.execute(f"SELECT {lidas} FROM base_destino ORDER BY k1").fetchall() == [
+        tuple(f"A-{c}" for c in colunas), tuple("0" if existe else None for _ in colunas)]

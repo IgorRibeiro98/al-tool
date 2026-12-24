@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,7 @@ class Copias(Cenario):
             for tabela in ("atribuicao_runs", "ingest_jobs"):
                 con.execute(f"UPDATE {tabela} SET created_at=datetime(created_at, '-1 hour'), "
                             "updated_at=datetime(updated_at, '-1 hour')")
+            con.execute("UPDATE avisos SET created_at=datetime(created_at, '-1 hour')")
             con.execute("UPDATE atribuicao_runs SET fotografia=json_set(fotografia, '$.quando', "
                         "datetime(json_extract(fotografia, '$.quando'), '-1 hour')) "
                         "WHERE fotografia IS NOT NULL")
@@ -99,8 +101,21 @@ def test_colunas_do_resultado_copiadas_depois_chaves_e_linhas_por_fim(c: Copias)
     assert {x["nome"] for x in r["colunas"]} == set(r["data"][0])
 
 
+def test_coluna_chamada_matched_key_chega_a_base_com_o_valor_dela(c: Copias) -> None:
+    c.fiscal = c.base("FISCAL", [["Nota", "Matched_Key"], ["1", "z"]])
+    c.copiar("matched_key")
+    assert [x["matched_key"] for x in c.bases.preview(c.contabil)["rows"]] == ["z", None, None]
+
+
 def test_colunas_sem_resultado_vem_vazia(c: Copias) -> None:
     assert c.svc.results(c.criar())["colunas"] == []
+
+
+def test_a_chave_tem_o_seu_rotulo_mesmo_com_uma_coluna_de_mesmo_nome(c: Copias) -> None:
+    c.fiscal = c.base("FISCAL", [["Nota", "Chave_1"], ["1", "z"]])
+    r = c.svc.results(c.copiar("chave_1"))
+    assert [(x["nome"], x["titulo"]) for x in r["colunas"][:2]] == [
+        ("chave_1", "Chave_1"), ("CHAVE_1_1", "Chave_01")]
 
 
 def test_coluna_sem_titulo_aparece_com_o_nome_interno(c: Copias) -> None:
@@ -217,6 +232,46 @@ def test_antiga_e_fotografada_ao_abrir_o_app(c: Copias) -> None:
     assert r["colunas"] == [{"nome": "situa__o", "titulo": "Situação"}]
 
 
+@pytest.mark.parametrize("fotografada", [False, True])
+@pytest.mark.parametrize("com_aviso,mexida,leitura,relida", [
+    # O aviso é gravado ao fim da rodada: diz quando ela foi, mesmo exportada depois.
+    (True, "14:00", "11:00", False), (True, "14:00", "13:00", True),
+    # Nunca exportada: a última mudança foi o fim da rodada.
+    (False, None, "11:00", False), (False, None, "13:00", True),
+    # Exportada às 14:00 e sem aviso, só se sabe que rodou entre as 10:00 e as 14:00.
+    (False, "14:00", "09:00", False), (False, "14:00", "11:00", None),
+    (False, "14:00", "13:00", None), (False, "14:00", "15:00", True),
+])
+def test_antiga_so_diz_que_a_copia_se_perdeu_se_e_certo(
+    c: Copias, com_aviso: bool, mexida: str | None, leitura: str, relida: bool | None,
+    fotografada: bool,
+) -> None:
+    """Criada às 10:00 e rodada ao meio-dia."""
+    run = c.copiar()
+    with c.store.tx() as con:
+        con.execute("UPDATE atribuicao_runs SET fotografia=NULL, created_at='2026-01-05 10:00:00', "
+                    "updated_at=?, export_status=?",
+                    (f"2026-01-05 {mexida or '12:00'}:00", "READY" if mexida else None))
+        con.execute("UPDATE avisos SET created_at='2026-01-05 12:00:00'")
+        if not com_aviso:
+            con.execute("DELETE FROM avisos")
+        con.execute("UPDATE ingest_jobs SET updated_at=?", (f"2026-01-05 {leitura}:00",))
+    if fotografada:
+        assert retroativo.preencher(c.store, c.data) == 1
+    assert c.run(run)["base_destino"]["relida"] is relida
+
+
+def test_antiga_corrigida_e_relida_antes_de_rodar_nao_diz_que_a_copia_se_perdeu(c: Copias) -> None:
+    run = c.criar()
+    c.reler(c.fiscal, LIVRO)
+    c.reler(c.contabil, RAZAO)
+    c.svc.start_run(run)
+    c.processar()
+    c.sem_fotografia()
+    assert [x["cfop"] for x in c.bases.preview(c.contabil)["rows"]] == ["1101", "1556", None]
+    assert c.run(run)["base_destino"]["relida"] is False
+
+
 def test_antiga_sem_nenhuma_base_abre_sem_inventar_nada(c: Copias) -> None:
     run = c.copiar()
     c.sem_fotografia()
@@ -322,6 +377,26 @@ def test_erro_do_banco_de_dados_nao_aparece_em_ingles(c: Copias, monkeypatch, ca
     assert "secreto" not in erro + caplog.text
 
 
+@pytest.mark.parametrize("guardado", [
+    'Binder Error: Referenced column "cfop" not found in FROM clause!',
+    "Out of Memory Error: failed to allocate", "INTERNAL Error: x",
+    "TransactionContext Error: Conflict on update!"])
+def test_erro_em_ingles_de_versao_anterior_aparece_em_portugues(c: Copias, guardado: str) -> None:
+    run = c.criar()
+    with c.store.tx() as con:
+        con.execute("UPDATE atribuicao_runs SET status='FAILED', erro=?", (guardado,))
+    for r in (c.run(run), c.svc.get_run(run)):
+        assert r["erro"] == "O app encontrou um erro ao copiar as colunas. Inicie de novo."
+        assert r["erro_original"] == guardado
+
+
+def test_erro_em_portugues_aparece_como_foi_gravado(c: Copias) -> None:
+    run = c.criar()
+    with c.store.tx() as con:
+        con.execute("UPDATE atribuicao_runs SET status='FAILED', erro='base 1 não ingerida'")
+    assert (c.run(run)["erro"], c.run(run)["erro_original"]) == ("base 1 não ingerida", None)
+
+
 # ------------------------------------------------------------------ XLSX
 
 
@@ -362,6 +437,30 @@ def test_a_planilha_que_falhou_diz_por_que_e_pode_ser_pedida_de_novo(c: Copias, 
     assert c.svc.get_run(run)["export_erro"] is None
     process_pending_once(c.store, "atribuicao_export_jobs", c.svc.process_export)
     assert c.svc.export(run)[1]["status"] == "ready"
+
+
+def test_pedir_a_planilha_na_hora_em_que_ela_falha_nao_se_perde(c: Copias, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    run = c.copiar()
+    c.svc.export(run)
+    original, pedidos = c.svc._set_export, []
+
+    def cheio(*_a: Any, **_k: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    def no_meio(run_id: int, status: str, progress: float | None) -> None:
+        if status == "FAILED":
+            pedidos.append(threading.Thread(target=c.svc.export, args=(run,)))
+            pedidos[0].start()
+            pedidos[0].join(timeout=0.3)  # numa transação só, ele espera o fim dela
+        original(run_id, status, progress)
+
+    monkeypatch.setattr(atribuicoes, "export_resultado_xlsx", cheio)
+    monkeypatch.setattr(c.svc, "_set_export", no_meio)
+    process_pending_once(c.store, "atribuicao_export_jobs", c.svc.process_export)
+    pedidos[0].join()
+    assert c.svc.get_run(run)["export_status"] == "PENDING"
+    fila = c.store.query_all("SELECT status FROM atribuicao_export_jobs ORDER BY id")
+    assert [j["status"] for j in fila] == ["FAILED", "PENDING"]
 
 
 def test_planilha_interrompida_com_o_app_fechado(c: Copias) -> None:

@@ -23,7 +23,11 @@ function oQueAcontece({ status, update_original_base, base_destino: destino }: A
     if (!update_original_base || !destino || destino.excluida || destino.relida) {
         return "Apaga o resultado e o XLSX. As bases continuam como estão.";
     }
-    return `Apaga o resultado e o XLSX. O que foi copiado para a ${BASE_DO_LADO[ladoDaBase(destino)]} ${rotuloDaBase(destino)} continua nela.`;
+    const base = `${BASE_DO_LADO[ladoDaBase(destino)]} ${rotuloDaBase(destino)}`;
+    // Sem saber se ela foi lida antes ou depois da rodada, não se sabe se a cópia ainda está lá.
+    return destino.relida === null
+        ? `Apaga o resultado e o XLSX. A ${base} continua como está.`
+        : `Apaga o resultado e o XLSX. O que foi copiado para a ${base} continua nela.`;
 }
 
 export function ExcluirAtribuicao({ run, nome, gerando, aberto, aoFechar, aoExcluir }: ExcluirAtribuicaoProps) {

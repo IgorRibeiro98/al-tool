@@ -9,8 +9,8 @@ export type BaseDaAtribuicao = {
     /** As da rodada ou, antes dela, as de hoje. */
     linhas: number | null;
     excluida: boolean;
-    /** Lida de novo depois da rodada. */
-    relida: boolean;
+    /** Lida de novo depois da rodada. Nulo se não se sabe qual veio antes. */
+    relida: boolean | null;
 };
 
 export type AtribuicaoRun = {
@@ -27,6 +27,8 @@ export type AtribuicaoRun = {
     pipeline_progress?: number | null;
     pipeline_stage_label?: string | null;
     erro?: string | null;
+    /** Como o banco de dados o disse, em inglês, se foi assim que uma versão anterior o gravou. */
+    erro_original?: string | null;
     result_table_name?: string | null;
     created_at?: string;
     updated_at?: string;

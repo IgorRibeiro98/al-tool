@@ -152,7 +152,7 @@ function Andamento({ run, nome, acoes }: { run: AtribuicaoRun; nome: string; aco
             );
         case "FAILED":
             return (
-                <Iniciar run={run} nome={nome} inicio={acoes.inicio} verbo="Iniciar de novo" motivo={run.erro || "A cópia parou sem dizer o motivo."}>
+                <Iniciar run={run} nome={nome} inicio={acoes.inicio} verbo="Iniciar de novo" motivo={run.erro || "A cópia parou sem dizer o motivo."} original={run.erro_original}>
                     <p className="mt-1 flex items-center gap-1.5 font-semibold leading-5">
                         <TriangleAlert aria-hidden="true" className="size-4 shrink-0 text-marca-erro" />
                         Não rodou
@@ -189,11 +189,13 @@ type IniciarProps = {
     verbo: string;
     /** Por que ela falhou. Com uma base excluída, não interessa mais: corrigir não adianta. */
     motivo?: string;
+    /** O mesmo, como o banco de dados disse. */
+    original?: string | null;
     /** Em que pé ela está. */
     children: ReactNode;
 };
 
-function Iniciar({ run, nome, inicio, verbo, motivo, children }: IniciarProps) {
+function Iniciar({ run, nome, inicio, verbo, motivo, original, children }: IniciarProps) {
     const falta = baseQueFalta(run);
     const falha = inicio.falha(run.id);
     const iniciando = inicio.iniciando(run.id);
@@ -215,6 +217,12 @@ function Iniciar({ run, nome, inicio, verbo, motivo, children }: IniciarProps) {
                 <div className="min-w-0 flex-1 basis-40">
                     {children}
                     {motivo && <p className="mt-0.5 whitespace-pre-line leading-5 [overflow-wrap:anywhere]">{motivo}</p>}
+                    {original && (
+                        <details className="text-[13px] leading-5">
+                            <summary className="w-fit cursor-pointer py-1">Detalhe técnico</summary>
+                            <p className="whitespace-pre-line [overflow-wrap:anywhere]">{original}</p>
+                        </details>
+                    )}
                 </div>
                 <Button
                     variant="outline"

@@ -3,6 +3,8 @@
     {"quando": "2026-12-24 12:00:00", "origem": base | None, "destino": base | None,
      "titulos": {coluna: título na planilha de origem}}
 
+`quando` é a hora da rodada. Nulo, se não se sabe: vai no lugar `entre`, [a criação, a última mudança].
+
 É tirada ao criar e de novo ao rodar, com a trava dos dados, das tabelas que foram usadas. Relida, a
 base pode dar o mesmo nome interno a outra coluna: sem a fotografia, o título seria o da outra.
 """
@@ -27,12 +29,36 @@ def tirar(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, Any]:
 
 def tirar_depois(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, Any]:
     """Para a que é de antes de haver fotografia: só o que ainda é certo."""
-    foto = {**tirar(store, run), "quando": run["created_at"]}
+    foto = {**tirar(store, run), "quando": _hora_da_rodada(store, run)}
+    if foto["quando"] is None:
+        foto["entre"] = [run["created_at"], run["updated_at"]]
+    # Sem saber a hora, título e contagem só valem se a base não foi lida desde a criação.
     if run["status"] == "DONE" and relida(store, run["base_origem_id"], run["created_at"]):
         foto["titulos"] = {}
         if foto["origem"]:
             foto["origem"]["linhas"] = None
     return foto
+
+
+def _hora_da_rodada(store: MetadataStore, run: Mapping[str, Any]) -> str | None:
+    """Os avisos são gravados quando ela termina. Sem eles, `updated_at`, que só a exportação muda depois."""
+    aviso = store.query_one(
+        "SELECT min(created_at) t FROM avisos WHERE escopo='atribuicao' AND escopo_id=?", (run["id"],))
+    if aviso and aviso["t"]:
+        return str(aviso["t"])
+    exportada = run["export_status"] or store.query_one(
+        "SELECT 1 FROM atribuicao_export_jobs WHERE atribuicao_run_id=?", (run["id"],))
+    return None if exportada else run["updated_at"]
+
+
+def _lida_depois(leitura: str | None, foto: Mapping[str, Any]) -> bool | None:
+    """Se a última leitura da base foi depois da rodada. None se não se sabe qual veio antes."""
+    if leitura is None:
+        return False
+    if foto["quando"] is not None:
+        return leitura > foto["quando"]
+    criada, mexida = foto["entre"]
+    return True if leitura > mexida else False if leitura <= criada else None
 
 
 def relida(store: MetadataStore, base_id: object, desde: str) -> bool:
@@ -50,7 +76,7 @@ def descrever(store: MetadataStore, runs: list[dict[str, Any]]) -> list[dict[str
 
     `linhas` são as da rodada ou, antes dela, as de hoje; None se não se sabe. A base excluída vem da
     fotografia, com `excluida`; None só se nem ela diz qual era. `relida`: tem outros dados desde a
-    rodada, e o que foi gravado nela se perdeu.
+    rodada, e o que foi gravado nela se perdeu; None se não se sabe.
     """
     ids = {run[f"base_{lado}_id"] for run in runs for lado in LADOS}
     hoje, leituras = _bases(store, ids), _ultimas_leituras(store, ids)
@@ -72,7 +98,7 @@ def _descrever(
             if rodou:
                 linhas = run["total_destino"] if lado == "destino" else (foto[lado] or {}).get("linhas")
             base = {**base, "linhas": linhas, "excluida": base_id not in hoje,
-                    "relida": rodou and leituras.get(base_id, "") > foto["quando"]}
+                    "relida": rodou and _lida_depois(leituras.get(base_id), foto)}
         run[f"base_{lado}"] = base
     # A que não rodou vai copiar o que tiver esse nome na hora.
     titulos = foto["titulos"] if rodou else {**foto["titulos"], **_titulos(store, run)}

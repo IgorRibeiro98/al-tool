@@ -244,12 +244,14 @@ def aplicar_no_destino(
     """Grava as colunas atribuídas na própria base de destino, criando as que faltam.
 
     `result` já traz o valor final de cada célula (modo de escrita aplicado); as linhas sem
-    correspondência não são tocadas. Chame numa transação: quem lê não pode ver a coluna vazia.
+    correspondência não são tocadas. `columns` são as mesmas de `atribuir`, na mesma ordem. Chame numa transação: quem lê não pode ver a coluna vazia.
     """
     if not columns:
         return
     existing = _columns(con, table_destino)
-    sets = ", ".join(f'"{c}" = r."{c}"' for c in columns)
+    # Pelo lugar, depois das três da linha: uma coluna da planilha chamada "matched_key" tem outro nome ali.
+    no_resultado = [d[0] for d in con.execute(f'SELECT * FROM "{result}" LIMIT 0').description][3:]
+    sets = ", ".join(f'"{c}" = r."{n}"' for c, n in zip(columns, no_resultado))
     for c in columns:
         if c not in existing:
             con.execute(f'ALTER TABLE "{table_destino}" ADD COLUMN "{c}" VARCHAR')

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from dataclasses import replace
 from math import ceil
 from pathlib import Path
@@ -36,6 +37,13 @@ _MEDIA_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
 _SUMIU = {"error": "Esta atribuição não existe mais."}
 # As três primeiras colunas da tabela de resultado, que a tela mostra por último.
 _DA_LINHA = ("Linha na base", "Linha na origem", "Casou por")
+
+# "Binder Error: ...", "Out of Memory Error: ...", "TransactionContext Error: ..."
+_ERRO_DO_DUCKDB = re.compile(r"[A-Z][A-Za-z ]{1,40} Error: ")
+
+
+def _id_da_chave(i: int, chave: dict[str, Any]) -> str:
+    return chave["key_identifier"] or f"CHAVE_{i + 1}"
 
 
 def _export_dir() -> Path:
@@ -161,7 +169,7 @@ class AtribuicaoService:
             cols = self._keys.pair_columns(int(rk["keys_pair_id"]))
             cols_o, cols_d = _cols_for(cols, origem_tipo), _cols_for(cols, destino_tipo)
             keys.append(AtribKey(
-                key_id=rk["key_identifier"] or f"CHAVE_{i + 1}",
+                key_id=_id_da_chave(i, rk),
                 origem_cols=cols_o, destino_cols=cols_d,
                 valores=[o in monetarias[0] or d in monetarias[1]
                          for o, d in zip(cols_o, cols_d)],
@@ -278,10 +286,15 @@ class AtribuicaoService:
         [descrita] = self._enrich([run])
         fim = len(_DA_LINHA) + len(descrita["colunas"])
         linha, copiadas, chaves = nomes[:len(_DA_LINHA)], nomes[len(_DA_LINHA):fim], nomes[fim:]
+        # Com uma coluna copiada chamada "chave_1", a da chave ganha outro nome na tabela.
+        rotulos = [_id_da_chave(i, rk) for i, rk in enumerate(self._run_keys(run["id"]))]
+        if len(rotulos) != len(chaves):
+            rotulos = chaves
         return [
             *({"nome": n, "titulo": c["titulo"], "tipo": "copiada"}
               for n, c in zip(copiadas, descrita["colunas"])),
-            *({"nome": n, "titulo": rotulo_chave(n), "tipo": "chave"} for n in chaves),
+            *({"nome": n, "titulo": rotulo_chave(r), "tipo": "chave"}
+              for n, r in zip(chaves, rotulos)),
             *({"nome": n, "titulo": t, "tipo": "linha"} for n, t in zip(linha, _DA_LINHA)),
         ]
 
@@ -331,9 +344,10 @@ class AtribuicaoService:
                     out_path.unlink(missing_ok=True)  # ficou pela metade
                 except OSError:
                     pass
-                # O motivo primeiro: a tela pode consultar entre uma gravação e a outra.
-                mark(self._store, "atribuicao_export_jobs", int(export_row["id"]), "FAILED", motivo)
-                self._set_export(run_id, "FAILED", None)
+                # Juntos: quem pedir outra entre uma gravação e a outra teria o pedido apagado.
+                with self._store.tx():
+                    mark(self._store, "atribuicao_export_jobs", int(export_row["id"]), "FAILED", motivo)
+                    self._set_export(run_id, "FAILED", None)
                 raise ValueError(motivo) from None
             with self._store.tx() as tx:
                 tx.execute(
@@ -426,6 +440,11 @@ class AtribuicaoService:
     def _enrich(self, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for run in foto_da_atribuicao.descrever(self._store, runs):
             run["selected_columns"] = json.loads(run.get("selected_columns_json") or "[]")
+            # Antes, o erro do banco de dados era gravado como veio.
+            em_ingles = _ERRO_DO_DUCKDB.match(run["erro"] or "")
+            run["erro_original"] = run["erro"] if em_ingles else None
+            if em_ingles:
+                run["erro"] = "O app encontrou um erro ao copiar as colunas. Inicie de novo."
             run["update_original_base"] = bool(run.get("update_original_base"))
         return runs
 
