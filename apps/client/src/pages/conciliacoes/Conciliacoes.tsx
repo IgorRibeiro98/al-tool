@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
 import { Button } from "@/components/ui/button";
+import { FOCO_DA_LISTA } from "@/hooks/useDevolverFoco";
 import { Falha } from "../resultado/SemResultado";
 import { Conta } from "./Conta";
 import { Paineis, type Acao, type Painel } from "./Paineis";
@@ -18,9 +19,9 @@ export default function Conciliacoes() {
     const [exportacoes, setExportacoes] = useState<number[]>([]);
     useSoltoFora();
 
-    const abrir = (job: JobConciliacao, acao: Acao) => {
-        if (acao === "exportar") setExportacoes((ids) => (ids.includes(job.id) ? ids : [...ids, job.id]));
-        setPainel({ acao, job, aberto: true });
+    const abrir = (id: number, nome: string, acao: Acao) => {
+        if (acao === "exportar") setExportacoes((ids) => (ids.includes(id) ? ids : [...ids, id]));
+        setPainel({ acao, id, nome, aberto: true });
     };
     const aoExcluir = (id: number) => {
         setExportacoes((ids) => ids.filter((i) => i !== id));
@@ -32,8 +33,10 @@ export default function Conciliacoes() {
 
     return (
         <div className="flex min-h-full flex-col">
-            <p role="status" className="sr-only">
-                {lista.anuncio}
+            {/* Um painel aberto esconde do leitor de tela o resto da página, menos o que tem `aria-live`. */}
+            <p role="status" aria-live="polite" className="sr-only">
+                {/* A `key` troca o elemento: duas frases iguais seguidas também são uma mudança, e as duas são lidas. */}
+                <span key={lista.anuncio.vez}>{lista.anuncio.texto}</span>
             </p>
             {lista.estado === "primeiro uso" ? (
                 <PrimeiroUso />
@@ -47,7 +50,9 @@ export default function Conciliacoes() {
                             </Link>
                         </Button>
                         <Button asChild className="h-8 px-3">
-                            <Link to="/conciliacoes/new">Nova conciliação</Link>
+                            <Link to="/conciliacoes/new" {...FOCO_DA_LISTA}>
+                                Nova conciliação
+                            </Link>
                         </Button>
                     </CabecalhoPagina>
                     {lista.estado === "falha" ? (

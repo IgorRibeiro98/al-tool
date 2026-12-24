@@ -257,6 +257,24 @@ it("nomes iguais ganham a data de criação; no mesmo dia, a hora também", asyn
     expect(screen.getAllByRole("link", { name: "Impostos" })[0]).toHaveAccessibleDescription("Criada em 24/12/2026, 10:05");
 });
 
+it("com nome igual a outro na tela, o menu e o diálogo de excluir dizem a data que a linha mostra", async () => {
+    servidor.rodadas = [
+        rodada({ id: 3, nome: "Igual", created_at: "2026-12-24 13:05:00" }),
+        rodada({ id: 2, nome: "Igual", created_at: "2026-12-22 12:00:00" }),
+        rodada(),
+    ];
+    const { usuario } = abrir();
+    await linha("Criada em 22/12/2026");
+    await abrirMenu(usuario, "Igual, criada em 22/12/2026");
+    await escolher(usuario, "Excluir conciliação");
+    expect(await screen.findByRole("alertdialog", { name: "Excluir Igual, criada em 22/12/2026?" })).toBeInTheDocument();
+    await usuario.click(screen.getByRole("button", { name: "Excluir conciliação" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(deleteConciliacao).toHaveBeenCalledWith(2);
+    // A outra ficou sozinha com o nome: a data não é mais precisa.
+    expect(screen.getByRole("button", { name: "Mais ações de Igual" })).toBeInTheDocument();
+});
+
 it("conciliação sem nome aparece pelo número", async () => {
     servidor.rodadas = [rodada({ id: 12, nome: null })];
     abrir();
@@ -575,7 +593,7 @@ it.each([
     await waitFor(() => expect(nomes()).toEqual(esperado));
 });
 
-it("excluir com duas páginas: a lista já está certa quando o diálogo fecha, e o foco não se perde", async () => {
+it("excluir com duas páginas: a lista já está certa quando o diálogo fecha, e o foco vai para a linha seguinte", async () => {
     servidor.rodadas = muitas(45);
     const { usuario } = abrir();
     await linha("Rodada 45");
@@ -589,7 +607,35 @@ it("excluir com duas páginas: a lista já está certa quando o diálogo fecha, 
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(nomes()).toEqual(["Falta a base fiscal de 12/2025", ...deAte(45, 5).filter((n) => n !== "Rodada 30")]);
     expect(toast.success).toHaveBeenCalledWith("Conciliação excluída");
-    expect(screen.getByRole("main")).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("link", { name: "Rodada 29" })).toHaveFocus());
+});
+
+it.each([
+    ["a primeira", 3, "Rodada 3", "Rodada 2"],
+    ["a última", 3, "Rodada 1", "Rodada 2"],
+    ["a última da página, com outra vindo no lugar", 21, "Rodada 2", "Rodada 1"],
+    ["a única", 1, "Rodada 1", "Nova conciliação"],
+])("excluir %s: o foco vai para o nome ao lado, ou para Nova conciliação", async (_, quantas, nome, destino) => {
+    servidor.rodadas = muitas(quantas);
+    servidor.pendencias = [pendencia()];
+    const { usuario } = abrir();
+    await linha("Falta a base fiscal");
+    await abrirMenu(usuario, nome);
+    await escolher(usuario, "Excluir conciliação");
+    await usuario.click(await screen.findByRole("button", { name: "Excluir conciliação" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("link", { name: destino })).toHaveFocus());
+});
+
+it("excluir a única, sem base nenhuma: a tela de primeiro uso aparece com o foco na página", async () => {
+    servidor.bases = 0;
+    const { usuario } = abrir();
+    await abrirMenu(usuario, "Fornecedores 11/2025");
+    await escolher(usuario, "Excluir conciliação");
+    await usuario.click(await screen.findByRole("button", { name: "Excluir conciliação" }));
+    expect(await screen.findByRole("heading", { name: "Comece pelas duas bases", hidden: true })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
 });
 
 it("Manter fecha o diálogo e devolve o foco ao menu da linha", async () => {
@@ -626,6 +672,68 @@ it("pergunta a cada 2 s enquanto há rodada, anuncia o fim e pergunta de novo o 
     const paradas = vi.mocked(fetchConciliacoes).mock.calls.length;
     await passar(20_000);
     expect(fetchConciliacoes).toHaveBeenCalledTimes(paradas);
+});
+
+it("o fim da rodada é anunciado também com um painel aberto", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    servidor.rodadas = [rodada({ id: 2, nome: "Impostos", ...RODANDO }), rodada()];
+    const { usuario } = abrir();
+    await linha("Impostos");
+    await abrirMenu(usuario, "Fornecedores 11/2025");
+    await escolher(usuario, "Detalhes da rodada");
+    await screen.findByRole("dialog", { name: "Detalhes da rodada" });
+    servidor.rodadas = [rodada({ id: 2, nome: "Impostos" }), rodada()];
+    await passar(2000);
+    // `getByRole` não vê o que está com `aria-hidden`, como o leitor de tela.
+    await waitFor(() => expect(anuncio()).toBe("Impostos terminou, 215 pendentes de 1.116 notas"));
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+});
+
+/** Cada mensagem que chega à região viva: o leitor de tela lê quando ela muda, e não quando o app quis dizer. */
+function ouvir() {
+    const regiao = screen.getByRole("status");
+    const ditas: string[] = [];
+    new MutationObserver(() => ditas.push(regiao.textContent!)).observe(regiao, { childList: true, characterData: true, subtree: true });
+    return ditas;
+}
+
+it("duas rodadas iguais que terminam uma depois da outra são anunciadas as duas", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const [nova, velha] = [rodada({ id: 2 }), rodada({ id: 1 })];
+    servidor.rodadas = [{ ...nova, ...RODANDO }, { ...velha, ...RODANDO }];
+    abrir();
+    await linha("Comparando as duas bases");
+    const ditas = ouvir();
+    servidor.rodadas = [{ ...nova, ...RODANDO }, velha];
+    await passar(2000);
+    servidor.rodadas = [nova, velha];
+    await passar(2000);
+    const fim = "Fornecedores 11/2025 terminou, 215 pendentes de 1.116 notas";
+    await waitFor(() => expect(ditas).toEqual([fim, fim]));
+});
+
+it("a que terminou com a pessoa em outra tela é anunciada quando ela volta, uma vez só", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    servidor.rodadas = [rodada(RODANDO)];
+    const { sair, cache } = abrir();
+    await linha("Comparando as duas bases");
+    sair();
+    servidor.rodadas = [rodada()];
+    await passar(10_000);
+
+    const volta = abrir(cache);
+    const ditas = ouvir();
+    await linha("215 pendentes");
+    await passar(10_000);
+    expect(ditas).toEqual(["Fornecedores 11/2025 terminou, 215 pendentes de 1.116 notas"]);
+    volta.sair();
+
+    abrir(cache);
+    const depois = ouvir();
+    await linha("215 pendentes");
+    await passar(10_000);
+    expect(depois).toEqual([]);
+    expect(anuncio()).toBe("");
 });
 
 it("anuncia a que falhou, e na primeira carga não anuncia nada", async () => {

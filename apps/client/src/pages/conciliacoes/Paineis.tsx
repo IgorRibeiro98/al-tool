@@ -1,12 +1,11 @@
 import { ExcluirConciliacao } from "../resultado/ExcluirConciliacao";
 import { PainelExportar } from "../resultado/PainelExportar";
 import { PainelRodada } from "../resultado/PainelRodada";
-import { tituloDe } from "./textos";
 
 export type Acao = "rodada" | "exportar" | "excluir";
 
 /** `aberto` falso guarda de quem era: o painel ainda está saindo da tela. */
-export type Painel = { acao: Acao; job: JobConciliacao; aberto: boolean };
+export type Painel = { acao: Acao; id: number; nome: string; aberto: boolean };
 
 type PaineisProps = {
     painel: Painel | null;
@@ -22,17 +21,17 @@ export function Paineis({ painel, exportacoes, aoFechar, aoExcluir }: PaineisPro
     return (
         <>
             {exportacoes.map((id) => (
-                <PainelExportar key={id} jobId={id} aberto={aberto("exportar") && painel?.job.id === id} aoFechar={aoFechar} />
+                <PainelExportar key={id} jobId={id} aberto={aberto("exportar") && painel?.id === id} aoFechar={aoFechar} />
             ))}
             {painel && (
                 <>
-                    <PainelRodada jobId={painel.job.id} aberto={aberto("rodada")} aoFechar={aoFechar} />
+                    <PainelRodada jobId={painel.id} aberto={aberto("rodada")} aoFechar={aoFechar} />
                     <ExcluirConciliacao
-                        id={painel.job.id}
-                        titulo={tituloDe(painel.job)}
+                        id={painel.id}
+                        titulo={painel.nome}
                         aberto={aberto("excluir")}
                         aoFechar={aoFechar}
-                        aoExcluir={() => aoExcluir(painel.job.id)}
+                        aoExcluir={() => aoExcluir(painel.id)}
                     />
                 </>
             )}

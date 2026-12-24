@@ -6,6 +6,9 @@ import { LADOS } from "../resultado/filtros";
 
 export const tituloDe = (job: JobConciliacao) => job.nome || `Conciliação ${job.id}`;
 
+/** Fora da linha, onde a data não está à vista: "Fornecedores, criada em 24/12/2026", se outra na tela tem o mesmo nome. */
+export const nomeUnico = (job: JobConciliacao, criada?: string) => (criada ? `${tituloDe(job)}, criada em ${criada}` : tituloDe(job));
+
 /** O `id` do nome na linha: quem o descreve e quem põe o foco nele apontam para cá. */
 export const idDoNome = (id: number) => `rodada-${id}`;
 
@@ -68,7 +71,7 @@ export function criacaoDasRepetidas(jobs: JobConciliacao[]): Map<number, string>
         iguais.forEach((job, i) => {
             const sozinhaNoDia = dias.filter((d) => d === dias[i]).length === 1;
             const quando = sozinhaNoDia ? dias[i] : dataEHora(job.created_at);
-            if (quando) criadas.set(job.id, `Criada em ${quando}`);
+            if (quando) criadas.set(job.id, quando);
         });
     }
     return criadas;

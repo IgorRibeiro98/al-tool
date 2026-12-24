@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { MenuAcoes, type ItemMenu } from "@/components/razonete/MenuAcoes";
 import { RazoneteLinha } from "@/components/razonete/Razonete";
 import { BarraProporcional } from "@/components/razonete/Situacao";
+import { FOCO_DA_LISTA } from "@/hooks/useDevolverFoco";
 import { useStatusDaExportacao } from "@/hooks/useExportacao";
 import { erroDaRodada, etapaDaRodada, isExportStatusActive, shouldPollJob } from "@/lib/conciliacaoStatus";
 import { usaBaseContabil, usaBaseFiscal } from "@/lib/etapas";
@@ -12,11 +13,11 @@ import type { Lado } from "../resultado/filtros";
 import { ELO, NOME } from "./estilo";
 import { LadoDaConta } from "./LadoDaConta";
 import type { Acao } from "./Paineis";
-import { contagemDe, frasesDoResultado, idDoNome, perdeuResultado, tituloDe } from "./textos";
+import { contagemDe, frasesDoResultado, idDoNome, nomeUnico, perdeuResultado, tituloDe } from "./textos";
 
 type LinhaConciliacaoProps = {
     job: JobConciliacao;
-    /** "Criada em 24/12/2026", quando outra na tela tem o mesmo nome. */
+    /** Quando foi criada, "24/12/2026", se outra na tela tem o mesmo nome. */
     criada?: string;
     /** Exportar foi aberto para ela, e um ZIP pode ter sido pedido. */
     exportando: boolean;
@@ -46,17 +47,18 @@ export function LinhaConciliacao({ job, criada, exportando, aoAbrir }: LinhaConc
                                 title={titulo}
                                 aria-describedby={criada && `${id}-criada`}
                                 className={cn(ELO, "-my-1 block w-fit max-w-full py-1")}
+                                {...FOCO_DA_LISTA}
                             >
                                 <span className="line-clamp-3">{titulo}</span>
                             </Link>
                         </h2>
                         <div className="-my-1.5 -mr-2 shrink-0">
-                            <Menu job={job} titulo={titulo} aoAbrir={aoAbrir} />
+                            <Menu job={job} nome={nomeUnico(job, criada)} aoAbrir={aoAbrir} />
                         </div>
                     </div>
                     {criada && (
                         <p id={`${id}-criada`} className="mt-0.5 text-[13px] leading-5 text-muted-foreground">
-                            {criada}
+                            Criada em {criada}
                         </p>
                     )}
                     <Andamento job={job} aoAbrir={aoAbrir} />
@@ -75,7 +77,7 @@ function LadoDaRodada({ job, lado }: { job: JobConciliacao; lado: Lado }) {
 }
 
 /** O mesmo que a tela do resultado permite em cada estado. */
-function Menu({ job, titulo, aoAbrir }: { job: JobConciliacao; titulo: string; aoAbrir: (acao: Acao) => void }) {
+function Menu({ job, nome, aoAbrir }: { job: JobConciliacao; nome: string; aoAbrir: (acao: Acao) => void }) {
     const navegar = useNavigate();
     const itens: ItemMenu[] = [{ rotulo: "Detalhes da rodada", icone: Info, aoEscolher: () => aoAbrir("rodada") }];
     if (!shouldPollJob(job)) {
@@ -90,7 +92,7 @@ function Menu({ job, titulo, aoAbrir }: { job: JobConciliacao; titulo: string; a
             aoEscolher: () => aoAbrir("excluir"),
         });
     }
-    return <MenuAcoes rotulo={`Mais ações de ${titulo}`} itens={itens} />;
+    return <MenuAcoes rotulo={`Mais ações de ${nome}`} itens={itens} />;
 }
 
 /** Em que pé ela está: na fila, rodando, sem rodar ou com o resultado. */
@@ -140,12 +142,15 @@ function Resultado({ job, aoAbrir }: Pick<LinhaConciliacaoProps, "job" | "aoAbri
                 </div>
             )}
             <div className={cn("flex flex-wrap items-center gap-x-4 leading-5", !comparou && "mt-0.5")}>
-                <div className="flex-1">
+                <div className="flex-auto">
                     {perdeuResultado(job) && <p className="mt-0.5 text-muted-foreground">O resultado desta conciliação não existe mais</p>}
                     {frasesDoResultado(job).map(({ quantas, oQue, de }) => (
-                        <p key={oQue} className="whitespace-nowrap">
-                            <span className={cn(comparou && "font-semibold")}>{quantas}</span> {oQue}{" "}
-                            <span className="text-muted-foreground">{de}</span>
+                        <p key={oQue}>
+                            {/* Cada pedaço muda de linha inteiro, e só se divide quando não cabe nem sozinho. */}
+                            <span className="inline-block">
+                                <span className={cn(comparou && "font-semibold")}>{quantas}</span> {oQue}
+                            </span>{" "}
+                            <span className="inline-block text-muted-foreground">{de}</span>
                         </p>
                     ))}
                 </div>

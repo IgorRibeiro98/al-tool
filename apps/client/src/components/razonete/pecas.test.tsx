@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { Download, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { FOCO_DA_LISTA } from "@/hooks/useDevolverFoco";
 import { motivo, pendentes, SITUACOES, totalDeNotas } from "@/lib/situacao";
 import { AreaTracejada } from "./AreaTracejada";
 import { CabecalhoPagina } from "./CabecalhoPagina";
@@ -209,6 +210,87 @@ it("diálogo aberto por um item de menu devolve o foco ao botão do menu", async
 it("se quem abriu o diálogo foi apagado, o foco vai para a página", async () => {
     const usuario = await abrirPeloMenu();
     await usuario.click(screen.getByRole("button", { name: "Excluir base" }));
+    await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
+});
+
+/** Uma lista em que cada linha se exclui, e o botão que sobra quando ela fica vazia. */
+function ListaComExclusao({ nomes, aoExcluir }: { nomes: string[]; aoExcluir?: (resto: string[]) => string[] }) {
+    const [itens, setItens] = useState(nomes);
+    const [excluindo, setExcluindo] = useState("");
+    const [aberto, setAberto] = useState(false);
+    const excluir = () => {
+        const resto = itens.filter((nome) => nome !== excluindo);
+        setItens(aoExcluir?.(resto) ?? resto);
+    };
+    return (
+        <main tabIndex={-1}>
+            <button {...FOCO_DA_LISTA}>Nova</button>
+            <button>Sem marca</button>
+            {itens.map((nome) => (
+                <div key={nome}>
+                    <button {...FOCO_DA_LISTA}>{nome}</button>
+                    <button
+                        onClick={() => {
+                            setExcluindo(nome);
+                            setAberto(true);
+                        }}
+                    >
+                        Excluir {nome}
+                    </button>
+                </div>
+            ))}
+            <DialogoConfirmar aberto={aberto} aoFechar={() => setAberto(false)} titulo="Excluir?" confirmar="Confirmar" aoConfirmar={excluir}>
+                Apaga a linha.
+            </DialogoConfirmar>
+        </main>
+    );
+}
+
+it.each([
+    ["do meio: a seguinte", ["A", "B", "C"], "B", "C", undefined],
+    ["a última: a anterior", ["A", "B", "C"], "C", "B", undefined],
+    ["a última, e outra veio no lugar dela: a que veio", ["A", "B"], "B", "C", (resto: string[]) => [...resto, "C"]],
+    ["a do meio, e a anterior sumiu junto: a seguinte", ["A", "B", "C"], "B", "C", () => ["C"]],
+    ["a única: o que está marcado antes da lista", ["A"], "A", "Nova", undefined],
+])("numa lista, o foco de quem foi excluído vai para o lugar dele; %s", async (_, nomes, excluida, destino, aoExcluir) => {
+    const usuario = userEvent.setup();
+    render(<ListaComExclusao nomes={nomes} aoExcluir={aoExcluir} />);
+    await usuario.click(screen.getByRole("button", { name: `Excluir ${excluida}` }));
+    await usuario.click(screen.getByRole("button", { name: "Confirmar" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: destino })).toHaveFocus());
+});
+
+it("numa lista, Manter devolve o foco a quem abriu", async () => {
+    const usuario = userEvent.setup();
+    render(<ListaComExclusao nomes={["A", "B"]} />);
+    await usuario.click(screen.getByRole("button", { name: "Excluir A" }));
+    await usuario.click(manter());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Excluir A" })).toHaveFocus());
+});
+
+it("quem excluiu fora de uma lista e foi parar numa fica com o foco na página", async () => {
+    function Telas() {
+        const [aberto, setAberto] = useState(false);
+        const [excluida, setExcluida] = useState(false);
+        return (
+            <main tabIndex={-1}>
+                {excluida ? <button key="lista" {...FOCO_DA_LISTA}>Nova</button> : <button key="item" onClick={() => setAberto(true)}>Abrir</button>}
+                <DialogoConfirmar
+                    aberto={aberto}
+                    aoFechar={() => setAberto(false)}
+                    titulo="Excluir?"
+                    confirmar="Confirmar"
+                    aoConfirmar={() => setExcluida(true)}
+                >
+                    Apaga o que está aberto.
+                </DialogoConfirmar>
+            </main>
+        );
+    }
+    const usuario = userEvent.setup();
+    render(<Telas />);
+    await usuario.click(screen.getByRole("button", { name: "Abrir" }));
+    await usuario.click(screen.getByRole("button", { name: "Confirmar" }));
     await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
 });
 

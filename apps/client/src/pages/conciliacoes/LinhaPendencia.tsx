@@ -39,8 +39,9 @@ export function LinhaPendencia({ pendencia }: { pendencia: Pendencia }) {
             esquerda={lado("a")}
             direita={<div className="text-right">{lado("b")}</div>}
             centro={
-                <div className="flex items-start gap-3">
-                    <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+                    {/* Com o texto ampliado, o botão desce em vez de espremer a frase. */}
+                    <div className="min-w-0 flex-1 basis-40">
                         <h2 className={NOME}>
                             {falta ? `Falta a base ${NOMES[falta]} de ${periodo}` : "Ainda não conciliado"}
                         </h2>

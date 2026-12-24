@@ -7,10 +7,10 @@ import { ELO, NOME } from "./estilo";
 import { LinhaConciliacao } from "./LinhaConciliacao";
 import { LinhaPendencia } from "./LinhaPendencia";
 import type { Acao } from "./Paineis";
-import { criacaoDasRepetidas, idDoNome } from "./textos";
+import { criacaoDasRepetidas, idDoNome, nomeUnico } from "./textos";
 import type { useConciliacoes } from "./useConciliacoes";
 
-type ContaProps = { lista: ReturnType<typeof useConciliacoes>; exportacoes: number[]; aoAbrir: (job: JobConciliacao, acao: Acao) => void };
+type ContaProps = { lista: ReturnType<typeof useConciliacoes>; exportacoes: number[]; aoAbrir: (id: number, nome: string, acao: Acao) => void };
 
 /** O T: primeiro o que falta fazer, depois as conciliações, da mais nova para a mais antiga. */
 export function Conta({ lista, exportacoes, aoAbrir }: ContaProps) {
@@ -56,7 +56,7 @@ export function Conta({ lista, exportacoes, aoAbrir }: ContaProps) {
                                 job={job}
                                 criada={criadas.get(job.id)}
                                 exportando={exportacoes.includes(job.id)}
-                                aoAbrir={(acao) => aoAbrir(job, acao)}
+                                aoAbrir={(acao) => aoAbrir(job.id, nomeUnico(job, criadas.get(job.id)), acao)}
                             />
                         ))}
                         {pendencias.length + jobs.length === 0 && <NenhumaAinda />}
