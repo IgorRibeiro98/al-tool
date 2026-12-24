@@ -833,6 +833,7 @@ it("quem volta pelo navegador durante a conferência, ou com a pergunta respondi
     const soltar = segurarRegras();
     await responder(usuario, "Mudar todas");
     voltarNoNavegador();
+    await usuario.click(within(await screen.findByRole("alertdialog", { name: "Sair sem salvar?" })).getByRole("button", { name: "Descartar" }));
     await waitFor(() => expect(endereco()).toBe("/bases"));
     await soltar();
     await assentar(cache);
@@ -947,6 +948,21 @@ it("se outra janela muda esta chave com a pergunta aberta, confirmar não salva 
     expect(pedidos()).toEqual([]);
 });
 
+it.each(["Mudar todas", "Mudar só esta"])("se outra janela exclui esta chave com a pergunta aberta, %s não cria outra", async (resposta) => {
+    dividir();
+    const { usuario, cache } = await abrir("/regras/chaves/52");
+    await escolher(usuario, "Vale para, contábil", "Razão");
+    await usuario.click(salvar());
+    await perguntou();
+    servidor.listas["/keys-pairs"] = servidor.listas["/keys-pairs"].filter((p) => p.id !== 52);
+    await voltarParaAJanela(cache);
+    await responder(usuario, resposta);
+    await waitFor(semDialogo);
+    expect(await screen.findByText(/^Esta chave foi excluída em outra janela\. Salvar cria outra com o que está aqui\./)).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Vale para, contábil" })).toHaveTextContent("Razão");
+    expect(pedidos()).toEqual([]);
+});
+
 it("quem sai enquanto se confere a exclusão não vê a pergunta depois", async () => {
     const { usuario, cache } = await abrir(LIVRE);
     await escrever(usuario, "Nome", "Outra");
@@ -993,6 +1009,7 @@ it("com a primeira gravação já enviada, quem sai não deixa a mudança pela m
     await usuario.click(salvar());
     await waitFor(() => expect(pedidos()).toHaveLength(1));
     voltarNoNavegador();
+    await usuario.click(within(await screen.findByRole("alertdialog", { name: "Sair sem salvar?" })).getByRole("button", { name: "Descartar" }));
     await waitFor(() => expect(endereco()).toBe("/bases"));
     await soltar();
     await waitFor(() => expect(pedidos().map(([, url]) => url)).toEqual(["/keys/510", "/keys-pairs/51"]));

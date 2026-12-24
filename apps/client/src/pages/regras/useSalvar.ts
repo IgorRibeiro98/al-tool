@@ -33,6 +33,8 @@ export function useSalvar<R extends Gravada, C extends Campos, L>(daTela: Tela<R
     const [perguntando, setPerguntando] = useState(false);
     /** A regra como era quando a pessoa clicou em Salvar: a resposta à pergunta também é sobre ela. */
     const partiuDe = useRef<R>();
+    /** E se ela era nova: a que outra janela excluiu enquanto a pergunta estava aberta não vira outra. */
+    const eraNova = useRef(false);
 
     const conferirQuemUsa = ({ ler }: Conferencia<R, L>) =>
         ler().catch((erro) => {
@@ -41,7 +43,6 @@ export function useSalvar<R extends Gravada, C extends Campos, L>(daTela: Tela<R
 
     /** `respondida`: a pergunta que a pessoa leu, e qual das opções dela. Devolve a pergunta que ainda falta responder. */
     const seguir = async (dizer: (oQue: "Salvando" | "Conferindo") => void, respondida?: { pergunta: PerguntaAoSalvar; qual: 0 | 1 }) => {
-        const eraNova = agora.current.form.nova;
         const permanencia = acompanhar();
         for (;;) {
             const antes = agora.current;
@@ -56,7 +57,7 @@ export function useSalvar<R extends Gravada, C extends Campos, L>(daTela: Tela<R
 
             const { form, problemas, conferencia } = agora.current;
             // Desfez tudo, ou outra janela a excluiu: não é mais o que ela pediu para salvar.
-            if (form.nova !== eraNova || (!form.nova && !form.mudou)) return;
+            if (form.nova !== eraNova.current || (!form.nova && !form.mudou)) return;
             if (form.mudadaFora(noBanco, partiuDe.current) || !form.conferir(problemas)) return;
             if (conferencia?.precisa && !lido) continue;
             const decisao = conferencia?.precisa && lido ? conferencia.decidir(lido.quem, partiuDe.current) : null;
@@ -72,6 +73,7 @@ export function useSalvar<R extends Gravada, C extends Campos, L>(daTela: Tela<R
         const { form, problemas } = agora.current;
         if (!form.podeSalvar(problemas)) return;
         partiuDe.current = form.gravada;
+        eraNova.current = form.nova;
         await form.salvando(async (dizer) => {
             const falta = await seguir(dizer);
             if (!falta) return;

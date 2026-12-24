@@ -23,3 +23,10 @@ window.matchMedia = (query: string): MediaQueryList => ({
 // No Chromium de hoje ele devolve uma promessa, que um efeito escrito em uma linha entregaria ao React.
 Element.prototype.scrollIntoView = () => Promise.resolve();
 Element.prototype.hasPointerCapture = () => false;
+// O roteador cria um pedido a cada navegação, e o Request do Node recusa o AbortSignal do jsdom. No navegador os dois são dele.
+const RequestDoNode = globalThis.Request;
+globalThis.Request = class extends RequestDoNode {
+    constructor(endereco: RequestInfo | URL, { signal: _, ...opcoes }: RequestInit = {}) {
+        super(endereco, opcoes);
+    }
+};

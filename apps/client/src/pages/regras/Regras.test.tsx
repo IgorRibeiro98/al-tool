@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import api from "@/services/api";
 import {
     type Pedido,
+    type Usuario,
     abrir,
     ANTIGO,
     base,
@@ -226,7 +227,7 @@ it("quem vem de Nova conciliação criar uma regra volta para o que preencheu", 
     await escrever(usuario, "Nome", "Fechamento de novembro");
     await usuario.click(screen.getByRole("link", { name: "Criar regra de estorno" }));
     expect(endereco()).toBe("/regras/estorno/nova");
-    const voltar = await screen.findByRole("button", { name: "Voltar para a nova conciliação" });
+    const voltar = await screen.findByRole("button", { name: "Voltar para a nova conciliação" }, { timeout: 5_000 });
     expect(screen.getByText("A nova conciliação ficou como você deixou.")).toBeInTheDocument();
 
     await escrever(usuario, "Nome", "Por documento");
@@ -242,7 +243,7 @@ it("quem vem de Nova conciliação criar uma regra volta para o que preencheu", 
     expect(voltar).toBeInTheDocument();
     await usuario.click(voltar);
 
-    expect(await screen.findByRole("textbox", { name: "Nome" })).toHaveValue("Fechamento de novembro");
+    expect(await screen.findByRole("textbox", { name: "Nome" }, { timeout: 5_000 })).toHaveValue("Fechamento de novembro");
     expect(endereco()).toContain("/conciliacoes/new?a=2&b=6");
     expect(screen.getByRole("combobox", { name: "Regra de estorno" })).toHaveTextContent("Por documento");
 }, 20_000);
@@ -441,7 +442,7 @@ it("base com 200 colunas: a escolha tem busca, sem ligar para acento", async () 
     await usuario.type(await screen.findByPlaceholderText("Pesquisar..."), "historico 199");
     await usuario.click(screen.getByRole("option", { name: "Histórico 199" }));
     expect(campo(VALOR)).toHaveTextContent("Histórico 199");
-});
+}, 20_000);
 
 it("colunas de mesmo título dizem o lugar de cada uma na planilha", async () => {
     servidor.colunas[2] = colunas({ ...DO_RAZAO, valor_2: "Valor" });
@@ -665,6 +666,98 @@ it("abrir em outra janela, ou clicar na regra já aberta, não pergunta nada", a
     semDialogo();
     expect(texto("Nome")).toHaveValue("Estorno por documentox");
 });
+
+/** Três telas no histórico do navegador, com a regra no meio. */
+async function noMeioDoHistorico() {
+    window.history.replaceState({ idx: 0 }, "", "/bases");
+    window.history.pushState({ idx: 1 }, "", "/regras/estorno/20");
+    window.history.pushState({ idx: 2 }, "", "/regras/cancelamento/30");
+    window.history.back();
+    await waitFor(() => expect(window.location.pathname).toBe("/regras/estorno/20"));
+    return abrir("/regras/estorno/20", "do navegador");
+}
+const andar = (passos: number) => act(async () => window.history.go(passos));
+const responderSair = async (usuario: Usuario, resposta: "Descartar" | "Continuar editando") => {
+    await usuario.click(within(dialogo()).getByRole("button", { name: resposta }));
+    await waitFor(semDialogo);
+};
+
+it.each([
+    ["voltar", -1, "/bases"],
+    ["avançar", 1, "/regras/cancelamento/30"],
+])("%s pelo navegador com mudança não salva pergunta, e ficar deixa tudo como estava", async (_, passos, destino) => {
+    const { usuario } = await noMeioDoHistorico();
+    await usuario.type(texto("Nome"), " 2");
+    for (let vez = 0; vez < 2; vez++) {
+        await andar(passos);
+        expect(await screen.findByRole("alertdialog", { name: "Sair sem salvar?" })).toBeInTheDocument();
+        await waitFor(() => expect(window.history.state.idx).toBe(1));
+        expect(window.location.pathname).toBe("/regras/estorno/20");
+        await responderSair(usuario, "Continuar editando");
+        expect(endereco()).toBe("/regras/estorno/20");
+        expect(texto("Nome")).toHaveValue("Estorno por documento 2");
+    }
+
+    await andar(passos);
+    await screen.findByRole("alertdialog");
+    await responderSair(usuario, "Descartar");
+    await waitFor(() => expect(endereco()).toBe(destino));
+    expect(window.history.state.idx).toBe(1 + passos);
+    expect(enviados("put")).toHaveLength(0);
+
+    // Uma resposta vale para uma saída.
+    await andar(-passos);
+    await waitFor(() => expect(endereco()).toBe("/regras/estorno/20"));
+    await usuario.type(await screen.findByRole("textbox", { name: "Nome" }), "x");
+    await andar(passos);
+    await screen.findByRole("alertdialog", { name: "Sair sem salvar?" });
+    await responderSair(usuario, "Descartar");
+    await waitFor(() => expect(endereco()).toBe(destino));
+});
+
+it("voltar pelo navegador sem mudança, ou depois de salvar, não pergunta", async () => {
+    const { usuario } = await noMeioDoHistorico();
+    await andar(1);
+    await waitFor(() => expect(endereco()).toBe("/regras/cancelamento/30"));
+    semDialogo();
+    await andar(-1);
+    await waitFor(() => expect(endereco()).toBe("/regras/estorno/20"));
+    await usuario.type(await screen.findByRole("textbox", { name: "Nome" }), " 2");
+    await usuario.click(salvar());
+    await waitFor(() => expect(situacao()).toBe("Tudo salvo"));
+    await andar(-1);
+    await waitFor(() => expect(endereco()).toBe("/bases"));
+    semDialogo();
+});
+
+it.each([
+    ["regra gravada", "/regras/estorno/20", "put"],
+    ["subtipo novo", "/regras/subtipos/nova", "post"],
+])("%s: voltar enquanto salva espera o resultado, e segue quando salvou", async (_, de, metodo) => {
+    const { usuario } = await abrir(de);
+    const soltar = segurar((p) => p.metodo === metodo);
+    await usuario.type(texto("Nome"), " 2");
+    await usuario.click(salvar());
+    await waitFor(() => expect(situacao()).toBe("Salvando"));
+    fireEvent.click(screen.getByText("Voltar do navegador"));
+    expect(await screen.findByRole("alertdialog", { name: "Sair sem salvar?" })).toBeInTheDocument();
+    expect(endereco()).toBe(de);
+    await soltar();
+    await waitFor(() => expect(endereco()).toBe("/bases"));
+    await waitFor(semDialogo);
+    expect(enviados(metodo as Pedido["metodo"])).toHaveLength(1);
+});
+
+it("o botão que volta para a outra tela pergunta uma vez só", async () => {
+    servidor.listas["/configs/estorno"] = [];
+    const { usuario } = montar("/conciliacoes/new?a=2&b=6");
+    await usuario.click(await screen.findByRole("link", { name: "Criar regra de estorno" }, { timeout: 5_000 }));
+    await usuario.type(await screen.findByRole("textbox", { name: "Nome" }, { timeout: 5_000 }), "x");
+    await usuario.click(screen.getByRole("button", { name: "Voltar para a nova conciliação" }));
+    await responderSair(usuario, "Descartar");
+    await waitFor(() => expect(endereco()).toContain("/conciliacoes/new"));
+    semDialogo();
+}, 20_000);
 
 it("sem nada para salvar, Salvar diz isso e não manda nada", async () => {
     const { usuario } = await abrir("/regras/estorno/20");

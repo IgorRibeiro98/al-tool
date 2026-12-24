@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ThemeProvider } from "next-themes";
-import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import { createBrowserRouter, createMemoryRouter, RouterProvider, useLocation, useNavigate } from "react-router-dom";
 import { expect, vi } from "vitest";
 import { Rotas } from "@/App";
 import { novoQueryClient } from "@/lib/queryClient";
@@ -173,23 +173,33 @@ export function Endereco() {
 }
 export const endereco = () => screen.getByTestId("endereco").textContent;
 
-export function montar(rota: string) {
+/** O histórico é o do navegador, como no app, ou, sem dizer nada, um só do teste. */
+export function montar(rota: string, historico: "do navegador" | "do teste" = "do teste") {
+    const rotas = [
+        {
+            path: "*",
+            element: (
+                <>
+                    <Endereco />
+                    <Rotas />
+                </>
+            ),
+        },
+    ];
+    const roteador = historico === "do teste" ? createMemoryRouter(rotas, { initialEntries: ["/bases", rota] }) : createBrowserRouter(rotas);
     const cache = novoQueryClient();
     const tela = render(
         <ThemeProvider attribute="class">
             <QueryClientProvider client={cache}>
-                <MemoryRouter initialEntries={["/bases", rota]}>
-                    <Endereco />
-                    <Rotas />
-                </MemoryRouter>
+                <RouterProvider router={roteador} />
             </QueryClientProvider>
         </ThemeProvider>,
     );
     return { usuario: userEvent.setup(), cache, sair: tela.unmount };
 }
 /** Espera também as bases e as colunas da regra. */
-export async function abrir(rota: string) {
-    const tela = montar(rota);
+export async function abrir(rota: string, historico?: Parameters<typeof montar>[1]) {
+    const tela = montar(rota, historico);
     await screen.findByRole("button", { name: "Salvar" }, { timeout: 5_000 });
     await waitFor(() => expect(tela.cache.isFetching()).toBe(0));
     return tela;

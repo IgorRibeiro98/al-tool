@@ -1,7 +1,7 @@
 import { Toaster } from "@/components/ui/sonner";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, useLocation, useNavigate, useParams, Navigate } from "react-router-dom";
-import { lazy, Suspense, useEffect } from 'react';
+import { createBrowserRouter, Navigate, Route, RouterProvider, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { CarregandoPagina, Layout } from "@/components/Layout";
 import { ENDERECO, situacaoDaLicenca, useLicenca } from "@/hooks/useLicenca";
 import { novoQueryClient } from "@/lib/queryClient";
@@ -85,15 +85,17 @@ export const Rotas = () => (
     </>
 );
 
-const App = () => (
-    <ThemeProvider attribute="class" defaultTheme="system">
-        <QueryClientProvider client={queryClient}>
-            <Toaster />
-            <BrowserRouter>
-                <Rotas />
-            </BrowserRouter>
-        </QueryClientProvider>
-    </ThemeProvider>
-);
+const App = () => {
+    // Um roteador de dados, com as rotas de sempre dentro: só ele deixa perguntar antes de voltar (`useSairSemSalvar`).
+    const [roteador] = useState(() => createBrowserRouter([{ path: "*", element: <Rotas /> }]));
+    return (
+        <ThemeProvider attribute="class" defaultTheme="system">
+            <QueryClientProvider client={queryClient}>
+                <Toaster />
+                <RouterProvider router={roteador} />
+            </QueryClientProvider>
+        </ThemeProvider>
+    );
+};
 
 export default App;

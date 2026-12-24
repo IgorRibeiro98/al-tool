@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useBlocker, useLocation, useNavigate } from "react-router-dom";
 import { DialogoConfirmar } from "@/components/razonete/DialogoConfirmar";
 
 /** Vai num botão que troca de página, para `useSairSemSalvar` perguntar antes: os links ele já conhece. */
@@ -18,18 +18,53 @@ function quemSai(e: MouseEvent, aberta: string): HTMLElement | null {
 export type Permanencia = "saiu" | "esperou" | "ficou";
 
 /**
- * Com mudanças não salvas, pergunta antes de sair por um clique ou de fechar a janela. Voltar pelo navegador não
- * passa por aqui: o `BrowserRouter` não deixa impedir.
+ * Com mudanças não salvas, pergunta antes de sair por um clique, de voltar ou avançar pelo navegador, ou de fechar a
+ * janela. Precisa de um roteador de dados (`createBrowserRouter`): só ele deixa impedir a volta.
  *
  * `acompanhar` é para quem vai esperar uma leitura: o que ele devolve diz, depois dela, se a pessoa ainda está aqui. Com
  * a pergunta de sair aberta, ele espera a resposta: o que viesse a seguir abriria em cima dela.
  */
 export function useSairSemSalvar(mudou: boolean): { perguntaAoSair: JSX.Element; acompanhar: () => () => Promise<Permanencia> } {
-    const [alvo, setAlvo] = useState<HTMLElement | null>(null);
+    /** O que foi clicado ou, no histórico do navegador, quantos passos. */
+    const [alvo, setAlvo] = useState<HTMLElement | number | null>(null);
     const [aberto, setAberto] = useState(false);
     const liberado = useRef(false);
-    const { pathname, search } = useLocation();
-    const aberta = pathname + search;
+    const navegar = useNavigate();
+    const local = useLocation();
+    const aberta = local.pathname + local.search;
+
+    /** Já respondeu que sai: a próxima navegação é essa, e não se pergunta de novo. */
+    const respondeu = useRef(false);
+    // O lugar no histórico, que o roteador guarda na entrada. Quando ele pergunta, o navegador já está na outra.
+    const lugar = useRef<number>();
+    const passos = useRef(-1);
+    useEffect(() => {
+        lugar.current = window.history.state?.idx;
+    }, [local]);
+    const bloqueio = useBlocker(
+        useCallback(
+            ({ historyAction }) => {
+                const jaRespondeu = respondeu.current;
+                respondeu.current = false;
+                if (!mudou || jaRespondeu || historyAction !== "POP") return false;
+                passos.current = window.history.state?.idx - lugar.current! || -1;
+                return true;
+            },
+            [mudou],
+        ),
+    );
+    useEffect(() => {
+        if (bloqueio.state !== "blocked") return;
+        // O roteador já voltou o endereço. Quem sai depois da pergunta refaz os passos: salvar no meio pode trocar o endereço.
+        bloqueio.reset();
+        setAlvo(passos.current);
+        setAberto(true);
+    }, [bloqueio]);
+    const seguir = useCallback(() => {
+        respondeu.current = true;
+        if (typeof alvo === "number") navegar(alvo);
+        else alvo?.click();
+    }, [alvo, navegar]);
 
     useEffect(() => {
         if (!mudou) return;
@@ -82,8 +117,8 @@ export function useSairSemSalvar(mudou: boolean): { perguntaAoSair: JSX.Element;
     useEffect(() => {
         if (mudou || !aberto) return;
         setAberto(false);
-        alvo?.click();
-    }, [mudou, aberto, alvo]);
+        seguir();
+    }, [mudou, aberto, seguir]);
 
     const perguntaAoSair = (
         <DialogoConfirmar
@@ -97,7 +132,7 @@ export function useSairSemSalvar(mudou: boolean): { perguntaAoSair: JSX.Element;
                 // A outra página pode demorar a chegar, e até lá esta continua montada.
                 descartes.current++;
                 liberado.current = true;
-                alvo?.click();
+                seguir();
                 liberado.current = false;
             }}
         >
