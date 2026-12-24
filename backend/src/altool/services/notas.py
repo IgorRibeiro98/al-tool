@@ -29,12 +29,21 @@ SITUACOES = {"dif": STATUS_FOUND_DIFF, "nao": STATUS_NOT_FOUND, "nav": STATUS_NA
 _SITUACAO = {status: s for s, status in SITUACOES.items()}
 _LADOS = {"a": "base_a", "b": "base_b"}  # letra na API → lado na fotografia
 _ORDENS = {"arquivo": [], "diferenca": ["abs(dif) DESC NULLS LAST"]}
+_MAIOR_INTEIRO = 2**63 - 1  # LIMIT e OFFSET do DuckDB
 
 Con = duckdb.DuckDBPyConnection
 
 
-def vazia(page: int = 1, page_size: int = 50) -> dict[str, Any]:
-    """A resposta de `listar` sem nada: a rodada ainda não tem resultado."""
+def vazia(
+    *, page: int = 1, page_size: int = 50, situacao: str | None = None, grupo: str | None = None,
+    lado: str | None = None, ordem: str = "arquivo", **_: object,
+) -> dict[str, Any]:
+    """A resposta de `listar` sem nada: a rodada ainda não tem resultado.
+
+    Recusa os mesmos filtros que `listar`. Busca e colunas só dá para conferir com um resultado.
+    """
+    _conferir_pagina(page, page_size, ordem)
+    _filtro(situacao, grupo, lado)
     return {
         "page": page, "pageSize": page_size, "total": 0, "totalPages": 0,
         "resumo": _resumo([], comparou=True), "somas": {"a": 0, "b": 0, "diferenca": 0},
@@ -53,10 +62,7 @@ def listar(
     `resumo` respeita a busca e ignora o filtro; `somas` e `total` respeitam os dois. `grupo` vazio
     é a linha sem marca. `colunas_*`: as que vêm em `a` e `b`, lidas da primeira linha da nota.
     """
-    if page < 1 or page_size < 1:
-        raise ValueError("Página inválida.")
-    if ordem not in _ORDENS:
-        raise ValueError(f"Ordem desconhecida: {ordem}.")
+    _conferir_pagina(page, page_size, ordem)
     filtro, p_filtro = _filtro(situacao, grupo, lado)
     chaves = _chaves(con, tabela)
     colunas = _colunas(con, tabela, foto)
@@ -72,7 +78,7 @@ def listar(
         exata = f"? IN ({', '.join(['chave_valor', *(_aspas(k) for k in chaves)])})"
         params = [*params, normalizar_parte(search)]
     # Uma ordem total, para as páginas não repetirem notas; com busca, a chave exata vem antes.
-    ordenada = ", ".join(["exata DESC NULLS LAST", *_ORDENS[ordem], "linha_a NULLS LAST", "linha_b"])
+    ordenada = ", ".join(["exata DESC", *_ORDENS[ordem], "linha_a NULLS LAST", "linha_b"])
     # Uma consulta só: agrupar as linhas é a parte cara, e as duas leituras saem do mesmo grupo.
     [(fatias, pagina)] = con.execute(
         f"{_notas_sql(tabela, foto, achada=achada, exata=exata)}, fatias AS ({_fatias_sql(filtro)}), "
@@ -121,7 +127,8 @@ def _notas_sql(
     """`WITH ... notas AS (...)`, para completar com um SELECT.
 
     `achada`: condição da busca sobre as linhas; basta uma casar para a nota entrar, inteira.
-    `exata`: a linha tem o termo como chave. `any_value` serve porque o motor grava os mesmos
+    `exata`: a linha tem o termo como chave; com uma chave vazia a comparação dá NULL, que é "não",
+    e não um terceiro grupo na ordem. `any_value` serve porque o motor grava os mesmos
     status, grupo, somas e diferença em todas as linhas da nota.
     """
     def valor(x: str) -> str:
@@ -130,7 +137,7 @@ def _notas_sql(
         return f"max(value_{x}) FILTER (origem = '{x.upper()}')"
 
     return f"""WITH linhas AS (
-        SELECT *, {achada} AS achada, {exata} AS exata,
+        SELECT *, {achada} AS achada, COALESCE({exata}, false) AS exata,
                CASE WHEN chave_valor IS NULL THEN origem || row_id
                     ELSE key_id || '|' || chave_valor END AS nota
         FROM {_aspas(tabela)}),
@@ -155,6 +162,13 @@ def _fatias_sql(filtro: str = "true") -> str:
 
 
 _LISTA_DE_FATIAS = "SELECT list(f ORDER BY f.status, f.grupo) FROM fatias f"
+
+
+def _conferir_pagina(page: int, page_size: int, ordem: str) -> None:
+    if page < 1 or page_size < 1 or page * page_size > _MAIOR_INTEIRO:
+        raise ValueError("Página inválida.")
+    if ordem not in _ORDENS:
+        raise ValueError(f"Ordem desconhecida: {ordem}.")
 
 
 def _filtro(situacao: str | None, grupo: str | None, lado: str | None) -> tuple[str, list[object]]:
@@ -236,9 +250,10 @@ def _valores(
     colunas: Sequence[str],
 ) -> dict[int, dict[str, Any]]:
     """{linha: {coluna: valor}}. Coluna monetária sai como número; se ilegível, como veio."""
-    ids = ", ".join(str(int(i)) for i in linhas if i is not None)
-    if not ids:
-        return {}
+    existem = [i for i in linhas if i is not None]
+    if not existem or not colunas:
+        return {i: {} for i in existem}
+    ids = ", ".join(str(int(i)) for i in existem)
     if foto is None:
         return {i: {c: dados[c] for c in colunas} for i, dados in (
             (r[0], json.loads(r[1])) for r in con.execute(

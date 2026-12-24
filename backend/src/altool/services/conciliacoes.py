@@ -264,7 +264,7 @@ class ConciliacaoService:
             return None
         table = job.get("result_table_name") or f"conciliacao_result_{job_id}"
         foto = json.loads(job["fotografia"]) if job.get("fotografia") else None
-        vazia = notas.vazia(filtros.get("page", 1), filtros.get("page_size", 50))
+        vazia = notas.vazia(**filtros)
         with self._data.ler() as con:
             # Job em andamento não mostra resultado, mesmo que a tabela já exista.
             if job["status"] in EM_ANDAMENTO:

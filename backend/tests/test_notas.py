@@ -153,6 +153,23 @@ def test_busca_traz_a_chave_exata_primeiro(c) -> None:  # type: ignore[no-untype
     assert _ids(c.concil.notas(job, search="   ")) == ["A0", "A1", "A2"]
 
 
+def test_busca_mantem_as_maiores_diferencas_primeiro(c) -> None:  # type: ignore[no-untyped-def]
+    """Uma chave vazia na linha não pode mandar a nota para o fim."""
+    a = [["Nota", "Pedido", "Valor"], ["191", "p1", 10], ["192", None, 5000]]
+    b = [["NF", "Pedido", "Total"], ["191", "p1", 5], ["192", None, 1]]
+    job = _conciliar(c, a, b, chaves=[(["nota"], ["nf"]), (["pedido"], ["pedido"])])
+    for k in ({}, {"search": "19"}, {"search": "19", "search_column": "col:Nota"}):
+        r = c.concil.notas(job, ordem="diferenca", **k)
+        assert [n["diferenca"] for n in r["data"]] == [4999, 5]
+
+
+def test_busca_mantem_a_ordem_do_arquivo(c) -> None:  # type: ignore[no-untyped-def]
+    """Nem as notas sem par, que não têm chave casada, podem ir para o fim."""
+    job = _conciliar(c, [A[0], *([str(n), "x", 1] for n in (190, 191, 192, 193))],
+                     [B[0], ["192", "1", 1], ["193", "1", 1]])
+    assert _ids(c.concil.notas(job, search="19")) == ["A0", "A1", "A2", "A3"]
+
+
 def test_maiores_diferencas_primeiro(c) -> None:  # type: ignore[no-untyped-def]
     job = _conciliar(c, [A[0], ["1", "x", 50], ["2", "x", 1], ["3", "x", 900], ["4", "x", 2]],
                      [B[0], ["1", "1", 45], ["2", "1", 10], ["4", "1", 2]])
@@ -312,10 +329,28 @@ def test_api(c, job) -> None:  # type: ignore[no-untyped-def]
 
 @pytest.mark.parametrize("params", [
     {"situacao": "xx"}, {"lado": "c"}, {"ordem": "nome"}, {"page": 0}, {"pageSize": 0},
-    {"search": "x", "searchColumn": "col:Nada"}])
+    {"page": 10**19}, {"page": 10**17, "pageSize": 1000}, {"pageSize": 10**19}])
 def test_filtro_invalido_responde_400(c, job, params: dict) -> None:  # type: ignore[no-untyped-def]
-    r = _get(c, job, **params)
-    assert r.status_code == 400 and r.json()["error"]
+    """Com ou sem resultado para mostrar."""
+    for status in ("DONE", "PENDING", "RUNNING", "FAILED"):
+        with c.store.tx() as con:
+            con.execute("UPDATE jobs_conciliacao SET status=?", (status,))
+        if status == "FAILED":
+            with c.data.use() as con:
+                con.execute(f'DROP TABLE "conciliacao_result_{job}"')
+        r = _get(c, job, **params)
+        assert r.status_code == 400 and r.json()["error"], status
+
+
+def test_busca_em_coluna_que_nao_existe_responde_400(c, job) -> None:  # type: ignore[no-untyped-def]
+    assert _get(c, job, search="x", searchColumn="col:Nada").status_code == 400
+
+
+def test_pagina_depois_do_fim(c, job) -> None:  # type: ignore[no-untyped-def]
+    for k in ({"page": 2}, {"page": 10**12}):
+        r = _get(c, job, **k).json()
+        assert (r["data"], r["total"], r["totalPages"]) == ([], 6, 1)
+    assert _get(c, job, pageSize=10**9).json()["data"] == c.concil.notas(job)["data"]
 
 
 def test_tabela_excluida_responde_404(c, job) -> None:  # type: ignore[no-untyped-def]
@@ -329,6 +364,8 @@ def test_base_da_fotografia_excluida_responde_404(c, job, caplog) -> None:  # ty
         con.execute('DROP TABLE "base_1_v1"')
     assert _get(c, job, colunasA="nota").status_code == 404
     assert "base_1_v1" in caplog.text
+    # Sem pedir coluna, nada sai da base, e o resultado continua abrindo.
+    assert [n["a"] for n in _get(c, job).json()["data"]] == [{}] * 5 + [None]
 
 
 @pytest.mark.parametrize("status", ["PENDING", "RUNNING", "FAILED"])
