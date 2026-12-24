@@ -92,7 +92,14 @@ function Comparacao({ id, nota, titulo, pagina, pedido, bases, aberto, aoAlterna
                                 <p role="alert" className="[overflow-wrap:anywhere]">
                                     Não foi possível ler os campos desta nota. {mensagemDoErro(detalhe.erro)}
                                 </p>
-                                <Button variant="outline" className="h-8 px-3" onClick={() => void detalhe.tentarDeNovo()}>
+                                <Button
+                                    variant="outline"
+                                    className="h-8 px-3"
+                                    onClick={() => {
+                                        botao.current?.focus(); // este some enquanto busca
+                                        void detalhe.tentarDeNovo();
+                                    }}
+                                >
                                     Tentar de novo
                                 </Button>
                             </div>

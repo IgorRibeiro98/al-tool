@@ -1,5 +1,4 @@
-import { inteiro } from "@/lib/formato";
-import { SITUACOES, totalDeNotas, type Contagem, type Situacao } from "@/lib/situacao";
+import { quantasDoGrupo, SITUACOES, totalDeNotas, type Contagem, type Situacao } from "@/lib/situacao";
 import type { FiltroNotas } from "@/services/notasService";
 
 export type Lado = "a" | "b";
@@ -25,42 +24,21 @@ export function filtrosDaComparacao(contagem: Contagem | null): Filtro[] {
     ];
 }
 
-type Grupo = {
-    grupo: string;
-    id: string;
-    nome: string;
-    /** O nome na linha e, em minúsculas, depois do número 1. */
-    uma: string;
-    /** Depois dos outros números: "3 estornos sem par". */
-    varias: string;
-    situacao?: Situacao;
-};
-
-/** Os grupos de uma rodada que não comparou as bases (`domain/constants.py`). */
-const GRUPOS: readonly Grupo[] = [
-    { grupo: "Conciliado_Estorno", id: "estornadas", nome: "Estornadas", uma: "Estornada", varias: "estornadas", situacao: "conc" },
-    {
-        grupo: "Documentos estornados",
-        id: "sem-par",
-        nome: "Estorno sem par",
-        uma: "Estorno sem par",
-        varias: "estornos sem par",
-        situacao: "nav",
-    },
-    { grupo: "NF Cancelada", id: "canceladas", nome: "Canceladas", uma: "Cancelada", varias: "canceladas", situacao: "nav" },
-    { grupo: "Valor ilegível", id: "ilegivel", nome: "Valor ilegível", uma: "Valor ilegível", varias: "valores ilegíveis", situacao: "nav" },
-    { grupo: "", id: "sem-marca", nome: "Sem marca", uma: "Sem marca", varias: "sem marca" },
+/** Os grupos de uma rodada que não comparou as bases (`domain/constants.py`). `uma` é o nome na linha. */
+const GRUPOS: ReadonlyArray<{ grupo: string; id: string; nome: string; uma: string; situacao?: Situacao }> = [
+    { grupo: "Conciliado_Estorno", id: "estornadas", nome: "Estornadas", uma: "Estornada", situacao: "conc" },
+    { grupo: "Documentos estornados", id: "sem-par", nome: "Estorno sem par", uma: "Estorno sem par", situacao: "nav" },
+    { grupo: "NF Cancelada", id: "canceladas", nome: "Canceladas", uma: "Cancelada", situacao: "nav" },
+    { grupo: "Valor ilegível", id: "ilegivel", nome: "Valor ilegível", uma: "Valor ilegível", situacao: "nav" },
+    { grupo: "", id: "sem-marca", nome: "Sem marca", uma: "Sem marca" },
 ];
 
 export const nomeDoGrupo = (grupo: string | null) => GRUPOS.find((g) => g.grupo === (grupo ?? ""))?.uma ?? grupo;
 
-/** "32 estornadas, 1 estorno sem par, 1.001 sem marca" */
-export function gruposContados(notas: Record<string, number>): string {
-    const conhecidos = GRUPOS.filter(({ grupo }) => notas[grupo] > 0).map(
-        ({ grupo, uma, varias }) => `${inteiro(notas[grupo])} ${notas[grupo] === 1 ? uma.toLowerCase() : varias}`,
-    );
-    const outros = Object.keys(notas).filter((grupo) => !GRUPOS.some((g) => g.grupo === grupo));
-    return [...conhecidos, ...outros.map((grupo) => `${inteiro(notas[grupo])} em ${grupo}`)].join(", ");
+/** "32 estornadas", "1 estorno sem par", "1.001 sem marca": na ordem dos filtros. */
+export function gruposContados(notas: Record<string, number>): string[] {
+    const emOrdem = [...new Set([...GRUPOS.map((g) => g.grupo), ...Object.keys(notas)])];
+    return emOrdem.filter((grupo) => notas[grupo] > 0).map((grupo) => quantasDoGrupo(grupo, notas[grupo]));
 }
 
 /** `existem` são os grupos do lado sem busca nenhuma, e `achados`, as contagens com a busca de agora. */

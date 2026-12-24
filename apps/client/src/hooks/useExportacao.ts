@@ -14,6 +14,21 @@ import {
 
 const INTERVALO_MS = 2000;
 
+const chaveDe = (id: number) => ["conciliacoes", id, "exportacao"];
+
+/** Como está a última exportação, consultada de novo enquanto ela não termina. */
+export function useStatusDaExportacao(id: number, ativa: boolean) {
+    return useQuery({
+        queryKey: chaveDe(id),
+        queryFn: async () => (await fetchExportStatus(id)).data,
+        enabled: ativa,
+        staleTime: 0,
+        refetchInterval: ({ state }) => (isExportStatusActive(state.data?.export_status) ? INTERVALO_MS : false),
+        refetchIntervalInBackground: true, // com a janela minimizada, o ZIP continua sendo esperado
+        retry,
+    });
+}
+
 /**
  * A exportação de uma conciliação. A pedida por `gerar` é baixada quando o arquivo fica pronto, uma vez, mesmo com o
  * painel fechado; aí quem diz como terminou é um aviso rápido. As outras, só por `baixar`.
@@ -21,21 +36,13 @@ const INTERVALO_MS = 2000;
  */
 export function useExportacao(id: number, titulo: string, aberto: boolean) {
     const cache = useQueryClient();
-    const chave = ["conciliacoes", id, "exportacao"];
+    const chave = chaveDe(id);
     /** Pedida aqui, e ainda não terminou. */
     const [pedida, setPedida] = useState(false);
     const naTela = useRef(aberto);
     naTela.current = aberto;
 
-    const consulta = useQuery({
-        queryKey: chave,
-        queryFn: async () => (await fetchExportStatus(id)).data,
-        enabled: aberto || pedida,
-        staleTime: 0,
-        refetchInterval: ({ state }) => (isExportStatusActive(state.data?.export_status) ? INTERVALO_MS : false),
-        refetchIntervalInBackground: true, // com a janela minimizada, o ZIP continua sendo esperado
-        retry,
-    });
+    const consulta = useStatusDaExportacao(id, aberto || pedida);
 
     const baixar = useMutation({
         mutationFn: async () => downloadFromResponse(await downloadConciliacaoFile(id)),
@@ -62,6 +69,10 @@ export function useExportacao(id: number, titulo: string, aberto: boolean) {
             }));
             setPedida(true);
             void cache.invalidateQueries({ queryKey: chave });
+        },
+        onError: (erro) => {
+            if (naTela.current) return;
+            toast.error(`Não foi possível começar a exportação de ${titulo}`, { description: mensagemDoErro(erro) });
         },
     });
 
@@ -94,6 +105,7 @@ export function useExportacao(id: number, titulo: string, aberto: boolean) {
             : baixar.isPending
               ? { texto: "Baixando o ZIP", porcento: 100 }
               : null,
+        baixando: baixar.isPending,
         falha: gerando || baixar.isPending ? null : falha(),
         temZip: !!status?.arquivo_exportado,
         /** O nome do arquivo que acabou de ser baixado. */

@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Layout } from "@/components/Layout";
+import type { NotasContadas } from "@/hooks/useNotas";
 import { downloadFromResponse } from "@/lib/download";
 import { fetchAvisos } from "@/services/avisosService";
 import {
@@ -18,6 +19,7 @@ import {
 } from "@/services/conciliacaoService";
 import { fetchLicenseStatus } from "@/services/licenseService";
 import { fetchNota, fetchNotas, type CampoDaNota, type Nota, type NotaDetalhe, type PaginaDeNotas } from "@/services/notasService";
+import { PainelExportar } from "./PainelExportar";
 import Resultado from "./Resultado";
 
 vi.mock("@/lib/download");
@@ -116,7 +118,7 @@ const PRONTA: StatusDaExportacao = { ...LIVRE, export_status: "READY", export_pr
 let servidor: {
     job: JobConciliacao;
     notas: Nota[];
-    contagem: PaginaDeNotas["resumo"] & { linhas: { a: number; b: number } };
+    contagem: NotasContadas;
     exportacao: StatusDaExportacao;
 };
 
@@ -126,7 +128,19 @@ beforeEach(() => {
     servidor = {
         job: conciliacao(),
         notas: [nota(1), nota(2), nota(3)],
-        contagem: { situacao: { dif: 143, nao: 1, nav: 0, conc: 1655 }, grupo: { a: {}, b: {} }, linhas: { a: 1899, b: 1864 } },
+        contagem: {
+            situacao: { dif: 143, nao: 1, nav: 0, conc: 1655 },
+            grupo: { a: {}, b: {} },
+            // Na ordem do banco, que não é a da tela.
+            grupos: [
+                { situacao: "conc", grupo: "Conciliado", notas: 1585 },
+                { situacao: "conc", grupo: "Conciliado_Estorno", notas: 70 },
+                { situacao: "dif", grupo: "Encontrado com diferença, BASE A MAIOR", notas: 77 },
+                { situacao: "dif", grupo: "Encontrado com diferença, BASE B MAIOR", notas: 66 },
+                { situacao: "nao", grupo: "Não encontrado", notas: 1 },
+            ],
+            linhas: { a: 1899, b: 1864 },
+        },
         exportacao: LIVRE,
     };
     const resposta = (data: unknown) => ({ data }) as never;
@@ -370,6 +384,33 @@ it("ao abrir o painel, a linha selecionada continua à vista", async () => {
     expect(vistas.map((e) => e.getAttribute("aria-selected"))).toEqual(["true"]);
 });
 
+it("ao voltar para uma lista, a nota lembrada fica à vista, e a lista sem lembrança abre no topo", async () => {
+    const original = vi.mocked(fetchNotas).getMockImplementation()!;
+    vi.mocked(fetchNotas).mockImplementation(async (id, f) => {
+        const pagina = await original(id, f);
+        return f.situacao === "conc" && f.colunasA ? { ...pagina, data: [nota(8), nota(9)] } : pagina;
+    });
+    const { usuario } = abrir();
+    await painel();
+    fireEvent.keyDown(document.body, { key: "End" });
+    expect(await painel()).toHaveTextContent("Nota Fiscal N3");
+
+    // O que aconteceu com a rolagem, na ordem.
+    const passos: string[] = [];
+    vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation((y) => void passos.push(`topo ${y}`));
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+        passos.push(this.textContent!.match(/N\d/)![0]);
+    });
+    await usuario.click(screen.getByRole("button", { name: /^Conciliado/ }));
+    await waitFor(async () => expect(await painel()).toHaveTextContent("Nota Fiscal N8"));
+    expect(passos[0]).toBe("topo 0");
+    expect(passos.slice(1).every((p) => p === "N8")).toBe(true); // a primeira: já está à vista
+    passos.length = 0;
+    await usuario.click(screen.getByRole("button", { name: /^Com diferença/ }));
+    await waitFor(async () => expect(await painel()).toHaveTextContent("Nota Fiscal N3"));
+    expect(passos).toEqual(["topo 0", "N3"]);
+});
+
 it("pede o detalhe com as colunas que estão na tabela", async () => {
     abrir();
     await painel();
@@ -384,6 +425,7 @@ it("se os campos não vierem, o painel diz, e dá para tentar de novo", async ()
     expect(await within(regiao).findByRole("alert")).toHaveTextContent("banco ocupado");
     await usuario.click(within(regiao).getByRole("button", { name: "Tentar de novo" }));
     await campos();
+    expect(alternar()).toHaveFocus(); // o botão clicado sumiu
 });
 
 it("sem nota na lista não há painel", async () => {
@@ -474,7 +516,18 @@ it("com um ZIP pronto, abrir a tela não baixa nada, e dá para baixar o último
     await abrirExportar(usuario);
     const baixar = await screen.findByRole("button", { name: "Baixar o último" });
     expect(downloadConciliacaoFile).not.toHaveBeenCalled();
+    let chegar!: () => void;
+    vi.mocked(downloadConciliacaoFile).mockReturnValue(new Promise((ok) => (chegar = () => ok({ data: "zip" } as never))));
     await usuario.click(baixar);
+    // Enquanto baixa, o botão fica, com o foco, e não pede de novo.
+    expect(await screen.findByText("Baixando o ZIP")).toBeInTheDocument();
+    expect(baixar).toHaveFocus();
+    expect(baixar).toHaveAttribute("aria-disabled", "true");
+    await usuario.click(baixar);
+    await act(async () => chegar());
+    expect(await screen.findByText(/Fornecedores\.zip/)).toBeInTheDocument();
+    expect(baixar).toHaveFocus();
+    expect(baixar).toHaveAttribute("aria-disabled", "false");
     expect(downloadConciliacaoFile).toHaveBeenCalledTimes(1);
 });
 
@@ -537,6 +590,24 @@ it("se o pedido nem entra na fila, o painel diz", async () => {
     await usuario.click(gerar());
     expect(await screen.findByRole("alert")).toHaveTextContent("banco ocupado");
     expect(gerar()).toHaveFocus();
+    expect(toast.error).not.toHaveBeenCalled();
+});
+
+it("se o pedido nem entra na fila e o painel já fechou, um aviso rápido diz", async () => {
+    let recusar!: () => void;
+    vi.mocked(exportConciliacao).mockReturnValue(
+        new Promise((_, falhou) => (recusar = () => falhou({ response: { status: 500, data: { error: "banco ocupado" } } }))),
+    );
+    const { usuario } = abrir();
+    await abrirExportar(usuario);
+    await usuario.click(gerar());
+    await usuario.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await act(async () => recusar());
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    const dito = JSON.stringify(vi.mocked(toast.error).mock.calls);
+    expect(dito).toContain("Fornecedores 10/2025");
+    expect(dito).toContain("banco ocupado");
 });
 
 it.each([
@@ -582,6 +653,30 @@ it("exportação que já corria quando a tela abriu mostra o progresso, e não b
     expect(downloadConciliacaoFile).not.toHaveBeenCalled();
 });
 
+it("se a rodada não vier, Exportar diz, e dá para tentar de novo", async () => {
+    vi.mocked(getConciliacao).mockRejectedValueOnce({ response: { status: 500, data: { error: "banco ocupado" } } });
+    // Fora da tela do resultado, que já tem a rodada: é assim que a lista vai usar o painel.
+    render(
+        <QueryClientProvider client={new QueryClient()}>
+            <PainelExportar jobId={3} aberto aoFechar={() => {}} />
+        </QueryClientProvider>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("banco ocupado");
+    expect(screen.queryByRole("button", { name: "Gerar ZIP" })).not.toBeInTheDocument();
+    let chegar!: () => void;
+    vi.mocked(getConciliacao).mockReturnValueOnce(
+        new Promise((ok) => (chegar = () => ok({ data: { job: servidor.job, metrics: null } } as never))),
+    );
+    const tentar = screen.getByRole("button", { name: "Tentar de novo" });
+    await userEvent.click(tentar);
+    expect(tentar).toHaveFocus(); // enquanto busca, o botão não some
+    expect(screen.getByRole("alert")).toHaveTextContent("Tentando de novo");
+    await act(async () => chegar());
+    expect(await screen.findByRole("checkbox", { name: "Comparativo" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(gerar()).toBeEnabled();
+});
+
 it("com o painel fechado e nada pedido, a tela não pergunta pela exportação", async () => {
     abrir();
     await painel();
@@ -616,7 +711,7 @@ it("mostra os avisos e depois o que a rodada usou, contado em notas", async () =
         ["Fiscal", "Livro de Entradas, 10/2025"],
         ["Regras", "Razão x Entradas", "Estorno por documento", "Notas canceladas"],
         ["Mapeamento", "Entradas para Razão"],
-        ["Grupos", "143 com diferença, 1 não encontrada, 1.655 conciliadas"],
+        ["Grupos", "77 com contábil maior, 66 com fiscal maior, 1 não encontrada, 1.585 conciliadas, 70 estornadas"],
         ["Criada", "23/12/2026"],
     ]);
 });
@@ -626,6 +721,7 @@ it("deixa de fora o que a rodada não usou, e conta os grupos dela", async () =>
     servidor.contagem = {
         situacao: { dif: 0, nao: 0, nav: 1, conc: 32 },
         grupo: { a: { "": 1001, "Documentos estornados": 1, Conciliado_Estorno: 32 }, b: {} },
+        grupos: [],
         linhas: { a: 1034, b: 0 },
     };
     const { usuario } = abrir();
@@ -695,6 +791,7 @@ it("excluir diz o que vai junto, volta para a lista e ela se atualiza", async ()
     const { usuario } = abrir({ lista: true });
     const dialogo = await abrirExcluir(usuario);
     expect(dialogo).toHaveTextContent("Apaga o resultado e o ZIP. Bases e regras continuam.");
+    expect(dialogo).not.toHaveTextContent("sendo gerado");
     expect(screen.getByRole("button", { name: "Manter" })).toHaveFocus();
     const consultas = vi.mocked(getConciliacao).mock.calls.length;
     await usuario.click(confirmar());
@@ -704,6 +801,21 @@ it("excluir diz o que vai junto, volta para a lista e ela se atualiza", async ()
     expect(toast.success).toHaveBeenCalledWith("Conciliação excluída");
     expect(toast.warning).not.toHaveBeenCalled();
     expect(getConciliacao).toHaveBeenCalledTimes(consultas); // ela não existe mais: ninguém pergunta por ela
+});
+
+it("com uma exportação em curso, excluir continua possível e diz que o ZIP termina antes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    servidor.exportacao = { ...LIVRE, export_status: "EXPORT_BUILDING_A", export_progress: 33 };
+    const { usuario } = abrir();
+    const dialogo = await abrirExcluir(usuario);
+    const espera = "O ZIP que está sendo gerado precisa terminar antes.";
+    expect(await within(dialogo).findByText(espera)).toBeInTheDocument();
+    expect(confirmar()).toBeEnabled();
+    // Ele terminou: a frase deixa de valer.
+    servidor.exportacao = PRONTA;
+    await passar(2000);
+    await waitFor(() => expect(within(dialogo).queryByText(espera)).not.toBeInTheDocument());
+    expect(downloadConciliacaoFile).not.toHaveBeenCalled();
 });
 
 it("se algum arquivo ficou no disco, um aviso diz", async () => {

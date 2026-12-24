@@ -11,7 +11,11 @@ export const SITUACOES: ReadonlyArray<{ id: Situacao; nome: string }> = [
     { id: "conc", nome: "Conciliado" },
 ];
 
-const CONTADAS: Record<Situacao, { uma: string; varias: string }> = {
+type Contada = { uma: string; varias: string };
+
+const contar = (n: number, { uma, varias }: Contada) => `${inteiro(n)} ${n === 1 ? uma : varias}`;
+
+const CONTADAS: Record<Situacao, Contada> = {
     dif: { uma: "com diferença", varias: "com diferença" },
     nao: { uma: "não encontrada", varias: "não encontradas" },
     nav: { uma: "não avaliada", varias: "não avaliadas" },
@@ -19,9 +23,26 @@ const CONTADAS: Record<Situacao, { uma: string; varias: string }> = {
 };
 
 /** "143 com diferença"; "1 não encontrada" */
-export function quantasNotas(situacao: Situacao, n: number): string {
-    return `${inteiro(n)} ${n === 1 ? CONTADAS[situacao].uma : CONTADAS[situacao].varias}`;
-}
+export const quantasNotas = (situacao: Situacao, n: number) => contar(n, CONTADAS[situacao]);
+
+const sempre = (texto: string): Contada => ({ uma: texto, varias: texto });
+
+const DO_GRUPO: Record<string, Contada> = {
+    "Encontrado com diferença, BASE A MAIOR": sempre("com contábil maior"),
+    "Encontrado com diferença, BASE B MAIOR": sempre("com fiscal maior"),
+    "Diferença Imaterial": sempre("com diferença imaterial"),
+    "Não encontrado": CONTADAS.nao,
+    "Sem chave": sempre("sem o dado da chave"),
+    "Documentos estornados": { uma: "estorno sem par", varias: "estornos sem par" },
+    "NF Cancelada": { uma: "cancelada", varias: "canceladas" },
+    "Valor ilegível": { uma: "valor ilegível", varias: "valores ilegíveis" },
+    Conciliado: CONTADAS.conc,
+    Conciliado_Estorno: { uma: "estornada", varias: "estornadas" },
+    "": sempre("sem marca"),
+};
+
+/** "77 com contábil maior"; "1 estorno sem par". O grupo é o gravado pelo motor (`domain/constants.py`). */
+export const quantasDoGrupo = (grupo: string, n: number) => contar(n, DO_GRUPO[grupo] ?? sempre(`em ${grupo}`));
 
 /** Pendente é tudo o que não é Conciliado. */
 export function pendentes(c: Contagem): number {

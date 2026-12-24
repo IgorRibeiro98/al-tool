@@ -118,6 +118,9 @@ def test_detalhes_dizem_as_regras_e_contam_notas(c: Cenario) -> None:
     assert r["metrics"]["notas"] == {
         "situacao": {"dif": 0, "nao": 0, "nav": 1, "conc": 2},
         "grupo": {"a": {"Conciliado_Estorno": 2, "": 1, "Documentos estornados": 1}, "b": {}},
+        "grupos": [{"situacao": "conc", "grupo": "Conciliado_Estorno", "notas": 2},
+                   {"situacao": "nav", "grupo": "Documentos estornados", "notas": 1},
+                   {"situacao": None, "grupo": "", "notas": 1}],
         "linhas": {"a": 4, "b": 0}}
 
     completa = c.conciliar(
@@ -133,6 +136,32 @@ def test_detalhes_dizem_as_regras_e_contam_notas(c: Cenario) -> None:
     c.configs.delete_conciliacao(r["job"]["config_conciliacao_id"])
     r = c.concil.get_with_metrics(completa)
     assert _nomes(r)["conciliacao"] is None and r["job"]["config_conciliacao_id"] is not None
+
+
+def test_grupos_contados_em_notas_somam_as_situacoes(c: Cenario) -> None:
+    a = c.base("CONTABIL", [
+        ["Doc", "Estorno c/", "Nota", "Valor"],
+        [1, None, "1", 10], [2, None, "2", 5], [3, None, "2", 5],  # a nota 2 tem duas linhas
+        [4, None, "3", 10.5], [5, None, "4", 100], [6, None, "5", 50], [7, None, "6", 7], [8, None, None, 3],
+        [9, None, "8", "abc"], [90, 91, "10", 5], [91, 90, "10", -5], [93, 94, "11", 1]])
+    b = c.base("FISCAL", [
+        ["NF", "Canc", "ICMS"], ["1", "N", 10], ["2", "N", 10], ["3", "N", 10], ["4", "N", 50], ["5", "N", 100],
+        ["7", "N", 9], ["9", "S", 8]])
+    job = c.conciliar(
+        a, b, chaves=[(["nota"], ["nf"])], valor=("valor", "icms"), limite=1,
+        estorno={"coluna_a": "estorno_c_", "coluna_b": "doc", "coluna_soma": "valor"},
+        cancelamento={"coluna_indicador": "canc", "valor_cancelado": "S"})
+    notas = c.concil.get_with_metrics(job)["metrics"]["notas"]  # type: ignore[index]
+    assert {(g["situacao"], g["grupo"]): g["notas"] for g in notas["grupos"]} == {
+        ("dif", "Encontrado com diferença, BASE A MAIOR"): 1, ("dif", "Encontrado com diferença, BASE B MAIOR"): 1,
+        ("dif", "Diferença Imaterial"): 1,
+        ("nao", "Não encontrado"): 2, ("nao", "Sem chave"): 1,
+        ("nav", "Documentos estornados"): 1, ("nav", "NF Cancelada"): 1, ("nav", "Valor ilegível"): 1,
+        ("conc", "Conciliado"): 2, ("conc", "Conciliado_Estorno"): 2}
+    assert notas["situacao"] == {
+        s: sum(g["notas"] for g in notas["grupos"] if g["situacao"] == s) for s in ("dif", "nao", "nav", "conc")}
+    # A tela do resultado não paga por isso: a resposta dela é a de antes.
+    assert set(c.concil.notas(job)["resumo"]) == {"situacao", "grupo"}  # type: ignore[index]
 
 
 def _nomes(r: Any) -> dict[str, Any]:

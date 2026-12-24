@@ -55,6 +55,8 @@ export function Grade(props: GradeProps) {
 
     useLayoutEffect(() => {
         rolagem.current!.scrollTop = 0;
+        // Na volta a uma lista, a nota selecionada é a de antes, que pode não ser das primeiras.
+        rolagem.current!.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
     }, [lista]);
 
     useEffect(() => {

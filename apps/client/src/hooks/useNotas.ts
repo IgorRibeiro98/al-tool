@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { shouldPollJob } from "@/lib/conciliacaoStatus";
+import type { Situacao } from "@/lib/situacao";
 import { getConciliacao } from "@/services/conciliacaoService";
 import { fetchNota, fetchNotas, type FiltroNotas, type PaginaDeNotas } from "@/services/notasService";
 
@@ -16,8 +17,11 @@ export const retry = (falhas: number, erro: unknown) => !(erro as ErroDaApi)?.re
 
 export const podeExistir = (id: number) => Number.isInteger(id) && id > 0;
 
-/** `linhas` é quantas cada base tem no resultado. */
-export type NotasContadas = PaginaDeNotas["resumo"] & { linhas: { a: number; b: number } };
+/** `grupos`: as notas de cada grupo do motor, em qualquer rodada. `linhas`: quantas cada base tem no resultado. */
+export type NotasContadas = PaginaDeNotas["resumo"] & {
+    grupos: Array<{ situacao: Situacao | null; grupo: string; notas: number }>;
+    linhas: { a: number; b: number };
+};
 
 /** O job da conciliação, consultado de novo enquanto ele está na fila ou rodando. */
 export function useRodada(id: number, ativa = true) {

@@ -2,7 +2,7 @@ import { PainelLateral } from "@/components/razonete/PainelLateral";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useExportacao } from "@/hooks/useExportacao";
-import { useRodada } from "@/hooks/useNotas";
+import { mensagemDoErro, useRodada } from "@/hooks/useNotas";
 import { usaBaseContabil, usaBaseFiscal } from "@/lib/etapas";
 import { cn } from "@/lib/utils";
 import type { ExportSheet } from "@/services/conciliacaoService";
@@ -28,17 +28,39 @@ function planilhasDe(etapas: EtapaConciliacao[]): Planilha[] {
  * a baixa quando termina, também com o painel fechado.
  */
 export function PainelExportar({ jobId, aberto, aoFechar }: { jobId: number; aberto: boolean; aoFechar: () => void }) {
-    const job = useRodada(jobId, aberto).data?.job;
+    const rodada = useRodada(jobId, aberto);
+    const job = rodada.data?.job;
     const exportacao = useExportacao(jobId, job?.nome || `Conciliação ${jobId}`, aberto);
-    const { andamento, falha, baixado } = exportacao;
+    const { andamento, baixando, falha, baixado } = exportacao;
     const planilhas = planilhasDe(job?.etapas ?? []);
     const comparou = planilhas[0]?.id === "comparativo";
     const [escolha, setEscolha] = useState<ExportSheet[] | null>(null);
     const marcadas = escolha ?? planilhas.filter((p) => !comparou || p.id === "comparativo").map((p) => p.id);
     const id = useId();
 
-    // Travado de verdade, o botão perderia o foco no clique que o travou.
-    const espera = { "aria-disabled": !!andamento, className: "h-9 px-3 aria-disabled:cursor-default aria-disabled:opacity-50" };
+    // Travado de verdade, ou fora da tela, o botão perderia o foco no clique que o travou.
+    const travavel = "h-9 px-3 aria-disabled:cursor-default aria-disabled:opacity-50";
+    const espera = { "aria-disabled": !!andamento, className: travavel };
+    if (!job && rodada.errorUpdateCount > 0) {
+        return (
+            <PainelLateral titulo="Exportar" aberto={aberto} aoFechar={aoFechar}>
+                <div role="alert" className="[overflow-wrap:anywhere]">
+                    <p className="font-semibold">Não foi possível abrir a conciliação</p>
+                    <p className="mt-0.5">
+                        {rodada.isFetching ? "Tentando de novo" : (mensagemDoErro(rodada.error) ?? "O programa não respondeu.")}
+                    </p>
+                </div>
+                <Button
+                    variant="outline"
+                    className={cn("mt-4", travavel)}
+                    aria-disabled={rodada.isFetching}
+                    onClick={() => !rodada.isFetching && void rodada.refetch()}
+                >
+                    Tentar de novo
+                </Button>
+            </PainelLateral>
+        );
+    }
     return (
         <PainelLateral
             titulo="Exportar"
@@ -46,7 +68,7 @@ export function PainelExportar({ jobId, aberto, aoFechar }: { jobId: number; abe
             aoFechar={aoFechar}
             rodape={
                 <>
-                    {exportacao.temZip && (!andamento || baixado) && (
+                    {exportacao.temZip && (!andamento || baixando) && (
                         <Button variant="outline" {...espera} onClick={() => !andamento && exportacao.baixar()}>
                             Baixar o último
                         </Button>

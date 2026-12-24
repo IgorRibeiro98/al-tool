@@ -201,6 +201,9 @@ class ConciliacaoService:
             "data": [_publico(dict(r)) for r in rows],
         }
 
+    def existe(self, job_id: int) -> bool:
+        return self._store.query_one(f"SELECT 1 FROM {TABLE} WHERE id = ?", (job_id,)) is not None
+
     def get_with_metrics(self, job_id: int) -> dict[str, Any] | None:
         job = self._job(job_id)
         if job is None:

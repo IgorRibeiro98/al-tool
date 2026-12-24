@@ -145,11 +145,16 @@ def uma(
 
 
 def contar(con: Con, tabela: str) -> dict[str, Any]:
-    """O `resumo` de `listar`, sem busca, e quantas linhas cada base tem no resultado."""
+    """O `resumo` de `listar`, sem busca, as notas de cada grupo e as linhas de cada base."""
     [(fatias,)] = con.execute(
         f"{_notas_sql(tabela, None)}, fatias AS ({_fatias_sql()}) {_LISTA_DE_FATIAS}").fetchall()
     fatias = fatias or []
+    grupos: dict[tuple[str | None, str], int] = {}
+    for f in fatias:
+        chave = _SITUACAO.get(f["status"]), f["grupo"] or ""
+        grupos[chave] = grupos.get(chave, 0) + f["notas"]
     return {**_resumo(fatias, comparou=bool(_chaves(con, tabela))),
+            "grupos": [{"situacao": s, "grupo": g, "notas": n} for (s, g), n in grupos.items()],
             "linhas": {x: sum(f[f"linhas_{x}"] for f in fatias) for x in _LADOS}}
 
 

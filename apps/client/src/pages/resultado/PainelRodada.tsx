@@ -1,10 +1,10 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { ListaDeAvisos } from "@/components/ListaDeAvisos";
 import { PainelLateral } from "@/components/razonete/PainelLateral";
 import { mensagemDoErro, useRodada, type NotasContadas } from "@/hooks/useNotas";
 import { ETAPAS } from "@/lib/etapas";
 import { data } from "@/lib/formato";
-import { quantasNotas, SITUACOES } from "@/lib/situacao";
+import { quantasDoGrupo, SITUACOES } from "@/lib/situacao";
 import { descreverBases } from "./bases";
 import { gruposContados, LADOS, NOMES_DOS_LADOS } from "./filtros";
 
@@ -18,8 +18,8 @@ export function PainelRodada({ jobId, aberto, aoFechar }: { jobId: number; abert
                 <>
                     {/* Rodada que não terminou não olhou os dados: sem aviso não quer dizer sem problema. */}
                     {job.status === "DONE" && (
-                        <div className={`min-h-9 border-b pb-3.5 ${AVISOS_NO_PAINEL}`}>
-                            <ListaDeAvisos escopo="conciliacao" id={jobId} />
+                        <div className="min-h-9 border-b pb-3.5">
+                            <ListaDeAvisos escopo="conciliacao" id={jobId} visual="painel" />
                         </div>
                     )}
                     <dl>
@@ -43,10 +43,6 @@ export function PainelRodada({ jobId, aberto, aoFechar }: { jobId: number; abert
         </PainelLateral>
     );
 }
-
-/** A lista é a mesma das telas de antes do redesign. Aqui ela segue o painel: sem monoespaçada, e botão fácil de acertar. */
-const AVISOS_NO_PAINEL =
-    "[&_button]:min-h-7 [&_button]:text-[13px] [&_td]:font-sans [&_p.text-destructive]:text-foreground [&_svg.text-destructive]:text-marca-erro";
 
 /** Só o que a rodada usou: linha vazia não entra. */
 function fatosDe(job: JobConciliacao, notas: NotasContadas | null) {
@@ -78,15 +74,30 @@ function fatosDe(job: JobConciliacao, notas: NotasContadas | null) {
     return fatos.filter(({ ditos }) => ditos.length > 0);
 }
 
-/** "143 com diferença, 1.655 conciliadas"; sem comparação, os grupos de cada base. */
-function contagem({ situacao, grupo }: NotasContadas, comparou: boolean): string[] {
+/** "77 com contábil maior, 1.585 conciliadas", na ordem das situações; sem comparação, os grupos de cada base. */
+function contagem({ grupo, grupos }: NotasContadas, comparou: boolean): ReactNode[] {
     if (comparou) {
-        const existem = SITUACOES.filter(({ id }) => situacao[id] > 0);
-        return [existem.map(({ id }) => quantasNotas(id, situacao[id])).join(", ") || "Nenhuma nota"];
+        const situacoes = [...SITUACOES.map(({ id }) => id), null];
+        const emOrdem = situacoes.flatMap((s) => grupos.filter((g) => g.situacao === s));
+        return [emOrdem.length > 0 ? emLinha(emOrdem.map((g) => quantasDoGrupo(g.grupo, g.notas))) : "Nenhuma nota"];
     }
     const lados = LADOS.filter((l) => Object.keys(grupo[l]).length > 0);
-    return lados.map((l) => {
-        const grupos = gruposContados(grupo[l]);
-        return lados.length > 1 ? `${NOMES_DOS_LADOS[l]}: ${grupos}` : grupos;
-    });
+    return lados.map((l) => (
+        <>
+            {lados.length > 1 && `${NOMES_DOS_LADOS[l]}: `}
+            {emLinha(gruposContados(grupo[l]))}
+        </>
+    ));
 }
+
+/** Separados por vírgula, e o número nunca numa linha com a palavra dele na outra. */
+const emLinha = (ditos: string[]) =>
+    ditos.map((dito, i) => (
+        <Fragment key={i}>
+            {i > 0 && " "}
+            <span className="inline-block">
+                {dito}
+                {i < ditos.length - 1 && ","}
+            </span>
+        </Fragment>
+    ));

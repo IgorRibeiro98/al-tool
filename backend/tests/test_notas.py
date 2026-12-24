@@ -311,8 +311,9 @@ def test_so_cancelamento(c) -> None:  # type: ignore[no-untyped-def]
 def test_contar_da_o_mesmo_resumo(c, job) -> None:  # type: ignore[no-untyped-def]
     for j, linhas in ((job, {"a": 6, "b": 6}), (_so_uma_etapa(c, "estorno"), {"a": 4, "b": 0})):
         with c.data.ler() as con:
-            assert notas.contar(con, f"conciliacao_result_{j}") == {
-                **c.concil.notas(j)["resumo"], "linhas": linhas}
+            contagem = notas.contar(con, f"conciliacao_result_{j}")
+        assert sum(g["notas"] for g in contagem.pop("grupos")) == c.concil.notas(j)["total"]
+        assert contagem == {**c.concil.notas(j)["resumo"], "linhas": linhas}
 
 
 # ------------------------------------------------------------------ uma nota
