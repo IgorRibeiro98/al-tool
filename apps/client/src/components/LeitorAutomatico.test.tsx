@@ -284,6 +284,17 @@ it("cada falha tem o seu aviso, com o nome e o motivo", async () => {
     expect(avisos()).toEqual(["Arquivo lido: C, 12/2025"]);
 });
 
+it("na tela de uma base, o que houve com ela está na tela: só as outras viram aviso rápido", async () => {
+    servidor.bases = [chegou(1, "A"), chegou(2, "B"), chegou(3, "C")];
+    await abrir("/bases/1");
+    falhar(1, "planilha vazia");
+    falhar(2, "arquivo corrompido");
+    terminar(3);
+    await proximaConsulta();
+    expect(vi.mocked(toast.error).mock.calls.map(([frase]) => frase)).toEqual(["Não foi possível ler B, 12/2025"]);
+    expect(vi.mocked(toast.success).mock.calls).toEqual([["Arquivo lido: C, 12/2025"]]);
+});
+
 it("o que já tinha sido lido, ou falhado, quando o app abriu não avisa nada", async () => {
     servidor.bases = [lida(1, "A"), chegou(2, "B", { ingest_status: "FAILED", ingest_job: { id: 9, base_id: 2, status: "FAILED", erro: "x" } })];
     const { cache } = await abrir();

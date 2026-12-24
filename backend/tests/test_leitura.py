@@ -262,6 +262,24 @@ def test_previa_nao_mostra_coluna_atribuida_ainda_vazia(c: Cenario) -> None:
     assert c.bases.preview(b)["rows"][0]["conta"] == "111"  # type: ignore[index]
 
 
+def test_previa_le_os_numeros_como_a_conciliacao(c: Cenario) -> None:
+    """Quem mostra uma coluna como dinheiro é a tela, na hora: o número vai junto, marcada ou não."""
+    a = c.base("CONTABIL", [
+        ["Texto", "Valor", "Milhar", "Peso", "Infinito", "Vazia"],
+        ["NF 1", "-1.234,50", "1.234", "1.234", "1E999", None],
+        ["x", "abc", "5,50", "2.5", "x", None],
+        [None, None, "(10,00)", None, None, None],
+    ])
+    previa = c.bases.preview(a)
+    assert previa is not None
+    assert previa["rows"][0]["valor"] == "-1.234,50"
+    assert previa["numeros"] == {
+        "valor": [-1234.5, None, None],
+        "milhar": [1234.0, 5.5, -10.0],  # a coluna usa ponto de milhar
+        "peso": [1.234, 2.5, None],
+    }
+
+
 def test_previa_nao_mostra_coluna_derivada_ainda_vazia(c: Cenario) -> None:
     a = c.base("CONTABIL", [CAB, [1, -10]])
     antes = c.bases.preview(a)

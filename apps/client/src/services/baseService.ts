@@ -46,10 +46,6 @@ export function getDerivedColumnJobs(baseId: number) {
     return api.get(`/bases/${baseId}/columns/derived/jobs`);
 }
 
-export function getDerivedColumnJobStatus(baseId: number, jobId: number) {
-    return api.get(`/bases/${baseId}/columns/derived/jobs/${jobId}`);
-}
-
 export function setBaseColumnMonetary(baseId: number, columnId: number, isMonetary: boolean | number) {
     return api.patch(`/bases/${baseId}/columns/${columnId}`, { is_monetary: Number(isMonetary) === 1 || isMonetary === true ? 1 : 0 });
 }
@@ -58,8 +54,9 @@ export function reuseMonetaryFlags(baseId: number, body: { targetBaseIds?: numbe
     return api.post(`/bases/${baseId}/reuse-monetary`, body);
 }
 
-export function updateBase(id: number, body: Record<string, unknown>) {
-    return api.patch(`/bases/${id}`, body);
+/** O nome, o período ou a base de referência. */
+export function patchBase(id: number, corpo: Partial<Pick<Base, 'nome' | 'periodo' | 'reference_base_id'>>) {
+    return api.patch(`/bases/${id}`, corpo);
 }
 
 export function createBases(formData: FormData) {
@@ -96,10 +93,9 @@ export default {
     getColunaValor,
     setColunaValor,
     getDerivedColumnJobs,
-    getDerivedColumnJobStatus,
     setBaseColumnMonetary,
     reuseMonetaryFlags,
-    updateBase,
+    patchBase,
     fetchBaseSubtypes,
     createBaseSubtype,
     updateBaseSubtype,

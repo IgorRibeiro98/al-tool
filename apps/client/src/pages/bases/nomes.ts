@@ -1,7 +1,5 @@
-import { BASE_DO_LADO, LADOS, nomeDaBase, periodoDaBase, TIPO_DO_LADO } from "@/lib/bases";
+import { BASE_DO_LADO, ladoDaBase, nomeDaBase, periodoDaBase } from "@/lib/bases";
 import { criacaoDosRepetidos } from "@/lib/repetidos";
-
-const ladoDe = (b: Base) => BASE_DO_LADO[LADOS.find((lado) => TIPO_DO_LADO[lado] === b.tipo) ?? "a"];
 
 /** Quando foram importadas as que têm nome, período e lado iguais aos de outra: na tela, nada mais as distingue. */
 export const importacaoDasRepetidas = (bases: Base[]) =>
@@ -13,7 +11,7 @@ export function nomesUnicos(bases: Base[]): Map<number, string> {
     const formas = new Map(
         bases.map((b) => {
             const importada = importadas.get(b.id);
-            const partes = [nomeDaBase(b), periodoDaBase(b) ?? "sem período", ladoDe(b), ...(importada ? [`importada em ${importada}`] : [])];
+            const partes = [nomeDaBase(b), periodoDaBase(b) ?? "sem período", BASE_DO_LADO[ladoDaBase(b)], ...(importada ? [`importada em ${importada}`] : [])];
             return [b.id, partes.map((_, i) => partes.slice(0, i + 1).join(", "))];
         }),
     );

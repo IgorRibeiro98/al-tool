@@ -6,6 +6,9 @@ import { lendo, prontaParaLer, releituraFalhou } from "@/lib/bases";
  */
 export type Leitura = "fila" | "lendo" | "falhou" | "releitura" | "parada" | "lida";
 
+export const LER = "Ler arquivo";
+export const LER_DE_NOVO = "Ler o arquivo de novo";
+
 type Contexto = {
     /** A leitura automática está ligada. */
     automatica: boolean;

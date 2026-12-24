@@ -198,7 +198,9 @@ declare global {
 
     interface BasePreview {
         columns: string[];
-        rows: Array<Record<string, unknown>> | unknown[][];
+        rows: Array<Record<string, string | null>>;
+        // só das colunas com algum: o número de cada linha, lido como ao conciliar
+        numeros: Record<string, Array<number | null>>;
     }
 
     // helper types for API error responses

@@ -20,5 +20,6 @@ window.matchMedia = (query: string): MediaQueryList => ({
     removeListener() {},
     dispatchEvent: () => false,
 });
-Element.prototype.scrollIntoView = () => {};
+// No Chromium de hoje ele devolve uma promessa, que um efeito escrito em uma linha entregaria ao React.
+Element.prototype.scrollIntoView = () => Promise.resolve();
 Element.prototype.hasPointerCapture = () => false;

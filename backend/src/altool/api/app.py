@@ -58,8 +58,7 @@ def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = No
         ("export_jobs", conciliacoes.process_export),
         ("atribuicao_runs", atribuicoes.process),
         ("atribuicao_export_jobs", atribuicoes.process_export),
-        ("derived_column_jobs", lambda row: bases.process_derived(
-            int(row["base_id"]), row["source_column"], row["operation"])),
+        ("derived_column_jobs", bases.process_derived),
     ])
 
     @asynccontextmanager

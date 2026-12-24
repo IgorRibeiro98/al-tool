@@ -6,6 +6,7 @@ export type Lado = "a" | "b";
 export const LADOS: Lado[] = ["a", "b"];
 
 export const TIPO_DO_LADO = { a: "CONTABIL", b: "FISCAL" } as const satisfies Record<Lado, BaseType>;
+export const ladoDaBase = (b: Pick<Base, "tipo">): Lado => (b.tipo === TIPO_DO_LADO.b ? "b" : "a");
 export const BASE_DO_LADO = { a: "base contábil", b: "base fiscal" } as const satisfies Record<Lado, string>;
 
 type ComNome = Pick<Base, "id" | "nome">;

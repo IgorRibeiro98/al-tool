@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from altool.api.app import create_app
 from altool.services.atribuicoes import AtribuicaoService
+from altool.services.jobs import process_pending_once
 from altool.services.keys import KeysService
 
 CAB = ["Nota", "Valor"]
@@ -109,6 +110,25 @@ def test_colunas_manuais_nao_mudam(c: Cenario) -> None:
     assert _valores(c, a, "Inverter") == ["-10.0"]
 
 
+def test_a_copia_em_segundo_plano_diz_a_coluna_que_fez(c: Cenario, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """A tela leva a pessoa até a coluna nova, e o nome depende do que já existe na planilha."""
+    monkeypatch.setattr("altool.services.bases._DERIVED_SYNC_MAX", 0)
+    a = c.base("CONTABIL", [["Valor", "ABS Valor"], [-10, "do Excel"]])
+
+    def copiar(coluna: str) -> tuple[str, str | None]:
+        assert c.bases.create_derived(a, coluna, "ABS")["background"] is True
+        process_pending_once(c.store, "derived_column_jobs", c.bases.process_derived)
+        job = c.bases.list_derived_jobs(a)[0]
+        return job["status"], job["target_column"]
+
+    assert copiar("valor") == ("DONE", "abs_valor_2")
+    assert _valores(c, a, "abs_valor_2") == ["10.0"]
+    # De novo, a cópia é a mesma.
+    assert copiar("valor") == ("DONE", "abs_valor_2")
+    assert list(_colunas(c, a)) == ["Valor", "ABS Valor", "abs_valor_2"]
+    assert copiar("sumiu") == ("FAILED", None)
+
+
 def test_coluna_inexistente(c: Cenario) -> None:
     a = c.base("CONTABIL", [CAB, [1, 10]])
     with pytest.raises(ValueError, match="sumiu"):
@@ -144,6 +164,9 @@ def test_referencia_com_coluna_que_nao_existe_avisa(c: Cenario) -> None:
     fev = c.base("CONTABIL", [["Nota", "Montante"], [1, -20]], reference_base_id=jan)
     assert c.bases.get_base(fev)["coluna_valor"] is None
     assert "COLUNA_VALOR_AUSENTE" in {a["codigo"] for a in c.avisos(fev, "base")}
+    # Escolhida outra, ele deixa de valer; os da leitura continuam.
+    c.bases.definir_coluna_valor(fev, "montante")
+    assert {a["codigo"] for a in c.avisos(fev, "base")} == {"LINHAS_LIDAS"}
 
 
 def test_reimportar_mantem_a_coluna_de_valor(c: Cenario) -> None:

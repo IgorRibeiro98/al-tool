@@ -8,6 +8,7 @@ processador chamado pelo JobWorker: ingere o arquivo no DuckDB (base_{id}) e pop
 from __future__ import annotations
 
 import logging
+import math
 import os
 import sqlite3
 from math import ceil
@@ -19,7 +20,9 @@ import duckdb
 from ..engine.data_store import DuckDBStore
 from ..domain.avisos import ALERTA, INFO, Aviso, numero
 from ..domain.periodo import normalizar_periodo
+from ..domain.valores import ler_valor
 from ..engine.ingest import IngestSpec, ResultadoIngestao, ingest
+from ..engine.sql_valores import usa_ponto_milhar
 from ..metadata.store import MetadataStore
 from . import colunas_valor, versoes
 from .avisos import AvisosService
@@ -63,6 +66,24 @@ def _avisos_da_leitura(lido: ResultadoIngestao) -> list[Aviso]:
             f"{sem_nome} de {len(lido.colunas)} colunas estão sem nome. Confira se a linha do "
             "cabeçalho está certa.", sem_nome))
     return avisos
+
+
+def _numeros(
+    con: duckdb.DuckDBPyConnection, tabela: str, colunas: list[str], linhas: list[dict[str, Any]]
+) -> dict[str, list[float | None]]:
+    """{coluna: o número de cada linha}, só das que têm algum, lidos como ao conciliar."""
+    out: dict[str, list[float | None]] = {}
+    for c in colunas:
+        lidos = [ler_valor(x[c]) for x in linhas]
+        com_milhar = [ler_valor(x[c], ponto_milhar=True) for x in linhas]
+        # Só "1.234" muda com o jeito da coluna, e descobrir o jeito exige ler a coluna inteira.
+        if lidos != com_milhar and usa_ponto_milhar(con, tabela, c):
+            lidos = com_milhar
+        # "1E999" é infinito, que não cabe em JSON.
+        numeros = [n if n is not None and math.isfinite(n) else None for n in lidos]
+        if any(n is not None for n in numeros):
+            out[c] = numeros
+    return out
 
 
 class BasesService:
@@ -155,7 +176,8 @@ class BasesService:
                     cur = con.execute(f'SELECT * FROM "{table}" LIMIT {int(limit)}')
                     columns = [d[0] for d in cur.description]
                     rows = [dict(zip(columns, rec)) for rec in cur.fetchall()]
-                return {"columns": columns, "rows": rows}
+                    numeros = _numeros(con, table, columns, rows)
+                return {"columns": columns, "rows": rows, "numeros": numeros}
             except duckdb.CatalogException:
                 sumida = table  # excluída ou reimportada depois da consulta acima: relê
 
@@ -284,10 +306,15 @@ class BasesService:
         target = colunas_valor.criar_manual(self._store, self._data, base_id, source_column, op)
         return {"success": True, "background": False, "column": target, "rowsUpdated": rows}
 
-    def process_derived(self, base_id: int, source_column: str, op: str) -> None:
+    def process_derived(self, job: sqlite3.Row) -> None:
+        base_id = int(job["base_id"])
         base = self._store.query_one("SELECT tabela_sqlite FROM bases WHERE id=?", (base_id,))
         if base and base["tabela_sqlite"]:
-            colunas_valor.criar_manual(self._store, self._data, base_id, source_column, op)
+            criada = colunas_valor.criar_manual(
+                self._store, self._data, base_id, job["source_column"], job["operation"])
+            with self._store.tx() as con:
+                con.execute("UPDATE derived_column_jobs SET target_column=? WHERE id=?",
+                            (criada, job["id"]))
 
     # ------------------------------------------------------------------ coluna de valor
     def definir_coluna_valor(self, base_id: int, coluna: str) -> dict[str, Any] | None:

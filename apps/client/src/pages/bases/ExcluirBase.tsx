@@ -12,9 +12,11 @@ type ExcluirBaseProps = {
     nome: string;
     aberto: boolean;
     aoFechar: () => void;
+    /** Assim que ela deixa de existir, para a tela dela sair antes de perguntar por ela de novo. */
+    aoExcluir?: () => void;
 };
 
-export function ExcluirBase({ id, nome, aberto, aoFechar }: ExcluirBaseProps) {
+export function ExcluirBase({ id, nome, aberto, aoFechar, aoExcluir }: ExcluirBaseProps) {
     const cache = useQueryClient();
     const [falha, setFalha] = useState("");
     useLayoutEffect(() => {
@@ -30,6 +32,7 @@ export function ExcluirBase({ id, nome, aberto, aoFechar }: ExcluirBaseProps) {
             setFalha(motivo ? `Não foi possível excluir: ${motivo}` : "Não foi possível excluir. Tente de novo.");
             throw erro;
         }
+        aoExcluir?.();
         cache.removeQueries({ queryKey: [...basesQueryKey, id] });
         // Os meses que falta conciliar mudam junto. O diálogo espera a lista: o foco vai para a base vizinha.
         await Promise.all([basesQueryKey, ["conciliacoes"]].map((queryKey) => cache.invalidateQueries({ queryKey })));

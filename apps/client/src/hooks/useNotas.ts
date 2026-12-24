@@ -12,10 +12,16 @@ type ErroDaApi = { response?: { status?: number; data?: { error?: string } } } |
 export const naoExiste = (erro: unknown) => (erro as ErroDaApi)?.response?.status === 404;
 export const mensagemDoErro = (erro: unknown) => (erro as ErroDaApi)?.response?.data?.error;
 
+/** "A leitura não começou: banco ocupado", ou o que fazer se o app nem respondeu. */
+export function explicarFalha(oQue: string, erro: unknown) {
+    const motivo = mensagemDoErro(erro);
+    return motivo ? `${oQue}: ${motivo}` : `${oQue}. O app não respondeu. Veja se ele ainda está aberto e tente de novo.`;
+}
+
 /** O backend é local: se ele respondeu, perguntar de novo dá a mesma resposta. */
 export const retry = (falhas: number, erro: unknown) => !(erro as ErroDaApi)?.response && falhas < 1;
 
-export const podeExistir = (id: number) => Number.isInteger(id) && id > 0;
+export const podeExistir = (id: number) => Number.isSafeInteger(id) && id > 0;
 
 /** `grupos`: as notas de cada grupo do motor, em qualquer rodada. `linhas`: quantas cada base tem no resultado. */
 export type NotasContadas = PaginaDeNotas["resumo"] & {

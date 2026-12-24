@@ -9,8 +9,8 @@ import { Layout } from "@/components/Layout";
 import { pegarArquivos } from "@/lib/arquivosPendentes";
 import { deleteBase, fetchBases, getBase, getBaseColumns, ingestBase } from "@/services/baseService";
 import { fetchLicenseStatus } from "@/services/licenseService";
-import BaseDetails from "../BaseDetails";
 import Bases from "./Bases";
+import UmaBase from "./UmaBase";
 
 vi.mock("@/services/avisosService");
 vi.mock("@/services/baseService");
@@ -627,7 +627,7 @@ it.each(["pelo nome", "pelo menu"])("o Voltar da base aberta %s traz a lista com
     servidor.bases = [{ ...RAZAO, ...FALHOU }, LIVRO];
     vi.mocked(getBase).mockResolvedValue(resposta(servidor.bases[0]));
     vi.mocked(getBaseColumns).mockResolvedValue(resposta({ data: [] }));
-    const { usuario } = montar("/bases?nome=razao", cacheNovo(), <BaseDetails />);
+    const { usuario } = montar("/bases?nome=razao", cacheNovo(), <UmaBase />);
     await tabela();
     if (caminho === "pelo nome") await usuario.click(nome("Razão 223"));
     else {

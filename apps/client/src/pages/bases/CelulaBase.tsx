@@ -8,12 +8,10 @@ import { Button } from "@/components/ui/button";
 import { FOCO_DA_LISTA } from "@/hooks/useDevolverFoco";
 import { falhaDaLeitura, falhaDaReleitura, linhasDaBase, nomeDaBase, quantasLinhas } from "@/lib/bases";
 import { cn } from "@/lib/utils";
-import type { Leitura } from "./leitura";
+import { LER, LER_DE_NOVO, type Leitura } from "./leitura";
 import { MensagemDaBase } from "./MensagemDaBase";
 import { idDoNome } from "./nomes";
 
-const LER_DE_NOVO = "Ler o arquivo de novo";
-const LER = "Ler arquivo";
 /** Quem veio da lista volta para ela como estava, com o filtro. */
 const DA_LISTA = { daLista: true };
 

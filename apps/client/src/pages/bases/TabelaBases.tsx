@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 import { ELO } from "@/components/razonete/estilo";
 import { RazoneteCabecalho, RazoneteLinha } from "@/components/razonete/Razonete";
 import { useLerBase } from "@/hooks/useLerBase";
@@ -27,7 +28,10 @@ type Pergunta = { id: number; nome: string; aberto: boolean };
 /** O T: uma linha por período. */
 export function TabelaBases({ bases, filtro, aoLimpar, aoSumir }: TabelaBasesProps) {
     const [automatica] = useLeituraAutomatica();
-    const { ler, pedida, recusa } = useLerBase(aoSumir);
+    const { ler, pedida, recusa } = useLerBase((id) => {
+        aoSumir(id);
+        toast.info("Esta base não existe mais.");
+    });
     // `aberto` falso guarda de quem era: a linha some antes de o diálogo sair da tela.
     const [exclusao, setExclusao] = useState<Pergunta | null>(null);
     const [releitura, setReleitura] = useState<Pergunta | null>(null);

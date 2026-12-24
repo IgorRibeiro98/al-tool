@@ -32,6 +32,8 @@ function avisoRapido({ lidas, falhas }: Fim) {
  */
 export function LeitorAutomatico() {
     const emBases = !!useMatch("/bases");
+    /** Na tela de uma base, quem diz o que houve com ela é a tela. */
+    const naTela = Number(useMatch("/bases/:id")?.params.id);
     const { data: bases } = useBasesQuery({ refetchInterval: ({ state }) => (state.data?.some(lendo) ? INTERVALO_MS : false) });
     const [anuncio, setAnuncio] = useState({ vez: 0, texto: "" });
 
@@ -43,7 +45,7 @@ export function LeitorAutomatico() {
     useLerAsQueChegam(bases);
     useFimDasLeituras(bases, (fim) => {
         if (emBases) setAnuncio(({ vez }) => ({ vez: vez + 1, texto: emVozAlta(fim) }));
-        else avisoRapido(fim);
+        else avisoRapido({ lidas: fim.lidas.filter((b) => b.id !== naTela), falhas: fim.falhas.filter((b) => b.id !== naTela) });
     });
 
     if (!emBases) return null;

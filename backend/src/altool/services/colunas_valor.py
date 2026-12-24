@@ -148,6 +148,9 @@ def definir(store: MetadataStore, data: DuckDBStore, base_id: int, coluna: str) 
                    (base_id, coluna))
         tx.execute("UPDATE bases SET coluna_valor=?, updated_at=datetime('now') WHERE id=?",
                    (coluna, base_id))
+        # O aviso pede para escolher, e isso acabou de ser feito.
+        tx.execute("DELETE FROM avisos WHERE escopo='base' AND escopo_id=? "
+                   "AND codigo='COLUNA_VALOR_AUSENTE'", (base_id,))
     usados = {str(x["excel_name"] or "").strip().casefold()
               for x in _listadas(store, base_id).values() if x["sqlite_name"] not in nomes.values()}
     for op, nome in nomes.items():

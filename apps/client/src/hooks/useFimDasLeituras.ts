@@ -35,8 +35,8 @@ export function useFimDasLeituras(bases: Base[] | undefined, aoTerminar: (fim: F
         terminaram.forEach((b) => lidas.current.add(b.id));
         falhas.forEach((b) => lidas.current.delete(b.id));
         if (terminaram.length > 0) {
-            // As linhas, as colunas e o mês que falta conciliar mudam junto.
-            for (const queryKey of [basesQueryKey, ["conciliacoes"]]) void cache.invalidateQueries({ queryKey });
+            // As linhas, as colunas, os avisos e o mês que falta conciliar mudam junto.
+            for (const queryKey of [basesQueryKey, ["avisos", "base"], ["conciliacoes"]]) void cache.invalidateQueries({ queryKey });
         }
 
         const aindaHa = bases.some((b) => lendo(b) || (ligada && prontaParaLer(b)));
