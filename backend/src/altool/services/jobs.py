@@ -103,10 +103,6 @@ def get_ingest_job(store: MetadataStore, job_id: int) -> sqlite3.Row | None:
     return get_job(store, "ingest_jobs", job_id)
 
 
-def latest_ingest_job_for_base(store: MetadataStore, base_id: int) -> sqlite3.Row | None:
-    return latest_job(store, "ingest_jobs", "base_id", base_id)
-
-
 # --------------------------------------------------------------- worker
 
 class JobWorker:

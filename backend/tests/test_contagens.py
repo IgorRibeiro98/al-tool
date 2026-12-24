@@ -108,9 +108,12 @@ def test_rodada_guarda_o_resumo_e_a_lista_o_devolve_como_objeto(c) -> None:  # t
     assert item["resumo"] == contagem
     assert item["resumo"]["situacao"] == contagem["situacao"]
     assert item["resumo"]["linhas"] == {"a": 4, "b": 3}
-    assert item["bases"] == {"a": [{"id": a, "nome": "Razão", "periodo": "11/2025"}],
-                             "b": [{"id": b, "nome": "Livro", "periodo": "11/2025"}]}
-    assert item["bases"] == c.concil.get_with_metrics(job)["job"]["bases"]
+    assert item["bases"] == {
+        "a": [{"id": a, "nome": "Razão", "periodo": "11/2025", "linhas": 4}],
+        "b": [{"id": b, "nome": "Livro", "periodo": "11/2025", "linhas": 3}]}
+    assert c.concil.get_with_metrics(job)["job"]["bases"] == {
+        x: [{k: v for k, v in base.items() if k != "linhas"} for base in lado]
+        for x, lado in item["bases"].items()}
     assert c.concil.get_with_metrics(job)["job"]["resumo"] == contagem
 
 
@@ -144,7 +147,8 @@ def test_numero_e_o_que_ele_descreve_gravam_juntos(c) -> None:  # type: ignore[n
     def um(tabela: str, coluna: str) -> list[str]:
         return [s for s in feitos if s.startswith(f"UPDATE {tabela} SET") and f"{coluna}=" in s]
 
-    assert all("linhas=" in s for s in um("bases", "tabela_sqlite")[:2])
+    lidas = um("bases", "tabela_sqlite")[:2]  # as duas leituras; depois vêm cópias da tabela
+    assert len(lidas) == 2 and all("linhas=" in s for s in lidas)
     assert "resumo=" in um("jobs_conciliacao", "result_table_name")[0]
     [run] = um("atribuicao_runs", "result_table_name")
     assert "linhas=" in run and "total_destino=" in run
@@ -190,8 +194,9 @@ def test_pendente_ja_traz_as_bases(c) -> None:  # type: ignore[no-untyped-def]
     job, _ = _pendente(c, a, b)
     item = _item(c, job)
     assert item["status"] == "PENDING" and item["resumo"] is None and item["avisos"] == 0
-    assert item["bases"] == {"a": [{"id": a, "nome": "Razão", "periodo": "11/2025"}],
-                             "b": [{"id": b, "nome": "Livro", "periodo": "11/2025"}]}
+    assert item["bases"] == {
+        "a": [{"id": a, "nome": "Razão", "periodo": "11/2025", "linhas": 4}],
+        "b": [{"id": b, "nome": "Livro", "periodo": "11/2025", "linhas": 3}]}
 
 
 def test_pendente_com_base_excluida_fica_com_o_lado_vazio(c) -> None:  # type: ignore[no-untyped-def]
@@ -220,11 +225,64 @@ def test_item_estragado_nao_derruba_a_lista(c) -> None:  # type: ignore[no-untyp
     assert _item(c, bom)["bases"]["a"]
 
 
+@pytest.mark.parametrize("etapas", ["{", "5"])
+def test_etapas_ilegiveis_nao_derrubam_a_lista(c, etapas) -> None:  # type: ignore[no-untyped-def]
+    a, b = _bases(c)
+    ruim, _ = _pendente(c, a, b)
+    bom, _ = _pendente(c, a, b)
+    with c.store.tx() as con:
+        con.execute("UPDATE jobs_conciliacao SET etapas=? WHERE id=?", (etapas, ruim))
+    assert _item(c, ruim)["etapas"] == []
+    assert _item(c, ruim)["bases"] == {"a": [], "b": []}
+    assert _item(c, bom)["etapas"] == ["conciliacao"]
+
+
 def test_rodada_feita_mantem_o_nome_da_base_excluida(c) -> None:  # type: ignore[no-untyped-def]
     a, b = _bases(c)
     job = _conciliar(c, a, b)
     c.bases.delete_base(a)
-    assert _item(c, job)["bases"]["a"] == [{"id": a, "nome": "Razão", "periodo": "11/2025"}]
+    assert _item(c, job)["bases"]["a"] == [
+        {"id": a, "nome": "Razão", "periodo": "11/2025", "linhas": None}]
+
+
+def test_lista_diz_as_linhas_de_hoje_sem_resumo(c) -> None:  # type: ignore[no-untyped-def]
+    a, b = _bases(c)
+    job, _ = _pendente(c, a, b)
+    with c.store.tx() as con:
+        con.execute("UPDATE jobs_conciliacao SET status='FAILED' WHERE id=?", (job,))
+        con.execute("UPDATE bases SET linhas=NULL WHERE id=?", (b,))
+    item = _item(c, job)
+    assert item["resumo"] is None
+    assert [x["linhas"] for lado in "ab" for x in item["bases"][lado]] == [4, None]
+
+
+def test_lista_le_as_bases_da_pagina_em_uma_consulta(c) -> None:  # type: ignore[no-untyped-def]
+    a, b = _bases(c)
+    _conciliar(c, a, b)
+    _conciliar(c, a, b)
+    _pendente(c, a, b)
+    _pendente(c, a, b)
+    with _sql(c) as feitos:
+        c.concil.list_jobs()
+    assert len([s for s in feitos if "FROM bases" in s]) == 1
+
+
+def test_fotografia_sem_periodo_usa_o_de_hoje(c) -> None:  # type: ignore[no-untyped-def]
+    a, b = _bases(c)
+    job = _conciliar(c, a, b)
+    foto = json.loads(c.store.query_one(
+        "SELECT fotografia FROM jobs_conciliacao WHERE id=?", (job,))["fotografia"])
+    for lado, base_id in (("base_a", a), ("base_b", b)):  # como antes de "partes" existir
+        del foto[lado]["partes"]
+        foto[lado]["id"] = base_id
+    with c.store.tx() as con:
+        con.execute("UPDATE jobs_conciliacao SET fotografia=? WHERE id=?",
+                    (json.dumps(foto), job))
+    assert _item(c, job)["bases"]["a"][0]["periodo"] == "11/2025"
+    assert c.concil.get_with_metrics(job)["job"]["bases"]["a"][0]["periodo"] == "11/2025"
+    c.bases.delete_base(a)
+    assert _item(c, job)["bases"]["a"][0]["periodo"] is None
+    assert c.concil.get_with_metrics(job)["job"]["bases"]["a"][0]["periodo"] is None
 
 
 def test_aviso_da_base_e_o_mais_grave(c) -> None:  # type: ignore[no-untyped-def]
@@ -416,6 +474,77 @@ def test_preencher_usa_o_total_da_epoca_se_o_aviso_o_diz(c) -> None:  # type: ig
     retroativo.preencher(c.store, c.data)
     [run] = _atribuicoes(c).list_runs()["data"]
     assert (run["linhas"], run["total_destino"]) == (2, 3)
+
+
+def _reler_depois(c: Cenario, base_id: int, linhas: list) -> None:
+    """Outra planilha lida na base depois do que já rodou."""
+    with c.store.tx() as con:
+        for tabela in ("atribuicao_runs", "ingest_jobs"):
+            con.execute(f"UPDATE {tabela} SET created_at=datetime(created_at, '-1 hour'), "
+                        "updated_at=datetime(updated_at, '-1 hour')")
+        con.execute("UPDATE bases SET arquivo_caminho=? WHERE id=?",
+                    (str(c.arquivo(linhas)), base_id))
+    c.ingerir(base_id)
+
+
+def test_preencher_nao_usa_o_total_de_um_destino_relido(c) -> None:  # type: ignore[no-untyped-def]
+    a, b = _bases(c)
+    _atribuir(c, a, c.base("FISCAL", B[:3]))  # 2 de 2: sem aviso de linha sem par
+    destino = c.store.query_one("SELECT base_destino_id d FROM atribuicao_runs")["d"]
+    _apagar_contagens(c)
+    _reler_depois(c, destino, [B[0], *[["1", "N", 1]] * 10])
+    retroativo.preencher(c.store, c.data)
+    [run] = _atribuicoes(c).list_runs()["data"]
+    assert (run["linhas"], run["total_destino"]) == (2, None)
+
+
+def test_preencher_completa_o_total_que_faltou(c) -> None:  # type: ignore[no-untyped-def]
+    a, b = _bases(c)
+    _atribuir(c, a, b)
+    with c.store.tx() as con:
+        con.execute("UPDATE atribuicao_runs SET total_destino=NULL")
+    assert retroativo.preencher(c.store, c.data) == 1
+    [run] = _atribuicoes(c).list_runs()["data"]
+    assert (run["linhas"], run["total_destino"]) == (2, 3)
+    assert retroativo.preencher(c.store, c.data) == 0
+
+
+def test_preencher_sem_total_possivel_nao_conta_como_preenchido(c) -> None:  # type: ignore[no-untyped-def]
+    a, b = _bases(c)
+    _atribuir(c, a, c.base("FISCAL", B[:3]))
+    destino = c.store.query_one("SELECT base_destino_id d FROM atribuicao_runs")["d"]
+    with c.store.tx() as con:
+        con.execute("UPDATE atribuicao_runs SET total_destino=NULL")
+    c.bases.delete_base(destino)
+    assert retroativo.preencher(c.store, c.data) == 0
+
+
+@pytest.mark.parametrize("coluna", ["linhas", "total_destino"])
+def test_preencher_nao_troca_numero_de_atribuicao_ja_gravado(c, monkeypatch, coluna) -> None:  # type: ignore[no-untyped-def]
+    _atribuir(c, *_bases(c))
+    with c.store.tx() as con:
+        con.execute("UPDATE atribuicao_runs SET total_destino=NULL")
+    _depois_de_contar(c, monkeypatch, f"UPDATE atribuicao_runs SET {coluna}=99")
+    retroativo.preencher(c.store, c.data)
+    assert c.store.query_one(f"SELECT {coluna} n FROM atribuicao_runs")["n"] == 99
+
+
+def test_preencher_comeca_pelo_mais_novo(c) -> None:  # type: ignore[no-untyped-def]
+    a, b = _bases(c)
+    _conciliar(c, a, b)
+    _conciliar(c, a, b)
+    _atribuir(c, a, b)
+    _atribuir(c, a, b)
+    _apagar_contagens(c)
+    with _sql(c) as feitos:
+        retroativo.preencher(c.store, c.data)
+
+    def ordem(tabela: str) -> list[int]:
+        return [int(s.split(" id=")[1].split()[0]) for s in feitos
+                if s.startswith(f"UPDATE {tabela} SET")]
+
+    for tabela in ("bases", "jobs_conciliacao", "atribuicao_runs"):
+        assert ordem(tabela) == [2, 1], tabela
 
 
 def test_preencher_para_quando_o_app_fecha(c) -> None:  # type: ignore[no-untyped-def]

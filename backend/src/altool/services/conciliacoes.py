@@ -179,8 +179,9 @@ class ConciliacaoService:
             )
             try:
                 resumo = json.dumps(notas.contar(con, result_table), ensure_ascii=False)
-            except Exception as e:  # a contagem é acessória; a mensagem pode trazer dado do cliente
-                _log.warning("Conciliação %s: contagem não gravada (%s)", job_id, type(e).__name__)
+            except Exception as erro:  # a contagem é acessória; a mensagem pode ter dado do cliente
+                _log.warning("Conciliação %s: contagem não gravada (%s)",
+                             job_id, type(erro).__name__)
                 resumo = None
         self._avisos.registrar("conciliacao", job_id, [*feito.avisos, *avisos])
         with self._store.tx() as con:
@@ -214,7 +215,7 @@ class ConciliacaoService:
     def _bases_da_lista(self, jobs: list[dict[str, Any]]) -> dict[int, dict[str, list[Any]]]:
         """Por job, as bases de cada lado: as da fotografia ou, antes de rodar, as de hoje.
 
-        Um job estragado fica com os lados vazios; não derruba a lista.
+        `linhas` é sempre a de hoje; None se a base foi excluída ou ainda não foi contada. Um job estragado fica com os lados vazios; não derruba a lista.
         """
         out: dict[int, dict[str, list[Any]]] = {j["id"]: {"a": [], "b": []} for j in jobs}
         previstas: dict[int, dict[str, list[int]]] = {}
@@ -227,19 +228,32 @@ class ConciliacaoService:
             except Exception as e:
                 _log.warning("Conciliação %s sem as bases na lista (%s)",
                              job["id"], type(e).__name__)
-        ids = sorted({i for lados in previstas.values() for v in lados.values() for i in v})
-        if not ids:
-            return out
-        hoje = {r["id"]: {"id": r["id"], "nome": str(r["nome"] or f"Base {r['id']}"),
-                          "periodo": r["periodo"] or None} for r in self._store.query_all(
-            f"SELECT id, nome, periodo FROM bases WHERE id IN ({', '.join('?' * len(ids))})",
-            tuple(ids))}
+        hoje = self._bases_de_hoje(
+            [b["id"] for lados in out.values() for lado in lados.values() for b in lado]
+            + [i for lados in previstas.values() for lado in lados.values() for i in lado])
         for job_id, lados in previstas.items():
             for x in "ab":
                 do_lado = lados[f"base_{x}"]
                 if all(i in hoje for i in do_lado):  # faltando uma, o lado fica vazio
-                    out[job_id][x] = [hoje[i] for i in do_lado]
+                    out[job_id][x] = [
+                        {"id": i, "nome": hoje[i]["nome"], "periodo": hoje[i]["periodo"]}
+                        for i in do_lado]
+        for lados in out.values():
+            _completar_periodo(lados, hoje)
+            for base in (*lados["a"], *lados["b"]):
+                base["linhas"] = hoje[base["id"]]["linhas"] if base["id"] in hoje else None
         return out
+
+    def _bases_de_hoje(self, ids: list[int]) -> dict[int, dict[str, Any]]:
+        """O cadastro atual das que ainda existem, em uma consulta."""
+        unicos = tuple(set(ids))
+        if not unicos:
+            return {}
+        return {r["id"]: {"nome": str(r["nome"] or f"Base {r['id']}"),
+                          "periodo": r["periodo"] or None, "linhas": r["linhas"]}
+                for r in self._store.query_all(
+                    "SELECT id, nome, periodo, linhas FROM bases "
+                    f"WHERE id IN ({', '.join('?' * len(unicos))})", unicos)}
 
     def existe(self, job_id: int) -> bool:
         return self._store.query_one(f"SELECT 1 FROM {TABLE} WHERE id = ?", (job_id,)) is not None
@@ -250,6 +264,8 @@ class ConciliacaoService:
             return None
         foto = json.loads(job["fotografia"]) if job.get("fotografia") else {}
         bases = _bases_da_foto(foto)
+        _completar_periodo(bases, self._bases_de_hoje(
+            [b["id"] for lado in bases.values() for b in lado]))
         return {"job": {**_publico(job), **self._nomes_das_regras(job), "bases": bases},
                 "metrics": self._metrics(job)}
 
@@ -578,7 +594,15 @@ def _publico(job: dict[str, Any]) -> dict[str, Any]:
     """O job como a API devolve: as etapas em lista e sem o que é interno."""
     internos = {"fotografia", "bases_a", "bases_b"}
     return {**{k: v for k, v in job.items() if k not in internos},
-            "etapas": fotografia.etapas(job), "resumo": _resumo_gravado(job)}
+            "etapas": _etapas_gravadas(job), "resumo": _resumo_gravado(job)}
+
+
+def _etapas_gravadas(job: dict[str, Any]) -> list[str]:
+    try:
+        return fotografia.etapas(job)
+    except (ValueError, TypeError):  # não é JSON, ou não é uma lista
+        _log.warning("Conciliação %s com as etapas ilegíveis", job.get("id"))
+        return []
 
 
 def _resumo_gravado(job: dict[str, Any]) -> dict[str, Any] | None:
@@ -592,6 +616,15 @@ def _resumo_gravado(job: dict[str, Any]) -> dict[str, Any] | None:
 def _bases_da_foto(foto: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     return {x: [{"id": p["id"], "nome": p["nome"], "periodo": p["periodo"]} for p in
                 fotografia.partes(foto.get(f"base_{x}")) if p["nome"]] for x in "ab"}
+
+
+def _completar_periodo(
+    bases: dict[str, list[dict[str, Any]]], hoje: dict[int, dict[str, Any]]
+) -> None:
+    """Fotografia sem período (as de antes de "partes"): vale o de hoje, se a base existe."""
+    for base in (*bases["a"], *bases["b"]):
+        if base["periodo"] is None and base["id"] in hoje:
+            base["periodo"] = hoje[base["id"]]["periodo"]
 
 
 def _planilhas(foto: dict[str, Any], pedidas: list[str] | None) -> list[str]:

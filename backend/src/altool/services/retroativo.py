@@ -1,8 +1,8 @@
 """Completa as contagens do que foi feito antes de elas serem gravadas.
 
-Roda em segundo plano ao abrir o app, ao lado do trabalho do usuário: só grava onde a coluna
-continua vazia e a tabela ainda é a que foi contada. O que não der para contar fica vazio e é
-tentado de novo na próxima abertura.
+Roda em segundo plano ao abrir o app, ao lado do trabalho do usuário, do mais novo ao mais antigo,
+como as listas mostram: só grava onde a coluna continua vazia e a tabela ainda é a que foi contada.
+O que não der para contar fica vazio e é tentado de novo na próxima abertura.
 """
 
 from __future__ import annotations
@@ -26,15 +26,16 @@ def preencher(
     """Devolve quantas bases, conciliações e atribuições preencheu. `parar`: o app está fechando."""
     filas: tuple[tuple[str, str, Callable[..., int]], ...] = (
         ("Base",
-         "SELECT id, tabela_sqlite FROM bases WHERE linhas IS NULL AND tabela_sqlite <> ''",
+         "SELECT id, tabela_sqlite FROM bases WHERE linhas IS NULL AND tabela_sqlite <> '' "
+         "ORDER BY id DESC",
          _base),
         ("Conciliação",
          "SELECT id, result_table_name FROM jobs_conciliacao "
-         "WHERE status = 'DONE' AND resumo IS NULL",
+         "WHERE status = 'DONE' AND resumo IS NULL ORDER BY id DESC",
          _conciliacao),
         ("Atribuição",
-         "SELECT id, result_table_name, base_destino_id FROM atribuicao_runs "
-         "WHERE status = 'DONE' AND linhas IS NULL",
+         "SELECT id, result_table_name, base_destino_id, linhas, created_at FROM atribuicao_runs "
+         "WHERE status = 'DONE' AND (linhas IS NULL OR total_destino IS NULL) ORDER BY id DESC",
          _atribuicao),
     )
     feitos = 0
@@ -78,21 +79,36 @@ def _atribuicao(store: MetadataStore, data: DuckDBStore, run: sqlite3.Row) -> in
         "AND codigo='SEM_CORRESPONDENCIA'", (run["id"],))
     base = store.query_one(
         "SELECT tabela_sqlite FROM bases WHERE id=?", (run["base_destino_id"],))
-    destino = None if sem_par or base is None else base["tabela_sqlite"]
+    destino = None
+    if not sem_par and base is not None and not _relida(store, run):
+        destino = base["tabela_sqlite"]
     with data.ler() as con:
-        linhas = _linhas(con, tabela)
+        linhas = run["linhas"] if run["linhas"] is not None else _linhas(con, tabela)
         atual = _linhas(con, destino) if destino else None
     if linhas is None:
         return 0
     total = linhas + sem_par["quantidade"] if sem_par else atual
     if total is not None and total < linhas:  # a base de hoje já não é a daquela vez
         total = destino = None
+    # Só preenche o que está vazio, e só conta como feito se há algo novo para gravar.
     return _gravar(
-        store, "UPDATE atribuicao_runs SET linhas=?, total_destino=? WHERE id=? "
-               "AND linhas IS NULL AND result_table_name IS ? AND (? IS NULL OR EXISTS "
+        store, "UPDATE atribuicao_runs SET linhas=COALESCE(linhas, ?), "
+               "total_destino=COALESCE(total_destino, ?) WHERE id=? "
+               "AND (linhas IS NULL OR (total_destino IS NULL AND ? IS NOT NULL)) "
+               "AND result_table_name IS ? AND (? IS NULL OR EXISTS "
                "(SELECT 1 FROM bases WHERE id=? AND tabela_sqlite=?))",
-        (linhas, total, run["id"], run["result_table_name"], destino, run["base_destino_id"],
-         destino))
+        (linhas, total, run["id"], total, run["result_table_name"], destino,
+         run["base_destino_id"], destino))
+
+
+def _relida(store: MetadataStore, run: sqlite3.Row) -> bool:
+    """Se a base de destino foi lida de novo depois da atribuição: as linhas podem ser outras.
+
+    Uma leitura em andamento ou que falhou também conta: a tabela pode já ter sido trocada.
+    """
+    return store.query_one(
+        "SELECT 1 FROM ingest_jobs WHERE base_id=? AND status <> 'PENDING' AND updated_at > ?",
+        (run["base_destino_id"], run["created_at"])) is not None
 
 
 def _gravar(store: MetadataStore, sql: str, params: tuple[object, ...]) -> int:

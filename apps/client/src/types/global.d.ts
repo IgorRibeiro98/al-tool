@@ -133,7 +133,8 @@ declare global {
     type JobStatus = 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED';
 
     type EtapaConciliacao = 'estorno' | 'cancelamento' | 'conciliacao';
-    type BaseDoJob = { id: number; nome: string; periodo?: string | null };
+    // `linhas`: só na lista; as de hoje, nulo se a base foi excluída ou não foi contada
+    type BaseDoJob = { id: number; nome: string; periodo?: string | null; linhas?: number | null };
 
     interface JobConciliacao {
         id: number;
