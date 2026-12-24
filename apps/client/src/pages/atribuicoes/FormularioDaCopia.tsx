@@ -15,7 +15,7 @@ import { usePlanilha } from "../bases/usePlanilha";
 import { Problema } from "../conciliacoes/Problema";
 import type { ChaveCadastrada } from "../regras/chavesCadastradas";
 import { nomeDoPar } from "../regras/chavesDaRegra";
-import { opcoesDeColuna } from "../regras/useLadoDaRegra";
+import { opcoesDeColuna, tituloDaDerivada } from "../regras/useLadoDaRegra";
 import { ChavesDaCopia, type ChaveVista } from "./ChavesDaCopia";
 import { ColunasDaOrigem } from "./ColunasDaOrigem";
 import { colunasDoPar, comABase, comparacao, DE_SAIDA, impedimento, porQueNaoServe, type Coluna, type Escolha, type Modo } from "./escolhaDaCopia";
@@ -97,7 +97,7 @@ export function FormularioDaCopia({ bases, pares }: { bases: Base[]; pares: Chav
     const escolhidas = conhecidas ? escolha.colunas.flatMap((c) => oferecidas.find((o) => o.nome === c.nome) ?? []) : escolha.colunas;
     const perdidas = conhecidas ? escolha.colunas.filter((c) => !daOrigem.some((o) => o.nome === c.nome)) : [];
     const titulosDoDestino = new Map(opcoesDeColuna(lados[destino].colunas ?? []).map((o) => [o.valor, o.texto]));
-    const noDestino = existentes[destino] && new Map(existentes[destino].map((c) => [c, titulosDoDestino.get(c) ?? c]));
+    const noDestino = existentes[destino] && new Map(existentes[destino].map((c) => [c, titulosDoDestino.get(c) ?? tituloDaDerivada(c, titulosDoDestino) ?? c]));
     const levaOValor = gravar && refeitas.length > 0 && escolhidas.some((c) => c.nome === lados[destino].colunaDeValor);
 
     const falta = {
@@ -208,9 +208,9 @@ export function FormularioDaCopia({ bases, pares }: { bases: Base[]; pares: Chav
         };
         // O mesmo pedido leva o mesmo identificador: a resposta que se perdeu pode ter sido a de uma cópia criada.
         const texto = JSON.stringify(pedido);
-        const envio = escolha.envio?.pedido === texto ? escolha.envio : { pedido: texto, identificador: novoIdentificador() };
-        setEscolha((antes) => ({ ...antes, envio }));
-        copiar({ ...pedido, identificador: envio.identificador });
+        const identificador = escolha.envios[texto] ?? novoIdentificador();
+        setEscolha((antes) => ({ ...antes, envios: { ...antes.envios, [texto]: identificador } }));
+        copiar({ ...pedido, identificador });
     };
 
     const lado = (qual: Lado) => (

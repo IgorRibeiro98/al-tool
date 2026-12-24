@@ -22,6 +22,7 @@ from ..domain.avisos import Aviso
 from ..domain.chaves import normalizar_parte, rotulo_chave
 from ..engine.atribuicao import AtribKey, AtribuicaoConfig, aplicar_no_destino, atribuir
 from ..engine.data_store import DuckDBStore
+from ..engine.db import colunas_da_tabela
 from ..engine.export import export_resultado_xlsx
 from ..engine.sql_chaves import parte_sql
 from ..engine.sql_valores import usa_ponto_milhar
@@ -29,7 +30,7 @@ from ..metadata.store import MetadataStore
 from . import colunas_valor, foto_da_atribuicao, versoes
 from .avisos import AvisosService
 from .bases import numeros_das_celulas
-from .busca import como_na_tela_sql, contem
+from .busca import como_na_tela_sql, contem, pode_ser_data, pode_ser_dinheiro
 from .jobs import EM_ANDAMENTO, latest_job, mark
 from .keys import KeysService, exigir_par
 from .maintenance import apagar_exportado
@@ -147,8 +148,11 @@ class AtribuicaoService:
         base = self._store.query_one("SELECT nome, tabela_sqlite FROM bases WHERE id = ?", (base_id,))
         if base is None or not base["tabela_sqlite"]:
             return  # a rodada diz
-        tem = {r["sqlite_name"] for r in self._store.query_all(
-            "SELECT sqlite_name FROM base_columns WHERE base_id = ?", (base_id,))}
+        try:
+            with self._data.ler() as con:  # as mesmas que a tela mostra e que a rodada usa
+                tem = colunas_da_tabela(con, base["tabela_sqlite"])
+        except duckdb.CatalogException:  # a base está sendo excluída
+            return
         if faltam := [c for c in dict.fromkeys(precisa) if c not in tem]:
             raise Recusada(
                 _nao_tem_mais(base["nome"] or f"Base {base_id}", [self._titulo(c) for c in faltam]),
@@ -196,7 +200,7 @@ class AtribuicaoService:
             feito = atribuir(con, config, table_origem=origem_table,
                              table_destino=destino_table, result=result_table)
             total_destino = None
-            tinha = _colunas_da_tabela(con, destino_table)
+            tinha = colunas_da_tabela(con, destino_table)
             foto["criadas"] = [c for c in selected
                                if run["update_original_base"] and c not in tinha]
             try:
@@ -253,7 +257,7 @@ class AtribuicaoService:
     def _conferir_copiadas(
         self, con: Any, run: Any, base: str, tabela: str, selected: list[str]
     ) -> None:
-        existem = _colunas_da_tabela(con, tabela)
+        existem = colunas_da_tabela(con, tabela)
         faltam = [c for c in selected if c not in existem]
         if not faltam:
             return
@@ -266,7 +270,7 @@ class AtribuicaoService:
         tabelas: tuple[str, str],
     ) -> None:
         """A chave vale para bases que ainda não a conhecem: a coluna pode não existir nesta."""
-        existem = [_colunas_da_tabela(con, t) for t in tabelas]
+        existem = [colunas_da_tabela(con, t) for t in tabelas]
         for rk, k in zip(self._run_keys(run_id), keys):
             for base, colunas, do_lado in zip(nomes, existem, (k.origem_cols, k.destino_cols)):
                 if falta := next((c for c in do_lado if c not in colunas), None):
@@ -470,8 +474,8 @@ class AtribuicaoService:
             for col in columns:
                 tx.execute(
                     "INSERT INTO base_columns (base_id, col_index, excel_name, sqlite_name, "
-                    "is_monetary) SELECT ?, (SELECT coalesce(max(col_index), -1) + 1 FROM "
-                    "base_columns WHERE base_id = ?), ?, ?, 0 WHERE NOT EXISTS "
+                    "is_monetary, do_app) SELECT ?, (SELECT coalesce(max(col_index), -1) + 1 FROM "
+                    "base_columns WHERE base_id = ?), ?, ?, 0, 1 WHERE NOT EXISTS "
                     "(SELECT 1 FROM base_columns WHERE base_id = ? AND sqlite_name = ?)",
                     (base_id, base_id, col, col, base_id, col),
                 )
@@ -572,22 +576,29 @@ def _filtro(
     refs: dict[str, list[str]] = {"copiada": [], "chave": [], "linha": []}
     for c in colunas:
         refs[c["tipo"]].append('"' + c["nome"].replace('"', '""') + '"')
-    termo = termo.replace("\u2212", "-")  # a tela escreve o negativo com o sinal de menos
-    dinheiro = {'"' + c.replace('"', '""') + '"': usa_ponto_milhar(con, table, c) for c in monetarias}
-    na_tela = [como_na_tela_sql(ref, valor=ref in dinheiro, ponto_milhar=dinheiro.get(ref, False))
-               for ref in refs["copiada"]]
-    partes = [contem([*refs["copiada"], *na_tela], termo, normalizado=False),
-              contem(refs["chave"], termo)]
+    # A tela escreve o negativo com o sinal de menos, e a planilha pode ter um num texto.
+    digitado, termo = termo, termo.replace("\u2212", "-")
+    formas = dict.fromkeys((digitado, termo))
+    data, numero = pode_ser_data(termo), pode_ser_dinheiro(termo)
+    valor = normalizar_parte(termo, valor=True)
+    # Saber como a coluna escreve os milhares é ler ela inteira: só se for preciso.
+    dinheiro = {'"' + c.replace('"', '""') + '"': bool(numero or valor) and usa_ponto_milhar(con, table, c)
+                for c in monetarias}
+    na_tela = [como_na_tela_sql(ref, valor=numero and ref in dinheiro, ponto_milhar=dinheiro.get(ref, False))
+               for ref in refs["copiada"] if data or (numero and ref in dinheiro)]
+    partes = [contem(na_tela, termo, normalizado=False),
+              *(contem(refs["copiada"], f, normalizado=False) for f in formas),
+              *(contem(refs["chave"], f) for f in formas)]
     na_base, na_origem, casou_por = refs["linha"]
     if re.fullmatch(r"[0-9]+|[0-9]{1,3}(\.[0-9]{3})+", termo):
-        numero = termo.replace(".", "")
+        linha_da_tela = termo.replace(".", "")
         partes.append((" OR ".join(f"{linha} + 1 = TRY_CAST(? AS BIGINT)"
-                                   for linha in (na_base, na_origem)), [numero, numero]))
+                                   for linha in (na_base, na_origem)), [linha_da_tela] * 2))
     achadas = [_id_da_chave(i, k) for i, k in enumerate(chaves)
-               if termo.casefold() in (k["nome"] or f"{i + 1}ª chave").casefold()]
+               if any(f.casefold() in (k["nome"] or f"{i + 1}ª chave").casefold() for f in formas)]
     if achadas:
         partes.append((f"{casou_por} IN ({', '.join('?' * len(achadas))})", list(achadas)))
-    if valor := normalizar_parte(termo, valor=True):
+    if valor:
         for ref, milhar in dinheiro.items():
             partes.append((f"{parte_sql(ref, valor=True, ponto_milhar=milhar)} = ?", [valor]))
     return (" WHERE " + " OR ".join(f"({sql})" for sql, _ in partes if sql),
@@ -596,10 +607,6 @@ def _filtro(
 
 def _contar_linhas(con: Any, table: str) -> int:
     return int(con.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0])
-
-
-def _colunas_da_tabela(con: Any, table: str) -> set[str]:
-    return {d[0] for d in con.execute(f'SELECT * FROM "{table}" LIMIT 0').description}
 
 
 def _table_exists(con: Any, table: str) -> bool:

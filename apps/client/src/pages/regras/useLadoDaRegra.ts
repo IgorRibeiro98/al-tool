@@ -41,8 +41,8 @@ const tem = (colunas: BaseColumn[], coluna: string) => colunas.some((c) => c.sql
 export const asQueFaltam = (colunas: BaseColumn[], daChave: string[]) =>
     daChave.filter((c) => !tem(colunas, c) && !(DERIVADA.test(c) && tem(colunas, c.replace(DERIVADA, ""))));
 
-/** "ABS de Valor": o nome da que ainda não foi criada, a partir do título da coluna de onde ela sai. */
-const tituloDaDerivada = (coluna: string, titulos: Map<string, string>) => {
+/** "ABS de Valor": o nome da que não está na lista da base, a partir do título da coluna de onde ela sai. */
+export const tituloDaDerivada = (coluna: string, titulos: Map<string, string>) => {
     const origem = DERIVADA.test(coluna) && titulos.get(coluna.replace(DERIVADA, ""));
     return origem ? `${coluna.startsWith("abs_") ? "ABS" : "Inverter"} de ${origem}` : undefined;
 };

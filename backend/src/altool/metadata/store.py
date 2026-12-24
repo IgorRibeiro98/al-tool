@@ -306,6 +306,8 @@ _MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE atribuicao_run_keys ADD COLUMN colunas TEXT",
     # Dado por quem pede: repetir o pedido não cria outra.
     "ALTER TABLE atribuicao_runs ADD COLUMN identificador TEXT",
+    # A planilha não a tem: é uma derivada, a de um botão da tela ou a que uma cópia trouxe.
+    "ALTER TABLE base_columns ADD COLUMN do_app INTEGER NOT NULL DEFAULT 0",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_atribuicao_identificador "
     "ON atribuicao_runs (identificador)",
 )

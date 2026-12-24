@@ -24,8 +24,8 @@ export type Escolha = {
     modo: Modo;
     gravar: boolean;
     nome: string;
-    /** O último pedido enviado, e quem ele é: repetido, não cria outra cópia. */
-    envio: { pedido: string; identificador: string } | null;
+    /** O identificador de cada pedido já enviado: repetido, mesmo depois de outro, não cria outra cópia. */
+    envios: Record<string, string>;
 };
 
 export const DE_SAIDA: Escolha = {
@@ -38,7 +38,7 @@ export const DE_SAIDA: Escolha = {
     modo: "OVERWRITE",
     gravar: true,
     nome: "",
-    envio: null,
+    envios: {},
 };
 
 /** Por que a base não serve agora. As colunas dela precisam estar aqui para serem escolhidas. */

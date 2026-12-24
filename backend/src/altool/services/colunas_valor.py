@@ -17,6 +17,7 @@ from typing import Any
 import duckdb
 
 from ..engine.data_store import DuckDBStore
+from ..engine.db import colunas_da_tabela
 from ..engine.sql_valores import ilegivel_sql, usa_ponto_milhar, valor_sql, vazio_sql
 from ..metadata.store import MetadataStore
 from . import versoes
@@ -66,10 +67,6 @@ def _expressoes(
             for op in (ABS, INVERTER)}
 
 
-def _colunas_da_tabela(con: duckdb.DuckDBPyConnection, tabela: str) -> set[str]:
-    return {d[0] for d in con.execute(f'SELECT * FROM "{tabela}" LIMIT 0').description}
-
-
 def _difere(con: duckdb.DuckDBPyConnection, tabela: str, coluna: str, expr: str) -> bool:
     return con.execute(
         f'SELECT 1 FROM "{tabela}" WHERE '
@@ -85,7 +82,7 @@ def _alvo(
 
     Só serve uma coluna existente se já tem esses valores, ou se é do mesmo dono (`derivada`).
     """
-    existentes = _colunas_da_tabela(con, tabela)
+    existentes = colunas_da_tabela(con, tabela)
     n, alvo = 1, nome
     while alvo in existentes:
         col = listadas.get(alvo)
@@ -103,7 +100,7 @@ def _gravar(con: duckdb.DuckDBPyConnection, tabela: str, valores: dict[str, str]
     """Grava {coluna: sql} em `tabela`, criando antes as que faltam."""
     if not valores:
         return
-    existentes = _colunas_da_tabela(con, tabela)
+    existentes = colunas_da_tabela(con, tabela)
     for nome in valores:
         if nome not in existentes:
             con.execute(f'ALTER TABLE "{tabela}" ADD COLUMN "{nome}" VARCHAR')
@@ -116,7 +113,7 @@ def _gravar_na_base(
     valores: dict[str, str],
 ) -> str:
     """Grava {coluna: sql} na base, tudo de uma vez. Devolve a tabela para `versoes.mudou`."""
-    sobrescreve = not _colunas_da_tabela(con, tabela).isdisjoint(valores)
+    sobrescreve = not colunas_da_tabela(con, tabela).isdisjoint(valores)
     with versoes.alterar(store, con, base_id, sobrescreve=sobrescreve) as tabela:
         _gravar(con, tabela, valores)
     return tabela
@@ -130,9 +127,9 @@ def _listar(
         tx.execute("UPDATE base_columns SET excel_name=?, derivada=?, is_monetary=1 "
                    "WHERE base_id=? AND sqlite_name=?", (titulo, derivada, base_id, nome))
     tx.execute(
-        "INSERT INTO base_columns (base_id, col_index, excel_name, sqlite_name, is_monetary, "
+        "INSERT INTO base_columns (base_id, col_index, excel_name, sqlite_name, is_monetary, do_app, "
         "derivada) SELECT ?, (SELECT coalesce(max(col_index), 0) + 1 FROM base_columns WHERE "
-        "base_id=?), ?, ?, 1, ? WHERE NOT EXISTS "
+        "base_id=?), ?, ?, 1, 1, ? WHERE NOT EXISTS "
         "(SELECT 1 FROM base_columns WHERE base_id=? AND sqlite_name=?)",
         (base_id, base_id, titulo, nome, derivada, base_id, nome))
 

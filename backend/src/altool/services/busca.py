@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Sequence
 
 import duckdb
@@ -51,6 +52,16 @@ def opcoes(chaves: Sequence[str], colunas: dict[str, Colunas]) -> list[dict[str,
     ]
 
 
+def pode_ser_data(termo: str) -> bool:
+    """`como_na_tela_sql` pode achar numa data o que o texto guardado não tem. Só a barra e o espaço são dela."""
+    return re.fullmatch(r"[0-9/: ]*[/ ][0-9/: ]*", termo) is not None
+
+
+def pode_ser_dinheiro(termo: str) -> bool:
+    """É um pedaço de "-1.034.567,80"."""
+    return re.fullmatch(r"-?[0-9]{0,3}(\.[0-9]{3})*(\.[0-9]{0,2}|,[0-9]{0,2})?", termo) is not None
+
+
 def como_na_tela_sql(ref: str, *, valor: bool = False, ponto_milhar: bool = False) -> str:
     """O texto da célula como a tela o escreve: "03/05/2024", "1.034,00". O negativo sai com hífen."""
     dia = r"^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)?$"
@@ -61,9 +72,14 @@ def como_na_tela_sql(ref: str, *, valor: bool = False, ponto_milhar: bool = Fals
              f"ELSE regexp_replace({t}, '{dia}', '\\3/\\2/\\1') END")
     if not valor:
         return f"({texto})"
-    n = valor_sql(ref, ponto_milhar=ponto_milhar)
-    return (f"(CASE WHEN {n} IS NULL OR isinf({n}) THEN {texto} WHEN abs({n}) < 0.005 THEN '0,00' "
-            f"ELSE translate(format('{{:,.2f}}', {n}), ',.', '.,') END)")
+    # O navegador arredonda o número como ele se escreve, com a metade para cima: 0.125 → 0,13; 1.005 → 1,01.
+    # Passar pelo texto é lento, e só muda algo perto da metade; dos muito grandes, a conta não a vê.
+    centavos = ("CASE WHEN abs(n) < 1e9 AND abs((abs(n) * 100) % 1 - 0.5) > 0.001 THEN n ELSE "
+                "COALESCE(CAST(TRY_CAST(CAST(n AS VARCHAR) AS DECIMAL(38, 2)) AS DOUBLE), n) END")
+    # A lista tem só o número da célula: ele se repete na conta, e assim é lido uma vez.
+    return (f"(list_transform([{valor_sql(ref, ponto_milhar=ponto_milhar)}], lambda n: "
+            f"CASE WHEN n IS NULL OR isinf(n) THEN {texto} WHEN abs(n) < 0.005 THEN '0,00' "
+            f"ELSE translate(format('{{:,.2f}}', {centavos}), ',.', '.,') END)[1])")
 
 
 def contem(

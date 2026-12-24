@@ -35,6 +35,11 @@ def configurar_sessao(con: duckdb.DuckDBPyConnection) -> None:
     con.execute("SET enable_progress_bar=false")
 
 
+def colunas_da_tabela(con: duckdb.DuckDBPyConnection, tabela: str) -> set[str]:
+    """As que ela tem mesmo. `base_columns` pode ter menos: a ABS de antes sai da lista e fica aqui."""
+    return {d[0] for d in con.execute(f'SELECT * FROM "{tabela}" LIMIT 0').description}
+
+
 @contextmanager
 def transacao(con: duckdb.DuckDBPyConnection) -> Iterator[None]:
     """Os comandos aparecem juntos para quem lê por outro cursor, ou nenhum aparece.

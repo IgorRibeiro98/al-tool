@@ -467,9 +467,10 @@ Para cada chave configurada, uma coluna `CHAVE_n` é criada contendo a chave nor
 | `FAILED` | Falhou (erro em `erro`) |
 
 Ao criar, a tela manda as colunas de cada chave como as mostrou. Se a chave mudou ou foi excluída desde
-então, ou se uma base já lida não tem mais uma coluna escolhida, nada é criado (409, com `codigo`). A
-rodada usa as colunas com que foi criada: mudar a chave em Regras vale a partir da próxima. Quem cria sem
-mandar as colunas usa as que a chave tiver na hora de rodar.
+então, ou se a tabela de uma base já lida não tem mais uma coluna escolhida, nada é criado (409, com
+`codigo`). Vale a tabela, e não a lista de colunas: a `ABS` de uma coluna de valor anterior sai da lista,
+continua na tabela e serve de chave. A rodada usa as colunas com que foi criada: mudar a chave em Regras
+vale a partir da próxima. Quem cria sem mandar as colunas usa as que a chave tiver na hora de rodar.
 
 O pedido de criação pode levar um `identificador`: repetido, devolve a atribuição que já existe.
 

@@ -10,12 +10,13 @@ from ..metadata.store import MetadataStore
 
 
 def colunas(store: MetadataStore, base_id: object) -> list[dict[str, Any]]:
-    """As da base, com a `letra` da coluna na planilha. As que o app calculou não têm.
+    """As da base, com a `letra` da coluna na planilha. As que o app criou não têm.
 
     `col_index` conta da zero, a partir da primeira coluna lida, que pode não ser a A.
     """
-    return [{**{k: r[k] for k in r.keys() if k != "primeira"},
-             "letra": None if r["derivada"] else col_letter(r["col_index"] + int(r["primeira"] or 1))}
+    return [{**{k: r[k] for k in r.keys() if k not in ("primeira", "do_app")},
+             "letra": None if r["derivada"] or r["do_app"]
+             else col_letter(r["col_index"] + int(r["primeira"] or 1))}
             for r in store.query_all(
                 "SELECT c.*, b.header_coluna_inicial primeira FROM base_columns c "
                 "LEFT JOIN bases b ON b.id = c.base_id WHERE c.base_id = ? ORDER BY c.col_index",

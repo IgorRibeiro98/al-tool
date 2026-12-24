@@ -40,7 +40,8 @@ const NOTA_E_VALOR = chave(1, "Nota e valor", ["nota", "valor"], ["nota", "valor
 const NOTA = chave(2, "Nota", ["nota"], ["nota"]);
 const DOCUMENTO = chave(3, "Documento", ["documento"], ["nota"]);
 
-let servidor: { bases: Base[]; colunas: Record<number, BaseColumn[]>; valor: Record<number, string>; chaves: unknown[] };
+/** `foraDaLista`: as que a tabela tem e a lista de colunas da base não. */
+let servidor: { bases: Base[]; colunas: Record<number, BaseColumn[]>; foraDaLista: Record<number, string[]>; valor: Record<number, string>; chaves: unknown[] };
 const resposta = (data: unknown) => ({ data }) as never;
 const recusa = (status: number, error?: string, dados: object = {}) => Object.assign(new Error("recusado"), { response: { status, data: { error, ...dados } } });
 /** A pessoa volta para esta janela. */
@@ -51,6 +52,7 @@ beforeEach(() => {
     servidor = {
         bases: [RAZAO_10, LIVRO_10, RAZAO_11, LIVRO_11],
         colunas: { 1: DO_RAZAO, 2: DO_RAZAO, 4: DO_LIVRO, 5: DO_LIVRO },
+        foraDaLista: {},
         valor: {},
         chaves: [NOTA_E_VALOR],
     };
@@ -58,7 +60,7 @@ beforeEach(() => {
     vi.mocked(fetchBases).mockImplementation(async () => resposta({ data: servidor.bases }));
     vi.mocked(fetchBasePreview).mockImplementation(async (id) => {
         const dela = servidor.colunas[id];
-        return resposta({ versao: 1, coluna_valor: servidor.valor[id] ?? null, linhas: 1, colunas: dela, columns: dela.map((c) => c.sqlite_name), rows: [], numeros: {} });
+        return resposta({ versao: 1, coluna_valor: servidor.valor[id] ?? null, linhas: 1, colunas: dela, columns: [...dela.map((c) => c.sqlite_name), ...(servidor.foraDaLista[id] ?? [])], rows: [], numeros: {} });
     });
     vi.mocked(getBaseColumns).mockImplementation(async (id) => resposta({ data: servidor.colunas[id] }));
     vi.mocked(fetchKeysPairs).mockImplementation(async () => resposta({ data: servidor.chaves }));
@@ -284,6 +286,27 @@ it("outra escolha depois de uma sem resposta é outro pedido", async () => {
     expect(segundo).not.toBe(primeiro);
 });
 
+it("de volta a uma escolha que ficou sem resposta, é o mesmo pedido, mesmo com outra no meio", async () => {
+    const usuario = await preenchida();
+    vi.mocked(createRun).mockRejectedValue(new Error("Network Error"));
+    const copiarSemResposta = async (vez: number) => {
+        await usuario.click(copiar());
+        await waitFor(() => expect(createRun).toHaveBeenCalledTimes(vez));
+        await screen.findByRole("alert");
+    };
+    await copiarSemResposta(1);
+    await marcar(usuario, "CFOP");
+    await copiarSemResposta(2);
+    await marcar(usuario, "CFOP");
+    // De volta às mesmas, na mesma ordem.
+    await marcar(usuario, "Situação");
+    await marcar(usuario, "Situação");
+    await copiarSemResposta(3);
+    const [a, b, deNovo] = vi.mocked(createRun).mock.calls.map(([p]) => p);
+    expect(deNovo).toEqual(a);
+    expect(b.identificador).not.toBe(a.identificador);
+});
+
 it("enquanto envia, Cancelar não sai da tela", async () => {
     const usuario = await preenchida();
     let responder = (_: never) => {};
@@ -490,6 +513,19 @@ it("se no destino ela tem outro título, diz qual", async () => {
     servidor.colunas[2] = [...DO_RAZAO.slice(0, 2), coluna("Código fiscal", 2, { sqlite_name: "cfop" })];
     await preenchida();
     expect(caixa("CFOP")).toHaveAccessibleDescription("Já existe na contábil, com o título Código fiscal");
+});
+
+it("a ABS de uma coluna de valor de antes, que só a tabela tem, serve de chave e aparece com o nome que o app lhe dá", async () => {
+    servidor.foraDaLista[2] = ["abs_valor"];
+    // Na de outubro ela ainda é a ABS.
+    servidor.colunas[1] = [...DO_RAZAO, coluna("ABS", 9, { sqlite_name: "abs_valor", letra: null, derivada: "ABS" })];
+    servidor.colunas[5] = [...DO_LIVRO, coluna("ABS", 9, { sqlite_name: "abs_valor", letra: null, derivada: "ABS" })];
+    servidor.chaves = [chave(1, "Pela ABS", ["abs_valor"], ["valor"])];
+    const usuario = await abrir();
+    await escolher(usuario, "Base contábil", "Razão 223, 11/2025");
+    expect(await screen.findByRole("checkbox", { name: "ABS" })).toHaveAccessibleDescription("Já existe na contábil, com o título ABS de Valor");
+    await waitFor(() => expect(lista()).toEqual(["1ª Pela ABS"]));
+    expect(within(espinha()).getAllByRole("listitem")[0]).toHaveTextContent("contábil: ABS de Valor fiscal: Valor");
 });
 
 it("colunas de mesmo título dizem a letra que têm na planilha, e a do app diz que é dele", async () => {

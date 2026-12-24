@@ -7,6 +7,7 @@ import { semEnvelope } from "@/lib/envelope";
 import { fetchKeysPairs } from "@/services/keysPairsService";
 import { basesDoLado } from "../conciliacoes/basesDaNova";
 import type { ChaveCadastrada } from "../regras/chavesCadastradas";
+import { tituloDaDerivada } from "../regras/useLadoDaRegra";
 import { colunasDoPar, type Titulo } from "./escolhaDaCopia";
 
 /** As bases e as chaves, de que a tela precisa para abrir. */
@@ -49,10 +50,14 @@ export function useTitulosDasChaves(bases: Base[], pares: ChaveCadastrada[], daB
     });
     const respostas = useColunasDasBases(procurar.flat());
     const doLado = { a: respostas.slice(0, procurar[0].length), b: respostas.slice(procurar[0].length) };
+    const titulosDe = (colunas: BaseColumn[] = []) => new Map(colunas.map((c) => [c.sqlite_name, c.excel_name?.trim() || c.sqlite_name]));
+    const daEscolhida = { a: titulosDe(daBase.a), b: titulosDe(daBase.b) };
     return (lado, coluna) => {
-        const colunas = [...(daBase[lado] ?? []), ...doLado[lado].flatMap((q) => q.data ?? [])];
-        const achada = colunas.find((c) => c.sqlite_name === coluna);
-        if (achada) return achada.excel_name?.trim() || coluna;
+        // Numa outra base, a ABS de uma coluna de valor de antes se chamaria só "ABS", que nesta é a de agora.
+        const titulo = daEscolhida[lado].get(coluna) ?? tituloDaDerivada(coluna, daEscolhida[lado]);
+        if (titulo) return titulo;
+        const outras = doLado[lado].map((q) => titulosDe(q.data)).find((titulos) => titulos.has(coluna));
+        if (outras) return outras.get(coluna)!;
         return chegando || doLado[lado].some((q) => q.isPending) ? null : coluna;
     };
 }

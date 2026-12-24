@@ -750,6 +750,63 @@ def test_a_coluna_que_falta_aparece_pelo_titulo_que_outra_base_lhe_da(c: Copias)
         c.criar("situa__o")
 
 
+def _de_todo_tipo(c: Copias, tipo: str) -> int:
+    """Uma base com cada tipo de coluna em que a lista dela e a tabela podem diferir."""
+    base = c.base(tipo, [["Nota", "Valor", "Multa"], ["1", "10", "1"], ["2", "20", "2"]])
+    c.bases.definir_coluna_valor(base, "valor")
+    c.bases.definir_coluna_valor(base, "multa")  # ABS e Inverter de Valor saem da lista
+    colunas_valor.criar_manual(c.store, c.data, base, "nota", "ABS")
+    colunas_valor.criar_manual(c.store, c.data, base, "nota", "INVERTER")
+    outra = c.base("FISCAL" if tipo == "CONTABIL" else "CONTABIL", LIVRO)
+    c.copiar("cfop", baseOrigemId=outra, baseDestinoId=base)
+    with c.store.tx() as con:  # na lista e não na tabela
+        con.execute("INSERT INTO base_columns (base_id, col_index, excel_name, sqlite_name) "
+                    "VALUES (?, 99, 'Sumida', 'sumida')", (base,))
+    return base
+
+
+@pytest.mark.parametrize(("tipo", "inverter"), [("CONTABIL", "inverter_a_"), ("FISCAL", "inverter_")])
+def test_o_que_a_tela_diz_que_serve_o_app_aceita(c: Copias, tipo: str, inverter: str) -> None:
+    """A tela olha as colunas da tabela, que pode ter outras além das da lista, e vice-versa."""
+    base = _de_todo_tipo(c, tipo)
+    if tipo == "CONTABIL":
+        c.contabil = base
+    else:
+        c.fiscal = base
+    tela = c.bases.preview(base)
+    listadas = {x["sqlite_name"] for x in tela["colunas"]}
+    assert set(tela["columns"]) - listadas == {"abs_valor", f"{inverter}valor"}
+    assert listadas - set(tela["columns"]) == {"sumida"}
+    assert {"nota", "abs_multa", f"{inverter}multa", "abs_nota", "inverter_nota", "cfop"} <= listadas
+
+    fora = {"CONTABIL": "fiscal", "FISCAL": "contabil"}[tipo]
+    for coluna in [*tela["columns"], "sumida"]:
+        chave = {"contabil": [coluna], "fiscal": [coluna], fora: ["nota"]}
+        _mudar_chave(c, chave["contabil"][0], chave["fiscal"][0])
+        pedidos = [{"colunas": ["nota"], **_com_chave(c, chave)}]
+        if tipo == "FISCAL":
+            pedidos.append({"colunas": [coluna]})
+        else:  # a contábil também pode ser a origem
+            pedidos.append({"colunas": [coluna], "baseOrigemId": base, "baseDestinoId": c.fiscal})
+        for pedido in pedidos:
+            colunas = pedido.pop("colunas")
+            if coluna in tela["columns"]:
+                assert c.criar(*colunas, **pedido)
+            else:
+                with pytest.raises(atribuicoes.Recusada) as e:
+                    c.criar(*colunas, **pedido)
+                assert e.value.dados["colunas"] == ["sumida"]
+
+
+def test_chave_pela_abs_da_coluna_de_valor_de_antes_copia(c: Copias) -> None:
+    c.contabil = _de_todo_tipo(c, "CONTABIL")
+    c.fiscal = c.base("FISCAL", [["Total", "Situação"], ["10", "Normal"], ["20", "Cancelada"]])
+    c.bases.definir_coluna_valor(c.fiscal, "total")
+    _mudar_chave(c, "abs_valor", "total")
+    c.copiar("situa__o", **_com_chave(c, {"contabil": ["abs_valor"], "fiscal": ["total"]}))
+    assert [x["situa__o"] for x in c.bases.preview(c.contabil)["rows"]] == ["Normal", "Cancelada"]
+
+
 def test_o_mesmo_envio_de_novo_devolve_a_que_ja_existe(c: Copias) -> None:
     """A resposta da primeira pode ter se perdido."""
     run = c.criar("cfop", identificador="a1")
@@ -771,6 +828,15 @@ def test_letra_da_coluna_como_na_planilha(c: Copias) -> None:
         ("Nota", "B"), ("Valor", "C"), ("CFOP", "D"), ("Valor", "E")]
     c.bases.definir_coluna_valor(base, "valor")
     assert [x["letra"] for x in c.bases.get_columns(base) if x["derivada"]] == [None, None]
+
+
+def test_coluna_que_o_app_criou_nao_tem_letra(c: Copias) -> None:
+    """A planilha não a tem, mesmo com um título igual ao nome interno, como o de "cfop"."""
+    base = c.base("CONTABIL", [["nota", "Valor"], ["1", "10"]])
+    colunas_valor.criar_manual(c.store, c.data, base, "valor", "ABS")
+    c.copiar("cfop", baseDestinoId=base)
+    assert [(x["sqlite_name"], x["letra"]) for x in c.bases.get_columns(base)] == [
+        ("nota", "A"), ("valor", "B"), ("abs_valor", None), ("cfop", None)]
 
 
 def test_copiadas_de_mesmo_titulo_dizem_a_coluna_da_planilha(c: Copias) -> None:
@@ -800,6 +866,46 @@ def test_a_busca_acha_data_e_dinheiro_como_a_tela_escreve(
                     (c.fiscal,))
     run = c.copiar("emiss_o", "total")
     assert [x["dest_row_id"] for x in c.svc.results(run, search=busca)["data"]] == linhas
+
+
+def _achadas(c: Copias, valores: list[str], *buscas: str, dinheiro: bool = False) -> list[list[int]]:
+    """As linhas que cada busca acha numa cópia da coluna `x`, com um valor em cada."""
+    letras = "abcdefghijkl"[:len(valores)]
+    c.contabil = c.base("CONTABIL", [["Nota"], *([x] for x in letras)])
+    c.fiscal = c.base("FISCAL", [["Nota", "X"], *([a, b] for a, b in zip(letras, valores))])
+    with c.store.tx() as con:
+        con.execute("UPDATE base_columns SET is_monetary=? WHERE base_id=? AND sqlite_name='x'",
+                    (int(dinheiro), c.fiscal))
+    run = c.copiar("x")
+    return [[x["dest_row_id"] for x in c.svc.results(run, search=b)["data"]] for b in buscas]
+
+
+def test_a_busca_acha_o_sinal_de_menos_como_esta_guardado(c: Copias) -> None:
+    guardados = ["A \u2212 B1", "A - B1", "\u22125,00"]
+    assert _achadas(c, guardados, "A \u2212 B1", "A - B1", "\u22125") == [[0, 1], [1], [2]]
+
+
+def test_a_busca_arredonda_como_a_tela(c: Copias) -> None:
+    """O navegador sobe a metade, contada no número como ele se escreve: 1.005 é "1,01"."""
+    valores = ["0.125", "-0.125", "1.005", "1234.625", "2.675", "-0.005", "0.004"]
+    assert _achadas(c, valores, "0,13", "0,12", "1,01", "1.234,63", "2,68", "-0,01", "0,00",
+                    dinheiro=True) == [[0, 1], [], [2], [3], [4], [5], [6]]
+
+
+@pytest.mark.parametrize("busca", [
+    "3", "03", "03/", "/05", "05/2024", "4 1", "2024 10:3", "10:30", "2024 10:30:07",
+    ".", ",", "-", "1.", ".0", ".034", "4,5", ",5", ",50", "034", "-1", "-1.0", "1.034.567,80", "7,8",
+    "2.034.", "999", "s/ d", "s/", "/", "x 1",
+])
+def test_a_busca_so_deixa_de_olhar_como_a_tela_escreve_quando_nao_ha_o_que_achar(
+    c: Copias, busca: str
+) -> None:
+    na_tela = {"2024-05-03": "03/05/2024", "2024-05-03 10:30:07": "03/05/2024 10:30:07",
+               "1034.5": "1.034,50", "-1034567.8": "-1.034.567,80", "2034999": "2.034.999,00",
+               "s/ data": "s/ data", "x 12": "x 12"}
+    esperadas = [i for i, par in enumerate(na_tela.items()) if any(busca in t for t in par)]
+    linha = [int(busca) - 1] if busca.isdecimal() and int(busca) <= len(na_tela) else []
+    assert _achadas(c, list(na_tela), busca, dinheiro=True) == [sorted({*esperadas, *linha})]
 
 
 def test_a_busca_acha_a_linha_com_ponto_de_milhar(c: Copias) -> None:
