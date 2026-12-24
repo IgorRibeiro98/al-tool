@@ -10,6 +10,7 @@ import { falhaDaLeitura, falhaDaReleitura, linhasDaBase, nomeDaBase, quantasLinh
 import { cn } from "@/lib/utils";
 import type { Leitura } from "./leitura";
 import { MensagemDaBase } from "./MensagemDaBase";
+import { idDoNome } from "./nomes";
 
 const LER_DE_NOVO = "Ler o arquivo de novo";
 const LER = "Ler arquivo";
@@ -60,6 +61,7 @@ export function CelulaBase({ base, nomeUnico, importada, idDoPeriodo, leitura, r
             <div className="min-w-0 flex-1">
                 <Link
                     ref={nome}
+                    id={idDoNome(base.id)}
                     to={`/bases/${base.id}`}
                     state={DA_LISTA}
                     aria-describedby={importada ? `${idDoPeriodo} ${idDaData}` : idDoPeriodo}

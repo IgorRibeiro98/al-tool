@@ -132,6 +132,25 @@ it("diz ao servidor que ninguém pediu: se outra janela já leu a base, é ele q
     expect(enviadas()).toEqual([1]);
 });
 
+it("a que outra janela excluiu não é uma falha: lê as outras, com a opção ligada, e não diz nada", async () => {
+    servidor.bases = [chegou(1, "A"), chegou(2, "B"), chegou(3, "C")];
+    vi.mocked(ingestBase).mockImplementationOnce(async () => {
+        servidor.bases = servidor.bases.filter((b) => b.id !== 1);
+        throw Object.assign(new Error("HTTP 404"), { response: { status: 404, data: { error: "Base not found" } } });
+    });
+    const { cache } = await abrir();
+    expect(enviadas()).toEqual([1, 2, 3]);
+    expect(cache.getQueryData<Base[]>(["bases"])?.map((b) => b.id)).toEqual([2, 3]);
+    expect(screen.getByRole("button", { name: "Desligar" })).toBeInTheDocument();
+    terminar(2);
+    terminar(3);
+    await proximaConsulta();
+    await passar(0);
+    expect(vi.mocked(toast.success).mock.calls).toEqual([["2 arquivos lidos"]]);
+    for (const aviso of [toast.error, toast.warning, toast.info, toast.message]) expect(aviso).not.toHaveBeenCalled();
+    expect(enviadas()).toEqual([1, 2, 3]);
+});
+
 it("não insiste na que falhou, nem na que já estava com falha ao abrir", async () => {
     servidor.bases = [chegou(1, "A"), chegou(2, "B", { ingest_status: "FAILED", ingest_job: { id: 9, base_id: 2, status: "FAILED" } })];
     const { cache } = await abrir();

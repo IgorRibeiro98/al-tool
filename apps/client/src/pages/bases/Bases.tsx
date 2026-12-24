@@ -8,11 +8,13 @@ import { ELO } from "@/components/razonete/estilo";
 import { Button } from "@/components/ui/button";
 import { useBasesQuery } from "@/hooks/useBases";
 import { FOCO_DA_LISTA } from "@/hooks/useDevolverFoco";
+import { useFocoDeQuemSai } from "@/hooks/useFocoDeQuemSai";
 import { mensagemDoErro } from "@/hooks/useNotas";
 import { useSoltoFora } from "@/hooks/useSoltoFora";
 import { cn } from "@/lib/utils";
 import { Falha } from "../resultado/SemResultado";
 import { COLUNAS } from "./colunas";
+import { idDoNome } from "./nomes";
 import { TabelaBases } from "./TabelaBases";
 
 /** As bases importadas, por período: contábeis de um lado, fiscais do outro. */
@@ -20,6 +22,7 @@ export default function Bases() {
     const { data, error, isError, isFetchedAfterMount, refetch } = useBasesQuery({ refetchOnMount: "always" });
     const [url, setUrl] = useSearchParams();
     const campo = useRef<HTMLInputElement>(null);
+    const guardarLugar = useFocoDeQuemSai(data);
     useSoltoFora();
 
     // Ao voltar de Importar, o que está guardado pode ser o vazio de antes.
@@ -75,6 +78,7 @@ export default function Bases() {
                             filtrar("");
                             campo.current?.focus();
                         }}
+                        aoSumir={(id) => guardarLugar(idDoNome(id))}
                     />
                 </div>
             )}

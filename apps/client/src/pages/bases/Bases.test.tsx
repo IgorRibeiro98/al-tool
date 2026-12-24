@@ -68,7 +68,8 @@ beforeEach(() => {
     // Como o servidor: a base com dados só é lida de novo com a confirmação.
     vi.mocked(ingestBase).mockImplementation(async (id, pedido) => {
         const agora = servidor.bases.find((b) => b.id === id);
-        if (agora?.tabela_sqlite && !pedido?.reler) return resposta({ jobId: 1, status: "DONE" });
+        if (!agora) throw recusa(404, { error: "Base not found" });
+        if (agora.tabela_sqlite && !pedido?.reler) return resposta({ jobId: 1, status: "DONE" });
         mudar(id, leitura("PENDING"));
         return resposta({ jobId: 90, status: "PENDING" });
     });
@@ -439,6 +440,84 @@ it("a base sem dados não tem o que perder: o menu manda ler direto", async () =
     await escolher(usuario, "Ler o arquivo de novo");
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(vi.mocked(ingestBase).mock.calls).toEqual([[1, {}]]);
+});
+
+// ---------------------------------------------------------------- a que outra janela excluiu
+
+const excluirEmOutraJanela = (id: number) => {
+    servidor.bases = servidor.bases.filter((b) => b.id !== id);
+};
+const pelaLinha = (rotulo: RegExp) => (usuario: Usuario) => usuario.click(screen.getByRole("button", { name: rotulo }));
+const peloMenu = (item: string) => async (usuario: Usuario) => {
+    await abrirMenu(usuario, "Razão 223");
+    await escolher(usuario, item);
+};
+const confirmando = async (usuario: Usuario) => {
+    await pedirReleitura(usuario, "Razão 223");
+    await usuario.click(screen.getByRole("button", { name: "Ler de novo" }));
+};
+const saiuComAviso = async () => {
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Razão 223" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(vi.mocked(toast.info).mock.calls).toEqual([["Esta base não existe mais."]]);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+};
+
+it.each([
+    ["Ler arquivo na linha", NAO_LIDA, pelaLinha(/^Ler arquivo/)],
+    ["Ler arquivo no menu", NAO_LIDA, peloMenu("Ler arquivo")],
+    ["Ler o arquivo de novo na linha", FALHOU, pelaLinha(/^Ler o arquivo de novo/)],
+    ["Ler o arquivo de novo no menu", FALHOU, peloMenu("Ler o arquivo de novo")],
+    ["Ler de novo, confirmado", {}, confirmando],
+])("%s de uma base que não existe mais: ela sai, a tela avisa e o foco fica na vizinha", async (_, campos, pedir) => {
+    desligarLeitura();
+    const outra = base(3, "CONTABIL", "Razão 224", "11/2025");
+    servidor.bases = [{ ...RAZAO, ...campos }, outra];
+    const { usuario } = await abrir();
+    excluirEmOutraJanela(1);
+    await pedir(usuario);
+    await saiuComAviso();
+    await waitFor(() => expect(nome("Razão 224")).toHaveFocus());
+    expect(ingestBase).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+    ["na linha", NAO_LIDA, pelaLinha(/^Ler arquivo/)],
+    ["no diálogo", {}, confirmando],
+])("se a que não existe mais era a única, pedida %s, o foco vai para Importar base", async (_, campos, pedir) => {
+    desligarLeitura();
+    servidor.bases = [{ ...RAZAO, ...campos }];
+    const { usuario } = await abrir();
+    excluirEmOutraJanela(1);
+    await pedir(usuario);
+    await saiuComAviso();
+    await waitFor(() => expect(screen.getByRole("link", { name: "Importar base" })).toHaveFocus());
+});
+
+it("quem já foi para outro lugar enquanto o app respondia não perde o foco", async () => {
+    desligarLeitura();
+    servidor.bases = [{ ...RAZAO, ...NAO_LIDA }, LIVRO];
+    const { usuario } = await abrir();
+    excluirEmOutraJanela(1);
+    let responder = () => {};
+    vi.mocked(ingestBase).mockReturnValueOnce(new Promise((_, falhar) => (responder = () => falhar(recusa(404, {})))));
+    await usuario.click(screen.getByRole("button", { name: /^Ler arquivo/ }));
+    await usuario.click(screen.getByRole("searchbox", { name: "Filtrar por nome" }));
+    responder();
+    await saiuComAviso();
+    expect(screen.getByRole("searchbox", { name: "Filtrar por nome" })).toHaveFocus();
+});
+
+it("confirmar a releitura de uma que já saiu da lista também avisa", async () => {
+    servidor.bases = [RAZAO, LIVRO];
+    const { usuario, cache } = await abrir();
+    await pedirReleitura(usuario, "Razão 223");
+    excluirEmOutraJanela(1);
+    await act(() => cache.invalidateQueries({ queryKey: ["bases"] }));
+    await usuario.click(screen.getByRole("button", { name: "Ler de novo" }));
+    await saiuComAviso();
+    await waitFor(() => expect(nome("Livro de Entradas")).toHaveFocus());
 });
 
 // ---------------------------------------------------------------- excluir

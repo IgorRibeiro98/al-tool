@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { prontaParaLer } from "@/lib/bases";
 import { ingestBase } from "@/services/baseService";
 import { basesQueryKey } from "./useBases";
+import { naoExiste } from "./useNotas";
 import { useLeituraAutomatica } from "./usePreferencias";
 
 /**
@@ -31,6 +32,7 @@ export function useLerAsQueChegam(bases: Base[] | undefined) {
                 try {
                     await ingestBase(id, { automatica: true });
                 } catch (erro) {
+                    if (naoExiste(erro)) continue; // outra janela a excluiu: ela sai na atualização do fim
                     console.error("Mandar ler a base falhou", erro);
                     enviadas.current.delete(id); // ligada de novo, tenta outra vez
                     espera.current = [];

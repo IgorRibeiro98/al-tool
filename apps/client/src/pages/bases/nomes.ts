@@ -21,3 +21,6 @@ export function nomesUnicos(bases: Base[]): Map<number, string> {
     for (const forma of [...formas.values()].flat()) vezes.set(forma, (vezes.get(forma) ?? 0) + 1);
     return new Map([...formas].map(([id, dela]) => [id, dela.find((forma) => vezes.get(forma) === 1) ?? dela[dela.length - 1]]));
 }
+
+/** O `id` do elemento com o nome dela, na lista. */
+export const idDoNome = (id: number) => `base-${id}`;

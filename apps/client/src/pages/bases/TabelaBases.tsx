@@ -18,14 +18,16 @@ type TabelaBasesProps = {
     bases: Base[] | undefined;
     filtro: string;
     aoLimpar: () => void;
+    /** A base não existe mais, e a linha dela vai sair. */
+    aoSumir: (id: number) => void;
 };
 
 type Pergunta = { id: number; nome: string; aberto: boolean };
 
 /** O T: uma linha por período. */
-export function TabelaBases({ bases, filtro, aoLimpar }: TabelaBasesProps) {
+export function TabelaBases({ bases, filtro, aoLimpar, aoSumir }: TabelaBasesProps) {
     const [automatica] = useLeituraAutomatica();
-    const { ler, pedida, recusa } = useLerBase();
+    const { ler, pedida, recusa } = useLerBase(aoSumir);
     // `aberto` falso guarda de quem era: a linha some antes de o diálogo sair da tela.
     const [exclusao, setExclusao] = useState<Pergunta | null>(null);
     const [releitura, setReleitura] = useState<Pergunta | null>(null);
@@ -80,8 +82,9 @@ export function TabelaBases({ bases, filtro, aoLimpar }: TabelaBasesProps) {
                     aberto={releitura.aberto}
                     aoFechar={() => setReleitura({ ...releitura, aberto: false })}
                     aoLer={() => {
-                        const base = bases?.find((b) => b.id === releitura.id);
-                        if (base) void ler(base, { reler: true });
+                        // Pode ter saído da lista com a pergunta aberta: quem diz é o servidor.
+                        const base = bases?.find((b) => b.id === releitura.id) ?? { id: releitura.id };
+                        void ler(base, { reler: true });
                     }}
                 />
             )}
