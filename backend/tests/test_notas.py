@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from altool.api.app import create_app
 from altool.domain.constants import STATUS_FOUND_DIFF
-from altool.services import notas
+from altool.services import colunas_valor, notas
 
 A = [["Nota", "Fornecedor", "Valor"], ["1", "Ipê", 100], ["2", "Ipê", 50], ["3", "Sul", 10],
      ["3", "Sul", 20], ["4", "Sul", 7], ["6", "Sul", "abc"]]
@@ -336,10 +336,10 @@ def test_nota_com_duas_linhas_fiscais(c, job) -> None:  # type: ignore[no-untype
         "chave": "CHAVE_1", "nomeDaChave": "Nota", "valorA": 50, "valorB": 45, "diferenca": 5,
         "totalA": 1, "totalB": 2,
         "campos": [
-            {"tituloA": "Nota", "tituloB": "NF", "a": "2", "b": "2", "igual": None},
-            {"tituloA": "Valor", "tituloB": "Total", "a": 50, "b": 45, "igual": False},
-            {"tituloA": "Fornecedor", "tituloB": None, "a": "Ipê", "b": None, "igual": None},
-            {"tituloA": None, "tituloB": "CFOP", "a": None, "b": "1101", "igual": None}],
+            {"tituloA": "Nota", "tituloB": "NF", "a": "2", "b": "2", "igual": None, "valor": False},
+            {"tituloA": "Valor", "tituloB": "Total", "a": 50, "b": 45, "igual": False, "valor": True},
+            {"tituloA": "Fornecedor", "tituloB": None, "a": "Ipê", "b": None, "igual": None, "valor": False},
+            {"tituloA": None, "tituloB": "CFOP", "a": None, "b": "1101", "igual": None, "valor": False}],
         "linhasA": [{"rowId": 1, "base": "CONTABIL 1", "periodo": None, "valor": 50,
                      "valores": {"fornecedor": "Ipê", "nota": "2", "valor": 50}}],
         "linhasB": [
@@ -372,8 +372,8 @@ def test_sem_par(c, job) -> None:  # type: ignore[no-untyped-def]
     n = c.concil.nota(job, "A4")
     assert (n["linhasB"], n["totalB"], n["nomeDaChave"], n["diferenca"]) == ([], 0, None, None)
     assert n["campos"] == [
-        {"tituloA": "Nota", "tituloB": "NF", "a": "4", "b": None, "igual": None},
-        {"tituloA": "Valor", "tituloB": "Total", "a": 7, "b": None, "igual": None}]
+        {"tituloA": "Nota", "tituloB": "NF", "a": "4", "b": None, "igual": None, "valor": False},
+        {"tituloA": "Valor", "tituloB": "Total", "a": 7, "b": None, "igual": None, "valor": True}]
 
 
 @pytest.mark.parametrize("nota", [
@@ -453,7 +453,7 @@ def test_valor_ilegivel_mostra_o_texto(c, job) -> None:  # type: ignore[no-untyp
     assert (n["grupo"], n["valorA"], n["valorB"]) == ("Valor ilegível", None, None)
     assert n["linhasA"][0]["valor"] == "abc"
     assert _campo(n, "Valor", "Total") == {
-        "tituloA": "Valor", "tituloB": "Total", "a": "abc", "b": None, "igual": None}
+        "tituloA": "Valor", "tituloB": "Total", "a": "abc", "b": None, "igual": None, "valor": True}
 
 
 def test_valor_vazio_vale_zero(c) -> None:  # type: ignore[no-untyped-def]
@@ -488,9 +488,9 @@ def test_nota_sem_fotografia(c, job) -> None:  # type: ignore[no-untyped-def]
     n = c.concil.nota(job, "A1", colunas_a=["nota"], colunas_b=["nf"])
     assert (n["nomeDaChave"], n["chave"], n["valorA"], n["valorB"]) == (None, "CHAVE_1", 50, 45)
     assert n["campos"] == [
-        {"tituloA": None, "tituloB": None, "a": 50, "b": 45, "igual": False},
-        {"tituloA": "nota", "tituloB": None, "a": "2", "b": None, "igual": None},
-        {"tituloA": None, "tituloB": "nf", "a": None, "b": "2", "igual": None}]
+        {"tituloA": None, "tituloB": None, "a": 50, "b": 45, "igual": False, "valor": True},
+        {"tituloA": "nota", "tituloB": None, "a": "2", "b": None, "igual": None, "valor": False},
+        {"tituloA": None, "tituloB": "nf", "a": None, "b": "2", "igual": None, "valor": False}]
     # Só com uma linha no lado se sabe o valor dela: o resultado guarda a soma.
     assert n["linhasA"] == [{"rowId": 1, "base": None, "periodo": None, "valor": 50, "valores": {"nota": "2"}}]
     assert [(x["valor"], x["valores"]) for x in n["linhasB"]] == [(None, {"nf": "2"})] * 2
@@ -503,8 +503,78 @@ def test_nota_de_rodada_sem_conciliar(c) -> None:  # type: ignore[no-untyped-def
     assert [(x["tituloA"], x["tituloB"], x["a"], x["igual"]) for x in estorno["campos"]] == [("Valor", None, 5, None)]
     assert (estorno["linhasA"][0]["valor"], estorno["linhasB"]) == (5, [])
     cancelada = c.concil.nota(_so_uma_etapa(c, "cancelamento"), "B0", colunas_b=["canc"])
-    assert cancelada["campos"] == [{"tituloA": None, "tituloB": "Canc", "a": None, "b": "S", "igual": None}]
+    assert cancelada["campos"] == [{"tituloA": None, "tituloB": "Canc", "a": None, "b": "S", "igual": None, "valor": False}]
     assert (cancelada["id"], cancelada["linhasB"][0]["valor"]) == ("B0", None)
+
+
+def _x(c: Cenario, valores: list[tuple[str, str]], marcada: str = "ab", *, chave: bool = True) -> int:
+    """Uma nota por par de textos, na coluna X, que é parte da chave ou só mapeada."""
+    bases = {}
+    for i, (lado, tipo) in enumerate((("a", "CONTABIL"), ("b", "FISCAL"))):
+        texto = "Nota;X;Valor\n" + "".join(f"{k};{v[i]};1\n" for k, v in enumerate(valores))
+        bases[lado] = c.base(tipo, [], ext="csv", texto=texto)
+        if lado in marcada:
+            c.marcar_monetaria(bases[lado], "x")
+    cols = ["nota", "x"] if chave else ["nota"]
+    return c.conciliar(bases["a"], bases["b"], chaves=[(cols, cols)], valor=("valor", "valor"),
+                       mapeamento=None if chave else [{"coluna_contabil": "x", "coluna_fiscal": "x"}])
+
+
+@pytest.mark.parametrize("marcada,a,b", [
+    ("a", "1234", "1.234"), ("b", "1.234", "1234"), ("a", "1.234", "1.234"), ("ab", "1.234", "1.234"),
+    ("ab", "2.675", "2.68")])
+def test_chave_monetaria_casada_nao_diverge(c, marcada: str, a: str, b: str) -> None:  # type: ignore[no-untyped-def]
+    # A segunda linha diz que as colunas usam ponto de milhar, menos no meio centavo.
+    outra = [] if a == "2.675" else [("1.234,56", "1.234,56")]
+    n = c.concil.nota(_x(c, [(a, b), *outra], marcada), "A0")
+    assert (n["situacao"], n["totalB"]) == ("conc", 1)
+    assert _campo(n, "X", "X")["igual"] is True
+
+
+@pytest.mark.parametrize("marcada", ["a", "b", "ab"])
+def test_mapeada_monetaria_le_como_o_motor(c, marcada: str) -> None:  # type: ignore[no-untyped-def]
+    """O motor lê 2,68 de "2,675" e 2675 de "2.675" numa coluna com ponto de milhar."""
+    job = _x(c, [("2,675", "2.675"), ("1.234,56", "1.234,56")], marcada, chave=False)
+    assert _campo(c.concil.nota(job, "A0"), "X", "X")["igual"] is False
+
+
+_COM_MILHAR = ["10", "010", "1.234", "1234", "1.234,56", "1234,56", "R$ 10,00", "(5,00)", "-5",
+               "01/02/2025", "2025-02-01", "2,675", "2,68", "ab 1", "AB  1"]
+_COM_PONTO = ["10", "1.234", "1,234.56", "1234.56", "2.675", "2.68", "-5.00", "(5,00)", "007", "7"]
+
+
+@pytest.mark.parametrize("textos", [_COM_MILHAR, _COM_PONTO], ids=["milhar", "ponto"])
+@pytest.mark.parametrize("marcada", ["", "a", "b", "ab"])
+def test_par_da_chave_que_casou_nunca_diverge(c, textos: list[str], marcada: str) -> None:  # type: ignore[no-untyped-def]
+    job = _x(c, [(a, b) for a in textos for b in textos], marcada)
+    casadas = [n["id"] for n in c.concil.notas(job, page_size=1000)["data"]
+               if n["linhasA"] == 1 == n["linhasB"]]
+    assert len(casadas) >= len(set(textos)) - 3
+    for nota in casadas:
+        campos = c.concil.nota(job, nota)["campos"]
+        assert [x["igual"] for x in campos if not x["valor"]] == [True, True], campos
+
+
+def test_diferenca_no_limite_do_motor_e_igual(c) -> None:  # type: ignore[no-untyped-def]
+    job = _conciliar(c, [A[0], ["1", "x", 2.000001]], [B[0], ["1", "1", 2]])
+    n = c.concil.nota(job, "A0")
+    assert n["situacao"] == "conc" and _campo(n, "Valor", "Total")["igual"] is True
+
+
+def test_chave_com_coluna_que_saiu_da_lista(c) -> None:  # type: ignore[no-untyped-def]
+    """Trocar a coluna de valor tira `ABS` da lista, mas não da tabela, e a chave segue valendo."""
+    cab = ["Nota", "Valor", "ICMS"]
+    a, b = c.base("CONTABIL", [cab, ["1", -10, 2]]), c.base("FISCAL", [cab, ["1", 10, 2]])
+    for coluna in ("valor", "icms"):
+        for base in (a, b):
+            colunas_valor.definir(c.store, c.data, base, coluna)
+    assert "abs_valor" not in [x["sqlite_name"] for x in c.bases.get_columns(a)]
+    job = c.conciliar(a, b, chaves=[(["nota", "abs_valor"], ["nota", "abs_valor"])], valor=("icms", "icms"))
+    r = _uma(c, job, "A0")
+    assert r.status_code == 200
+    assert r.json()["nomeDaChave"] == "Nota e abs_valor"
+    campo = _campo(r.json(), "abs_valor", "abs_valor")
+    assert campo["igual"] is True and campo["a"] is not None
 
 
 # ------------------------------------------------------------------ API
