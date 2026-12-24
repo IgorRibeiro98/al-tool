@@ -7,7 +7,7 @@ export const TIPO_DO_LADO = { a: "CONTABIL", b: "FISCAL" } as const satisfies Re
 export const nomeDaBase = (b: Pick<Base, "id" | "nome">) => b.nome || `Base ${b.id}`;
 
 /** "Razão, 11/2025" */
-export const rotuloDaBase = (b: Pick<Base, "id" | "nome" | "periodo">) => [nomeDaBase(b), b.periodo].filter(Boolean).join(", ");
+export const rotuloDaBase = (b: Pick<Base, "id" | "nome" | "periodo">) => [nomeDaBase(b), b.periodo?.trim()].filter(Boolean).join(", ");
 
 export const lendo = (b: Base) => !!b.ingest_in_progress;
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nomeSugerido, periodoDoNome, rotuloPeriodo, rotuloPeriodos } from "./periodo";
+import { cadaPeriodo, nomeSugerido, periodoDoNome, rotuloPeriodo, rotuloPeriodos } from "./periodo";
 
 it("rotuloPeriodo", () => {
     expect(rotuloPeriodo("2025-12")).toBe("12/2025");
@@ -17,6 +17,23 @@ describe("rotuloPeriodos", () => {
         [["2025-10", "2025-11", "2025-12", "2026-01", "2026-02"], "10/2025 a 02/2026"],
         [["2025-08", "2025-01", "2025-02", "2025-03", "2025-04", "2025-05"], "6 períodos, de 01/2025 a 08/2025"],
     ])("%j", (chaves, texto) => expect(rotuloPeriodos(chaves)).toBe(texto));
+});
+
+describe("cadaPeriodo", () => {
+    const ano = (a: number, ...meses: number[]) => meses.map((m) => `${a}-${String(m).padStart(2, "0")}`);
+    const TODOS = ano(2025, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
+    it.each<[string, string[], string[]]>([
+        ["nenhum", [], []],
+        ["anos diferentes", ano(2025, 12).concat(ano(2024, 1)), ["01/2024", "12/2025"]],
+        ["cada ano com os seus meses", [...ano(2024, 10, 11), ...ano(2025, 3)], ["10 e 11/2024", "03/2025"]],
+        ["mais de 4 espalhados", ano(2025, 11, 1, 3, 5, 8), ["01, 03, 05, 08 e 11/2025"]],
+        ["um ano sem buraco", TODOS, ["01/2025 a 12/2025"]],
+        ["sem buraco na virada do ano", [...ano(2025, 10, 11, 12), ...ano(2026, 1, 2)], ["10/2025 a 02/2026"]],
+        ["um buraco só", TODOS.filter((c) => c !== "2025-06"), ["01, 02, 03, 04, 05, 07, 08, 09, 10, 11 e 12/2025"]],
+        ["repetido", [...ano(2025, 11), ...ano(2024, 1, 1)], ["01/2024 (2 bases)", "11/2025"]],
+        ["repetido no meio do ano", ano(2025, 1, 2, 3, 3, 3, 4), ["01 e 02/2025", "03/2025 (3 bases)", "04/2025"]],
+        ["o intervalo esconderia o repetido", ano(2025, 1, 2, 3, 4, 5, 5), ["01, 02, 03 e 04/2025", "05/2025 (2 bases)"]],
+    ])("%s", (_, chaves, trechos) => expect(cadaPeriodo(chaves)).toEqual(trechos));
 });
 
 it.each([

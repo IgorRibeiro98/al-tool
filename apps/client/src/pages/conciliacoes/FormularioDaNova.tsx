@@ -44,7 +44,8 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
     // As escolhas são da pessoa a partir daqui: bases e regras que mudam no meio do caminho não as refazem.
     const [inicial] = useState(() => {
         const partida = { url, bases, regras, ultima, de, guardada: state?.nova };
-        const fora = semDe ? [{ frase: "A conciliação que você quis repetir não existe mais", nomes: [] }] : ficouDeFora(partida);
+        const sumiu = semDe ? [{ frase: "A conciliação que você quis repetir não existe mais", nomes: [] }] : [];
+        const fora = [...sumiu, ...ficouDeFora(partida)];
         return { busca: url.toString(), escolha: escolhaInicial(partida), fora };
     });
     const [escolhida, setEscolhida] = useState(inicial.escolha);

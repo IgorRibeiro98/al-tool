@@ -508,6 +508,26 @@ it("o que deixou de valer enquanto a pessoa estava fora fica de fora, e a tela d
     expect(etapa("Marcar estornos")).not.toBeChecked();
 });
 
+it("a repetida excluída no meio do caminho não leva as bases junto", async () => {
+    servidor.rodadas = [rodada()];
+    const { usuario, cache } = await abrir("?de=3");
+    await usuario.click(etapa("Marcar estornos"));
+    await sairEVoltar(
+        usuario,
+        () => usuario.click(within(contabil()).getByRole("button", { name: "Importar base contábil" })),
+        () => {
+            servidor.rodadas = [];
+            cache.clear(); // como quem recarrega a página
+        },
+    );
+    expect(screen.getByText("A conciliação que você quis repetir não existe mais.")).toBeInTheDocument();
+    expect(opcao(contabil(), /^10\/2025/)).toBeChecked();
+    expect(opcao(fiscal(), /^10\/2025/)).toBeChecked();
+    expect(etapa("Marcar estornos")).not.toBeChecked();
+    await usuario.click(botao());
+    expect(pedido()).toMatchObject({ etapas: ["conciliacao"], basesContabeis: [1], basesFiscais: [4] });
+});
+
 it("uma nova conciliação aberta depois começa limpa", async () => {
     const { usuario } = await abrir("?a=2&b=5");
     await usuario.click(etapa("Marcar estornos"));

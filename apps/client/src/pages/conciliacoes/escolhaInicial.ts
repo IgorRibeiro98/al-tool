@@ -72,6 +72,10 @@ export function vigente(escolha: Escolha, regras: Regras): Escolha {
 /** As bases que a pessoa marcou ficam no endereço, e valem mais que as da conciliação repetida. */
 export const basesNoEndereco = (url: URLSearchParams) => LADOS.some((l) => url.has(l));
 
+/** Sem bases no endereço: as da conciliação repetida ou, se ela não existe mais, as que ficaram guardadas dela. */
+export const basesDeAntes = ({ de, guardada }: Pick<Partida, "de" | "guardada">, lado: Lado): BaseDoJob[] =>
+    (de ? de.bases : guardada?.bases)?.[lado] ?? [];
+
 export const existeNoLado = (bases: Base[], id: number, lado: Lado) => bases.find((b) => b.id === id && b.tipo === TIPO_DO_LADO[lado]);
 
 /** Uma conciliação decidiu tudo, menos as regras do que ela não fez. */
@@ -95,7 +99,7 @@ export function escolhaInicial({ url, bases, regras, ultima, de, guardada }: Par
     const costume = ultima ? decisoesDaRodada(ultima) : {};
 
     const marcadas = (lado: Lado) => {
-        const pedidas = de && !basesNoEndereco(url) ? (de.bases?.[lado] ?? []).map((b) => b.id) : url.getAll(lado).map(Number);
+        const pedidas = basesNoEndereco(url) ? url.getAll(lado).map(Number) : basesDeAntes({ de, guardada }, lado).map((b) => b.id);
         return [...new Set(pedidas)].filter((id) => {
             const base = existeNoLado(bases, id, lado);
             return base && podeUsar(base);

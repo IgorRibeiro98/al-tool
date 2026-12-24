@@ -1,7 +1,7 @@
 import { inteiro } from "@/lib/formato";
-import { emLista, rotuloPeriodos } from "@/lib/periodo";
+import { cadaPeriodo, emLista } from "@/lib/periodo";
 import { LADOS, type Lado } from "../resultado/filtros";
-import { nomeDaBase } from "./basesDaNova";
+import { emOrdemDeEnvio, rotuloDaBase } from "./basesDaNova";
 import { usaLado, type Escolha } from "./escolhaInicial";
 
 /** O que cada etapa faz, na ordem da tela. `verbo` continua as frases "Vai" e "Só". */
@@ -25,10 +25,17 @@ export function motivoDoLado(etapas: EtapaConciliacao[], lado: Lado): string | n
 
 /** Com mais de uma marcada de um lado, quais são: numa lista comprida, nem todas estão à vista. */
 export function basesJuntas(bases: Base[]): string {
-    const periodos = new Set(bases.map((b) => b.periodoChave));
-    const distintos = periodos.size === bases.length && !bases.some((b) => !b.periodoChave);
-    const quais = distintos ? rotuloPeriodos(bases.map((b) => b.periodoChave!)) : emLista([...new Set(bases.map(nomeDaBase))]);
-    return `${bases.length} bases marcadas entram juntas, como uma só: ${quais}.`;
+    const meses = cadaPeriodo(bases.flatMap((b) => b.periodoChave ?? []));
+    // O mês basta; o que não é mês e ano precisa do nome.
+    const outras = emOrdemDeEnvio(bases.filter((b) => !b.periodoChave)).map(rotuloDaBase);
+    const comConta = [...new Set(outras)].map((rotulo) => {
+        const quantas = outras.filter((r) => r === rotulo).length;
+        return quantas > 1 ? `${rotulo} (${quantas} bases)` : rotulo;
+    });
+    const quais = [...meses, ...comConta];
+    // Com lista dentro da lista, a vírgula e o "e" não diriam onde uma termina.
+    const lista = quais.some((q) => /, | e /.test(q)) ? quais.join("; ") : emLista(quais);
+    return `${bases.length} bases marcadas entram juntas, como uma só: ${lista}.`;
 }
 
 /** Onde a tela mostra cada um: nos lados, nas etapas ou na regra da etapa. */

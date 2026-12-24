@@ -745,6 +745,25 @@ it("regra excluída depois da rodada não some calada", async () => {
     expect(ditos.Mapeamento).toEqual(["O mapeamento foi excluído"]);
 });
 
+it.each<[string, Partial<JobConciliacao>, string[], string[]]>([
+    [
+        "de quem não rodou, só se sabe quantas",
+        {
+            status: "FAILED",
+            bases: { a: [{ id: 1, nome: "Razão 223", periodo: "10/2025" }], b: [] },
+            basesExcluidas: { a: [70], b: [71, 72] },
+        },
+        ["Razão 223, 10/2025", "1 base excluída"],
+        ["2 bases excluídas"],
+    ],
+    ["de quem rodou, o nome", { basesExcluidas: { a: [1], b: [3] } }, ["Razão 223, 10/2025 e 11/2025"], ["Livro de Entradas, 10/2025"]],
+])("base excluída: %s", async (_, campos, contabil, fiscal) => {
+    servidor.job = conciliacao(campos);
+    const { usuario } = abrir();
+    const ditos = Object.fromEntries(fatos(await abrirDetalhes(usuario)).map(([nome, ...resto]) => [nome, resto]));
+    expect([ditos.Contábil, ditos.Fiscal]).toEqual([contabil, fiscal]);
+});
+
 it("rodada que falhou oferece Detalhes da rodada e Excluir, e não diz que os dados estão bem", async () => {
     servidor.job = conciliacao({ status: "FAILED", erro: "Falta a coluna Nota Fiscal." });
     vi.mocked(getConciliacao).mockResolvedValue({ data: { job: servidor.job, metrics: { notas: null } } } as never);

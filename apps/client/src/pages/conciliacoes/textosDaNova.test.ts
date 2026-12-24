@@ -54,12 +54,28 @@ const base = (id: number, nome: string, periodo: string | null): Base => {
 it.each([
     ["períodos diferentes", [base(1, "Razão", "12/2025"), base(2, "Razão", "01/2024")], "2 bases marcadas entram juntas, como uma só: 01/2024 e 12/2025."],
     ["do mesmo ano", [base(1, "Razão", "10/2025"), base(2, "Razão", "11/2025")], "2 bases marcadas entram juntas, como uma só: 10 e 11/2025."],
-    ["período repetido", [base(1, "Razão 223", "11/2025"), base(2, "Razão 224", "11/2025")], "2 bases marcadas entram juntas, como uma só: Razão 223 e Razão 224."],
     [
-        "período que não é mês e ano",
-        [base(1, "Razão", "10/2025"), base(2, "Safra", "safra 24"), base(3, "Impostos", null)],
-        "3 bases marcadas entram juntas, como uma só: Razão, Safra e Impostos.",
+        "período repetido, com o mesmo nome",
+        [base(1, "Razão", "11/2025"), base(2, "Razão", "01/2024"), base(3, "Razão", "01/2024")],
+        "3 bases marcadas entram juntas, como uma só: 01/2024 (2 bases) e 11/2025.",
     ],
+    ["todas do mesmo período", [base(1, "Razão 223", "11/2025"), base(2, "Razão 224", "11/2025")], "2 bases marcadas entram juntas, como uma só: 11/2025 (2 bases)."],
+    [
+        "mais de 4 meses espalhados",
+        ["01/2024", "03/2024", "06/2024", "02/2025", "11/2025"].map((periodo, i) => base(i, "Razão", periodo)),
+        "5 bases marcadas entram juntas, como uma só: 01, 03 e 06/2024; 02 e 11/2025.",
+    ],
+    [
+        "primeiro os meses, depois o que não é mês e ano",
+        [base(1, "Impostos", null), base(2, "Safra", "safra 24"), base(3, "Razão", "10/2025")],
+        "3 bases marcadas entram juntas, como uma só: 10/2025; Safra, safra 24; Impostos.",
+    ],
+    [
+        "iguais, sem ser mês e ano",
+        [base(1, "Safra", "safra 24"), base(2, "Safra", " safra 24 "), base(3, "Impostos", null), base(4, "Impostos", " ")],
+        "4 bases marcadas entram juntas, como uma só: Safra, safra 24 (2 bases); Impostos (2 bases).",
+    ],
+    ["sem período", [base(1, "Razão", null), base(2, "Impostos", null)], "2 bases marcadas entram juntas, como uma só: Impostos e Razão."],
 ])("diz quais entram juntas: %s", (_, bases, frase) => {
     expect(basesJuntas(bases)).toBe(frase);
 });

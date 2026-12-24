@@ -246,6 +246,15 @@ it("o que deixou de valer enquanto a pessoa estava fora também é dito", () => 
     expect(fora(undefined, { url: new URLSearchParams("a=77") })).toEqual([]);
 });
 
+it("se a repetida foi excluída no meio do caminho, valem as bases guardadas", () => {
+    const some = { id: 77, nome: "Razão antigo", periodo: "09/2025", periodoChave: "2025-09" };
+    const p = { guardada: guardada({ bases: { a: [de(1), some], b: [de(4)] } }) };
+    expect(escolher("de=3", p)).toMatchObject({ a: [1], b: [4] });
+    expect(fora(undefined, { ...p, regras: regras(DUAS) })).toEqual(["A base Razão antigo, 09/2025 não existe mais e ficou de fora."]);
+    // Quem desmarcou tudo de um lado tem isso no endereço.
+    expect(escolher("de=3&a=&b=4", p)).toMatchObject({ a: [], b: [4] });
+});
+
 // ---------------------------------------------------------------- com a tela aberta
 
 it("regra que sumiu da lista deixa de valer, e etapa sem regra nenhuma, também", () => {

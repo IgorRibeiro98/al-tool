@@ -7,7 +7,7 @@ import { ETAPAS } from "@/lib/etapas";
 import { data } from "@/lib/formato";
 import { quantasDoGrupo, SITUACOES } from "@/lib/situacao";
 import { descreverBases } from "./bases";
-import { gruposContados, LADOS, NOMES_DOS_LADOS } from "./filtros";
+import { gruposContados, LADOS, NOMES_DOS_LADOS, type Lado } from "./filtros";
 
 /** O que a rodada usou e o que ela achou. */
 export function PainelRodada({ jobId, aberto, aoFechar }: { jobId: number; aberto: boolean; aoFechar: () => void }) {
@@ -51,6 +51,12 @@ export function PainelRodada({ jobId, aberto, aoFechar }: { jobId: number; abert
     );
 }
 
+/** A que foi excluída antes de rodar: sem fotografia, não se sabe o nome dela. */
+function semNome({ bases, basesExcluidas }: JobConciliacao, lado: Lado): string[] {
+    const quantas = (basesExcluidas?.[lado] ?? []).filter((id) => !bases?.[lado].some((b) => b.id === id)).length;
+    return quantas > 0 ? [`${quantas} ${quantas === 1 ? "base excluída" : "bases excluídas"}`] : [];
+}
+
 /** Só o que a rodada usou: linha vazia não entra. */
 function fatosDe(job: JobConciliacao, notas: NotasContadas | null) {
     const fez = (etapa: EtapaConciliacao) => job.etapas.includes(etapa);
@@ -62,7 +68,7 @@ function fatosDe(job: JobConciliacao, notas: NotasContadas | null) {
 
     const fatos: Array<{ nome: string; ditos: ReactNode[] }> = [
         { nome: "Etapas", ditos: porExtenso ? [porExtenso[0].toUpperCase() + porExtenso.slice(1)] : [] },
-        ...LADOS.map((l) => ({ nome: NOMES_DOS_LADOS[l], ditos: descreverBases(job.bases?.[l] ?? []) })),
+        ...LADOS.map((l) => ({ nome: NOMES_DOS_LADOS[l], ditos: [...descreverBases(job.bases?.[l] ?? []), ...semNome(job, l)] })),
         {
             nome: "Regras",
             ditos: [

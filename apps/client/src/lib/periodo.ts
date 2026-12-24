@@ -10,6 +10,9 @@ export const emLista = (itens: string[]) =>
 
 const mesesDesdeOZero = (chave: string) => Number(chave.slice(0, 4)) * 12 + Number(chave.slice(5));
 
+/** "10 e 11/2025" */
+const doMesmoAno = (chaves: string[]) => `${emLista(chaves.map((c) => c.slice(5)))}/${chaves[0].slice(0, 4)}`;
+
 /** "10 e 11/2025"; "12/2025 e 01/2026"; com mais de 4, o intervalo. */
 export function rotuloPeriodos(chaves: string[]): string {
     const unicas = [...new Set(chaves)].sort();
@@ -22,10 +25,28 @@ export function rotuloPeriodos(chaves: string[]): string {
         const seguidos = mesesDesdeOZero(ultima) - mesesDesdeOZero(primeira) === unicas.length - 1;
         return seguidos ? intervalo : `${unicas.length} períodos, de ${intervalo}`;
     }
-    if (unicas.length > 1 && primeira.slice(0, 4) === ultima.slice(0, 4)) {
-        return `${emLista(unicas.map((c) => c.slice(5)))}/${primeira.slice(0, 4)}`;
-    }
+    if (primeira.slice(0, 4) === ultima.slice(0, 4)) return doMesmoAno(unicas);
     return emLista(unicas.map(rotuloPeriodo));
+}
+
+/**
+ * Todos os períodos, sem resumir nenhum: "01, 03 e 05/2025", um trecho para cada ano. O repetido fica à parte, com a
+ * conta: "01/2024 (2 bases)". Intervalo, só com mais de 4 meses, sem buraco e sem repetido.
+ */
+export function cadaPeriodo(chaves: string[]): string[] {
+    const quantas = (chave: string) => chaves.filter((c) => c === chave).length;
+    const unicas = [...new Set(chaves)].sort();
+    const seguidos = unicas.length > 4 && mesesDesdeOZero(unicas[unicas.length - 1]) - mesesDesdeOZero(unicas[0]) === unicas.length - 1;
+    if (seguidos && unicas.length === chaves.length) return [rotuloPeriodos(unicas)];
+
+    const trechos: string[][] = [];
+    for (const chave of unicas) {
+        const anterior = trechos[trechos.length - 1];
+        const cabe = anterior && anterior[0].slice(0, 4) === chave.slice(0, 4) && quantas(anterior[0]) === 1 && quantas(chave) === 1;
+        if (cabe) anterior.push(chave);
+        else trechos.push([chave]);
+    }
+    return trechos.map((t) => (quantas(t[0]) > 1 ? `${rotuloPeriodo(t[0])} (${quantas(t[0])} bases)` : doMesmoAno(t)));
 }
 
 // Mês e ano, nas duas ordens, sem encostar em outro dígito. O lookahead acha também os que se sobrepõem.

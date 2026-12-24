@@ -1,6 +1,17 @@
 import { LADOS, type Lado } from "../resultado/filtros";
 import { podeUsar, rotuloDaBase } from "./basesDaNova";
-import { ativas, basesNoEndereco, decididas, escolhaInicial, existeNoLado, nomeDaRegra, type Partida, type Regra, type TipoDeRegra } from "./escolhaInicial";
+import {
+    ativas,
+    basesDeAntes,
+    basesNoEndereco,
+    decididas,
+    escolhaInicial,
+    existeNoLado,
+    nomeDaRegra,
+    type Partida,
+    type Regra,
+    type TipoDeRegra,
+} from "./escolhaInicial";
 import { DO_LADO } from "./textosDaNova";
 
 /** Sem o ponto final. `nomes`: os de que a frase fala, quando são vários. */
@@ -20,9 +31,10 @@ function sobreBases(quantas: number, nomes: string[], lado: Lado, uma: string, v
     return [{ frase: `${nomes[0] ? `A base ${nomes[0]}` : `Uma ${DO_LADO[lado].base}`} ${uma} e ficou de fora`, nomes: [] }];
 }
 
-function basesDeFora({ url, bases, de, guardada }: Partida, lado: Lado): Aviso[] {
+function basesDeFora(partida: Partida, lado: Lado): Aviso[] {
+    const { url, bases, de, guardada } = partida;
     const pedidas = new Set(url.getAll(lado).map(Number));
-    const eram = basesNoEndereco(url) ? (guardada?.bases[lado] ?? []).filter((b) => pedidas.has(b.id)) : (de?.bases?.[lado] ?? []);
+    const eram = basesNoEndereco(url) ? (guardada?.bases[lado] ?? []).filter((b) => pedidas.has(b.id)) : basesDeAntes(partida, lado);
     const soOsIds = basesNoEndereco(url) ? [] : (de?.basesExcluidas?.[lado] ?? []).filter((id) => !eram.some((b) => b.id === id));
     const sumiram = eram.filter((b) => !existeNoLado(bases, b.id, lado));
     const naoLidas = eram.filter((b) => {

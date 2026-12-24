@@ -77,7 +77,7 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                 )}
                 {/* `relative`: os campos escondidos do Radix são absolutos, e fora daqui esticariam a página. */}
                 {/* `scroll-pb`: a base que recebe o foco não pode parar atrás da frase presa embaixo. */}
-                <div className={cn("relative min-h-0 flex-1 overflow-y-auto px-4 py-3", juntas && "scroll-pb-28")}>
+                <div className={cn("relative min-h-0 flex-1 overflow-y-auto px-4 py-3", juntas && "scroll-pb-[calc(20vh+3.25rem)]")}>
                     {soltas.length > 0 && (
                         <div data-problema="">
                             <ColunasQueFaltam faltas={soltas} className="px-2.5 pb-2" />
@@ -126,10 +126,10 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                         )}
                         {juntas && (
                             // Presa embaixo enquanto a lista rola: as marcadas podem estar longe umas das outras. `-bottom-3`
-                            // cobre a folga da coluna, por onde a lista apareceria debaixo da frase.
-                            <p className="sticky -bottom-3 bg-background p-2.5 leading-5 text-muted-foreground">
-                                {/* Nomes compridos são cortados aqui; inteiros, eles estão na lista. */}
-                                <span className="line-clamp-3 [overflow-wrap:anywhere]">{basesJuntas(marcadas)}</span>
+                            // cobre a folga da coluna, por onde a lista apareceria debaixo da frase. Comprida demais, ela
+                            // rola por dentro, e o Chromium põe no Tab o que rola.
+                            <p className="sticky -bottom-3 max-h-[20vh] overflow-y-auto bg-background p-2.5 leading-5 text-muted-foreground -outline-offset-2 [overflow-wrap:anywhere]">
+                                {basesJuntas(marcadas)}
                             </p>
                         )}
                         <div className={semUso ? "mt-2 opacity-60" : "mt-2"}>
