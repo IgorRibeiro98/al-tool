@@ -19,7 +19,7 @@ const SUBTIPO: Definicao<BaseSubtype, CamposDoSubtipo> = {
     mudar: (id, corpo) => updateBaseSubtype(id, corpo as Corpo),
     excluir: deleteBaseSubtype,
     // Bases e chaves guardam o nome do subtipo.
-    tambem: [basesQueryKey, ["keys"], ["keysPairs"]],
+    tambem: [basesQueryKey, ["chaves"], ["keysPairs"]],
     campoDoConflito: "nome",
 };
 

@@ -14,7 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useBasesQuery, useBaseColumnsQuery } from '@/hooks/useBases';
 import * as atribuicaoService from '@/services/atribuicaoService';
-import api from '@/services/api';
+import { fetchKeysPairs } from '@/services/keysPairsService';
 
 const MESSAGES = {
     SELECT_ORIGEM_DESTINO: 'Selecione origem e destino',
@@ -58,7 +58,7 @@ const NewAtribuicao: FC = () => {
     // Load keys pairs
     const keysPairsQuery = useQuery<KeysPair[]>({
         queryKey: ['keysPairs'],
-        queryFn: async () => (await api.get('/keys-pairs')).data?.data ?? [],
+        queryFn: async () => (await fetchKeysPairs()).data?.data ?? [],
     });
     const keysPairs = keysPairsQuery.data ?? [];
 

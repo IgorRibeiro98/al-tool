@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { NOME_DO_LADO } from "@/lib/bases";
 import { buildMappingState } from "@/lib/mappingUtils";
 import { createConfigMapeamento, deleteConfigMapeamento, getConfigMapeamento, updateConfigMapeamento } from "@/services/configsService";
 import { Acao, LadoSemUso, LinhaCampo, RegraNoT, SeletorBase, SeletorColuna } from "./CamposDaRegra";
@@ -6,7 +7,7 @@ import { FormularioDaRegra } from "./FormularioDaRegra";
 import { aoExcluirRegra, ondeSeUsa } from "./textos";
 import { oTipo, type FormularioRegra } from "./tipos";
 import { naLinha, novaLinha, useFormulario, type Definicao, type Problema } from "./useFormulario";
-import { NOME_DO_LADO, useLadoDaRegra } from "./useLadoDaRegra";
+import { useLadoDaRegra } from "./useLadoDaRegra";
 
 /** `incompleto`: outra versão gravou assim. O motor não o usa, mas só sai da regra se a pessoa remover. */
 type ParDeColunas = { id: string; contabil: string; fiscal: string; incompleto: boolean };

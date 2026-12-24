@@ -14,15 +14,12 @@ import { ThemeProvider } from "next-themes";
 const Bases = lazy(() => import("./pages/bases/Bases"));
 const ImportarBases = lazy(() => import("./pages/bases/ImportarBases"));
 const UmaBase = lazy(() => import("./pages/bases/UmaBase"));
-const ConfigKeys = lazy(() => import("./pages/ConfigKeys"));
-const KeysPairs = lazy(() => import("./pages/KeysPairs"));
 const Conciliacoes = lazy(() => import("./pages/conciliacoes/Conciliacoes"));
 const NovaConciliacao = lazy(() => import("./pages/conciliacoes/NovaConciliacao"));
 const Resultado = lazy(() => import("./pages/resultado/Resultado"));
 const Atribuicoes = lazy(() => import("./pages/Atribuicoes"));
 const NewAtribuicao = lazy(() => import("./pages/NewAtribuicao"));
 const AtribuicaoDetails = lazy(() => import("./pages/AtribuicaoDetails"));
-const IndiceProvisorio = lazy(() => import("./pages/regras/IndiceProvisorio"));
 const Regras = lazy(() => import("./pages/regras/Regras"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const LicenseActivate = lazy(() => import("./pages/LicenseActivate"));
@@ -37,7 +34,7 @@ const MargemDasTelasAntigas = () => (
     </div>
 );
 
-/** `/configs/...` de um tipo de regra que já tem a tela nova. */
+/** `/configs/...`, onde ficavam as telas de cada tipo de regra. */
 function EnderecoAntigo({ tipo }: { tipo: Tipo }) {
     const { id } = useParams();
     const { state } = useLocation();
@@ -92,15 +89,14 @@ export const Rotas = () => (
                 <Route path="bases" element={<Bases />} />
                 <Route path="bases/new" element={<ImportarBases />} />
                 <Route path="bases/:id" element={<UmaBase />} />
-                <Route path="regras" element={<IndiceProvisorio />} />
                 {/* Uma rota só: de uma regra à outra, a lista continua na tela, onde estava. */}
-                <Route path="regras/:tipo/:id?" element={<Regras />} />
-                {TIPOS.filter((tipo) => tipo.Formulario).map((tipo) => (
+                <Route path="regras/:tipo?/:id?" element={<Regras />} />
+                {TIPOS.map((tipo) => (
                     <Route key={tipo.id} path={`configs/${tipo.antigo}/:id?`} element={<EnderecoAntigo tipo={tipo} />} />
                 ))}
+                {/* A chave de um lado e o par tinham cada um a sua tela. */}
+                <Route path="configs/keys" element={<Navigate replace to={enderecoDaRegra("chaves")} />} />
                 <Route element={<MargemDasTelasAntigas />}>
-                    <Route path="configs/keys" element={<ConfigKeys />} />
-                    <Route path="configs/key-pairs" element={<KeysPairs />} />
                     <Route path="atribuicoes" element={<Atribuicoes />} />
                     <Route path="atribuicoes/new" element={<NewAtribuicao />} />
                     <Route path="atribuicoes/:id" element={<AtribuicaoDetails />} />

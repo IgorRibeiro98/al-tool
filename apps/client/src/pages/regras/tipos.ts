@@ -1,13 +1,13 @@
 import { lazy, type FC, type LazyExoticComponent } from "react";
 import { fetchBaseSubtypes } from "@/services/baseService";
 import { fetchConfigsCancelamento, fetchConfigsConciliacao, fetchConfigsEstorno, fetchConfigsMapeamento } from "@/services/configsService";
-import { fetchKeysPairs } from "@/services/keysPairsService";
+import { buscarChaves } from "./chavesCadastradas";
 
 /** `id` nulo: a regra ainda não foi salva. `aoSalvar` recebe o id dela, também quando ele não mudou. */
 export type FormularioRegra = FC<{ id: number | null; aoSalvar: (id: number) => void; aoExcluir: () => void }>;
 
-/** O que a lista usa de cada regra. O resto do registro é do formulário do tipo. */
-export type Gravada = { id: number; nome?: string | null; name?: string; ativa?: boolean | number; created_at?: string | null };
+/** O que a lista usa de cada regra. O resto do registro é do formulário do tipo. `detalhe`: o que dizer ao lado do nome. */
+export type Gravada = { id: number; nome?: string | null; name?: string; ativa?: boolean | number; created_at?: string | null; detalhe?: string };
 
 export type Tipo = {
     id: "conciliacao" | "estorno" | "cancelamento" | "mapeamento" | "chaves" | "subtipos";
@@ -23,10 +23,9 @@ export type Tipo = {
     /** A mesma chave e os mesmos dados, uma lista de registros, em todas as telas que leem este tipo. */
     chave: string;
     buscar: () => Promise<{ data: unknown }>;
-    /** Onde ficavam as telas antigas: `/configs/...`. */
+    /** Onde ficavam as telas antigas, `/configs/...`: quem guardou o endereço chega à nova. */
     antigo: string;
-    /** Sem formulário, o tipo ainda abre na tela antiga, uma só para todos. Com ele, o endereço antigo leva ao novo. */
-    Formulario?: LazyExoticComponent<FormularioRegra>;
+    Formulario: LazyExoticComponent<FormularioRegra>;
 };
 
 /** Os tipos de regra, na ordem da lista. É só aqui que um tipo é ligado à tela dele. */
@@ -84,13 +83,14 @@ export const TIPOS: Tipo[] = [
     {
         id: "chaves",
         grupo: "Chaves",
-        nome: "par de chaves",
-        oQue: "par de chaves",
-        feminino: false,
+        nome: "chave",
+        oQue: "chave",
+        feminino: true,
         oQueFaz: "Junta as colunas que identificam a mesma nota dos dois lados.",
-        chave: "keysPairs",
-        buscar: fetchKeysPairs,
+        chave: "chaves",
+        buscar: buscarChaves,
         antigo: "key-pairs",
+        Formulario: lazy(() => import("./Chave")),
     },
     {
         id: "subtipos",
@@ -110,8 +110,7 @@ export const oTipo = (id: Tipo["id"]) => TIPOS.find((t) => t.id === id)!;
 
 /** Onde uma regra abre; `nova`, para criar uma; sem `id`, a primeira do tipo. */
 export function enderecoDaRegra(tipo: Tipo | Tipo["id"], id?: number | string): string {
-    const { id: nome, Formulario, antigo } = typeof tipo === "string" ? oTipo(tipo) : tipo;
-    return Formulario ? ["/regras", nome, id].filter((parte) => parte != null).join("/") : `/configs/${antigo}`;
+    return ["/regras", typeof tipo === "string" ? tipo : tipo.id, id].filter((parte) => parte != null).join("/");
 }
 
 /** O artigo, o pronome ou o particípio no gênero do tipo: `comGenero(tipo, "Nov")` é "Nova" ou "Novo". */

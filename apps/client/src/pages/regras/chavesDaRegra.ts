@@ -1,10 +1,13 @@
-import type { Lado } from "@/lib/bases";
+import { NOME_DO_LADO, type Lado } from "@/lib/bases";
+import { emLista } from "@/lib/periodo";
 import type { KeyRow } from "@/types/configs";
+import { oTipo } from "./tipos";
 import { naLinha, novaLinha, type Problema } from "./useFormulario";
-import { NOME_DO_LADO, type LadoDaRegra } from "./useLadoDaRegra";
+import type { LadoDaRegra } from "./useLadoDaRegra";
+import { nomeDaRegra } from "./useRegras";
 
 type ChaveDoLado = { id: number; nome?: string | null; columns: string[] };
-/** Como a lista de pares e a regra trazem: um lado é nulo se a chave dele foi excluída. */
+/** Como a lista de chaves e a regra trazem: um lado é nulo se a chave dele foi excluída. */
 export type Par = { id: number; nome?: string | null; contabil_key?: ChaveDoLado | null; fiscal_key?: ChaveDoLado | null };
 /** Uma chave da regra, como está no banco. */
 export type ChaveGravada = {
@@ -53,7 +56,7 @@ export const paraEnvio = (linhas: KeyRow[]): ChaveEnviada[] =>
         ordem: i + 1,
     }));
 
-export const nomeDoPar = ({ id, nome }: Par) => nome?.trim() || `Par ${id}`;
+export const nomeDoPar = (par: Par) => nomeDaRegra(par, oTipo("chaves"));
 
 export type Chave = {
     linha: KeyRow;
@@ -98,9 +101,15 @@ export const campoDaChave = ({ id }: KeyRow) => naLinha("chaves", id, "keys_pair
 const quantas = (n: number) => `${n} ${n === 1 ? "coluna" : "colunas"}`;
 
 /** Um par antigo com mais colunas de um lado. O motor junta as de cada lado num texto só, e eles não ficam iguais. */
-export function colunasDesiguais({ colunas: { a, b } }: Chave): string | undefined {
+export function colunasDesiguais({ colunas: { a, b } }: Pick<Chave, "colunas">): string | undefined {
     if (!a.length || !b.length || a.length === b.length) return undefined;
     return `São ${quantas(a.length)} na contábil e ${b.length} na fiscal. Assim, ela quase nunca casa.`;
+}
+
+/** "a coluna Valor", "as colunas Nota e Valor". Com um título que ainda não se sabe, não diz: o nome interno não serviria. */
+export function quaisColunas(titulos: Array<string | null>): string {
+    if (titulos.some((t) => t == null)) return "todas as colunas desta chave";
+    return `${titulos.length === 1 ? "a coluna" : "as colunas"} ${emLista(titulos as string[])}`;
 }
 
 /** `lados`: o contábil e o fiscal, nesta ordem. */
@@ -130,18 +139,11 @@ export function problemasDasChaves(chaves: Chave[], lados: LadoDaRegra[]): Probl
         return lados.flatMap(({ lado, faltam, tituloDaColuna }): Problema<CamposDasChaves>[] => {
             const fora = faltam(colunas[lado]);
             if (fora.length === 0) return [];
-            const titulos = fora.map(tituloDaColuna);
-            // Título que ainda não se sabe: o nome interno não diria nada.
-            const quais = titulos.some((t) => t == null)
-                ? "todas as colunas desta chave"
-                : titulos.length === 1
-                  ? `a coluna ${titulos[0]}`
-                  : `as colunas ${titulos.slice(0, -1).join(", ")} e ${titulos.at(-1)}`;
             return [
                 {
                     campo,
                     lado,
-                    texto: `A base ${NOME_DO_LADO[lado]} não tem ${quais}. Escolha outra chave ou outra base.`,
+                    texto: `A base ${NOME_DO_LADO[lado]} não tem ${quaisColunas(fora.map(tituloDaColuna))}. Escolha outra chave ou outra base.`,
                     jaDito: true,
                     por: [lado === "a" ? "base_contabil_id" : "base_fiscal_id"],
                 },

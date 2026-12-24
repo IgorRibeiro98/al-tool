@@ -5,9 +5,9 @@ import { Campo } from "@/components/razonete/Campo";
 import { CampoDeEscolha } from "@/components/razonete/CampoDeEscolha";
 import { ELO } from "@/components/razonete/estilo";
 import { RazoneteCabecalho, RazoneteLinha } from "@/components/razonete/Razonete";
-import type { Lado } from "@/lib/bases";
+import { NOME_DO_LADO, type Lado } from "@/lib/bases";
 import { cn } from "@/lib/utils";
-import { NOME_DO_LADO, type LadoDaRegra } from "./useLadoDaRegra";
+import type { LadoDaRegra } from "./useLadoDaRegra";
 
 /** 190px na espinha. Com o texto ampliado ela cresce até um terço: o resto é dos campos. */
 const COLUNAS = "minmax(0,1fr) min(11.875rem,33%) minmax(0,1fr)";
@@ -56,10 +56,10 @@ type Ligado<E> = { refCampo?: Ref<E>; erro?: string };
 /** O nome da linha mais o lado: "Valor, contábil". */
 const comLado = (nome: string, lado: Lado) => `${nome}, ${NOME_DO_LADO[lado]}`;
 
-type SeletorBaseProps = Ligado<HTMLButtonElement> & { nome: string; lado: LadoDaRegra; aoEscolher: (id: number) => void };
+type SeletorBaseProps = Ligado<HTMLButtonElement> & { nome: string; lado: LadoDaRegra; aoEscolher: (id: number) => void; recado?: ReactNode };
 
 /** De qual base vêm as colunas da regra. Só entram as já lidas, do lado dela. */
-export function SeletorBase({ nome, lado, aoEscolher, ...ligado }: SeletorBaseProps) {
+export function SeletorBase({ nome, lado, aoEscolher, recado, ...ligado }: SeletorBaseProps) {
     const semNenhuma = lado.opcoesDeBase?.length === 0;
     return (
         <CampoDeEscolha
@@ -74,13 +74,15 @@ export function SeletorBase({ nome, lado, aoEscolher, ...ligado }: SeletorBasePr
             desabilitado={!lado.opcoesDeBase?.length}
             falha={lado.falha}
             recado={
-                semNenhuma && (
+                semNenhuma ? (
                     <p>
                         Nenhuma base {NOME_DO_LADO[lado.lado]} foi lida ainda.{" "}
                         <Link to="/bases" className={cn(ELO, "inline-flex min-h-7 items-center")}>
                             Ir para Bases
                         </Link>
                     </p>
+                ) : (
+                    recado
                 )
             }
         />

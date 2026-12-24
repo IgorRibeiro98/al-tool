@@ -1,0 +1,633 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+    abrir,
+    campo,
+    colunas,
+    dialogo,
+    endereco,
+    enviados,
+    escolher,
+    escrever,
+    grupo,
+    montar,
+    mudarNoServidor,
+    nomesEm,
+    opcoesDe,
+    prepararServidor,
+    recusa,
+    salvar,
+    segurar,
+    semDialogo,
+    servidor,
+    situacao,
+    texto,
+    titulo,
+    voltarParaAJanela,
+    type Usuario,
+} from "./apoio.test.util";
+
+// São formulários inteiros, com muitas escolhas: com a máquina ocupada, passam dos 5 s de costume.
+vi.setConfig({ testTimeout: 20_000 });
+vi.mock("@/services/api", () => ({ API_BASE_URL: "/api", default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
+
+// ---------------------------------------------------------------- os dados
+
+const lado = (id: number, base_tipo: BaseType, nome: string, columns: string[], base_subtipo: string | null = null) => ({
+    id,
+    nome,
+    descricao: null,
+    base_tipo,
+    base_subtipo,
+    columns,
+});
+const par = (id: number, nome: string, contabil_key_id: number, fiscal_key_id: number, usos: unknown[] = []) => ({
+    id,
+    nome,
+    descricao: null,
+    contabil_key_id,
+    fiscal_key_id,
+    usos,
+});
+const USOS = [
+    { tipo: "conciliacao", id: 10, nome: "Razão 223 x Livro" },
+    { tipo: "conciliacao", id: 11, nome: "Razão 224 x Livro" },
+    { tipo: "atribuicao", id: 7, nome: "CFOP de novembro" },
+];
+const DO_RAZAO = { nota: "Nota Fiscal", documento: "Documento", valor: "Valor" };
+const DO_LIVRO = { nota: "Nota Fiscal", entrada: "Entrada", valor_contabil: "Valor Contábil" };
+
+beforeEach(() => {
+    prepararServidor();
+    const subtipos: Record<number, string> = { 1: "Razão", 2: "Razão", 3: "Balancete", 4: "Entradas", 6: "Entradas" };
+    servidor.bases = servidor.bases.map((b) => ({ ...b, subtype: subtipos[b.id] }));
+    servidor.colunas = {
+        1: colunas(DO_RAZAO),
+        2: colunas(DO_RAZAO),
+        3: colunas({ nota: "Nº da nota", montante: "Montante" }),
+        4: colunas(DO_LIVRO),
+        6: colunas(DO_LIVRO),
+    };
+    servidor.listas["/bases/subtypes"] = [
+        { id: 60, name: "Razão", bases: 2, chaves: 0 },
+        { id: 61, name: "Entradas", bases: 2, chaves: 0 },
+        { id: 62, name: "Balancete", bases: 1, chaves: 0 },
+        { id: 63, name: "Sem base", bases: 0, chaves: 0 },
+    ];
+    servidor.listas["/keys"] = [
+        lado(12, "CONTABIL", "Documento", ["documento"], "Razão"),
+        lado(511, "FISCAL", "Nota", ["nota"]),
+        lado(510, "CONTABIL", "Nota", ["nota"]),
+        lado(501, "FISCAL", "Nota e valor", ["nota", "valor_contabil"]),
+        lado(500, "CONTABIL", "Nota e valor", ["nota", "valor"]),
+    ];
+    servidor.listas["/keys-pairs"] = [par(51, "Nota", 510, 511), par(50, "Nota e valor", 500, 501, USOS)];
+});
+afterEach(() => vi.restoreAllMocks());
+
+const NOVA = "/regras/chaves/nova";
+const EM_USO = "/regras/chaves/50";
+const LIVRE = "/regras/chaves/51";
+const AVULSA = "/regras/chaves/-12";
+
+type NomeDoLado = "contábil" | "fiscal";
+const botao = (nome: string | RegExp) => screen.getByRole("button", { name: nome });
+const semBotao = (nome: string) => expect(screen.queryByRole("button", { name: nome })).not.toBeInTheDocument();
+const aberta = () => screen.getByRole("region", { name: "Regra aberta" });
+const fichas = (l: NomeDoLado) =>
+    within(screen.getByRole("list", { name: `Colunas, ${l}` }))
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+const painel = (l: NomeDoLado) => screen.getByRole("group", { name: `Escolher colunas, ${l}` });
+const caixa = (l: NomeDoLado, nome: string) => within(painel(l)).getByRole("checkbox", { name: nome });
+const marcar = async (usuario: Usuario, l: NomeDoLado, ...nomes: string[]) => {
+    for (const nome of nomes) await usuario.click(caixa(l, nome));
+};
+const mudarColunas = (usuario: Usuario, l: NomeDoLado) => usuario.click(botao(`Mudar colunas, ${l}`));
+/** As escolhidas, com a lista aberta, na ordem das linhas. */
+const escolhidas = (l: NomeDoLado) => screen.queryAllByText(new RegExp(`^\\d+ª coluna ${l}:$`)).map((e) => e.parentElement!.textContent!.replace(/^.*?: /, ""));
+const anuncio = () => document.querySelector("p[role=status].sr-only")!.textContent;
+const salvou = async (usuario: Usuario) => {
+    await usuario.click(salvar());
+    await waitFor(() => expect(situacao()).toBe("Tudo salvo"));
+};
+const pedidos = () => servidor.pedidos.filter((p) => p.metodo !== "get" && /^\/keys/.test(p.url)).map(({ metodo, url, corpo }) => [metodo, url, corpo].filter((x) => x !== undefined));
+
+// ---------------------------------------------------------------- ver
+
+it("a chave aberta é um T só: nome, descrição, para que serve e as colunas de cada lado, em ordem", async () => {
+    mudarNoServidor("/keys-pairs", 50, { descricao: "A mais segura" });
+    await abrir(EM_USO);
+    expect(titulo()).toBe("Nota e valor");
+    expect(texto("Nome")).toHaveValue("Nota e valor");
+    expect(texto("Descrição")).toHaveValue("A mais segura");
+    expect(texto("Descrição")).not.toBeRequired();
+    expect(campo("Vale para, contábil")).toHaveTextContent("Todos os subtipos");
+    expect(fichas("contábil")).toEqual(["Nota Fiscal", "Valor"]);
+    expect(fichas("fiscal")).toEqual(["Nota Fiscal", "Valor Contábil"]);
+    expect(screen.getByText("na mesma ordem dos dois lados")).toBeInTheDocument();
+    expect(situacao()).toBe("Tudo salvo");
+});
+
+it("em uso: diz onde, com o caminho de cada uma, e não oferece excluir", async () => {
+    await abrir(EM_USO);
+    expect(screen.getByText("Usada em 2 regras de conciliação e 1 atribuição. Mudanças valem a partir da próxima.")).toBeInTheDocument();
+    const onde = screen.getByRole("region", { name: "Onde é usada" });
+    expect(within(onde).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+        ["Razão 223 x Livro", "/regras/conciliacao/10"],
+        ["Razão 224 x Livro", "/regras/conciliacao/11"],
+        ["CFOP de novembro", "/atribuicoes/7"],
+    ]);
+    expect(onde).toHaveTextContent("Enquanto estiver em uso, ela não pode ser excluída.");
+    semBotao("Excluir");
+});
+
+// ---------------------------------------------------------------- criar
+
+const preencherNova = async (usuario: Usuario) => {
+    await escrever(usuario, "Nome", "Documento e nota");
+    await marcar(usuario, "contábil", "Documento", "Nota Fiscal");
+    await marcar(usuario, "fiscal", "Entrada", "Nota Fiscal");
+};
+const CRIACAO = [
+    ["post", "/keys", { nome: "Documento e nota", descricao: null, base_tipo: "CONTABIL", base_subtipo: null, columns: ["documento", "nota"] }],
+    ["post", "/keys", { nome: "Documento e nota", descricao: null, base_tipo: "FISCAL", base_subtipo: null, columns: ["entrada", "nota"] }],
+];
+
+it("chave nova cria a contábil, a fiscal e o par, nesta ordem, com um clique duplo criando uma só", async () => {
+    // A contábil mais nova é o balancete: a coluna Documento está no razão.
+    const { usuario } = await abrir(NOVA);
+    expect(titulo()).toBe("Nova chave");
+    await escolher(usuario, "Vale para, contábil", "Razão");
+    await waitFor(() => expect(caixa("contábil", "Documento")).toBeInTheDocument());
+    await preencherNova(usuario);
+    expect(escolhidas("contábil")).toEqual(["Documento", "Nota Fiscal"]);
+    const soltar = segurar(({ metodo }) => metodo === "post");
+    await usuario.dblClick(salvar());
+    await soltar();
+    await waitFor(() => expect(situacao()).toBe("Tudo salvo"));
+    const [contabil, fiscal, ligacao] = pedidos();
+    expect(contabil).toEqual(["post", "/keys", { ...(CRIACAO[0][2] as object), base_subtipo: "Razão" }]);
+    expect(fiscal).toEqual(CRIACAO[1]);
+    expect(ligacao).toEqual(["post", "/keys-pairs", { nome: "Documento e nota", descricao: null, contabil_key_id: 105, fiscal_key_id: 106 }]);
+    expect(pedidos()).toHaveLength(3);
+    expect(endereco()).toBe("/regras/chaves/102");
+    expect(nomesEm("Chaves")).toEqual(["Documento, falta o lado fiscal", "Documento e nota", "Nota", "Nota e valor"]);
+    // Salva, ela volta a ser a conta em T.
+    expect(fichas("contábil")).toEqual(["Documento", "Nota Fiscal"]);
+});
+
+const recusar = (quais: (metodo: string, url: string) => boolean) => {
+    servidor.antes = ({ metodo, url }) => {
+        if (quais(metodo, url)) throw recusa(500, "banco ocupado");
+    };
+};
+
+it("se o par não é criado, as duas chaves são apagadas, e tentar de novo cria tudo", async () => {
+    servidor.bases = servidor.bases.filter((b) => b.id !== 3);
+    const { usuario } = await abrir(NOVA);
+    await preencherNova(usuario);
+    recusar((metodo, url) => metodo === "post" && url === "/keys-pairs");
+    await usuario.click(salvar());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível salvar: banco ocupado");
+    expect(pedidos().slice(3)).toEqual([
+        ["delete", "/keys/106"],
+        ["delete", "/keys/105"],
+    ]);
+    expect(endereco()).toBe(NOVA);
+    expect(escolhidas("contábil")).toEqual(["Documento", "Nota Fiscal"]);
+    await waitFor(() => expect(nomesEm("Chaves")).toHaveLength(3));
+    servidor.antes = () => undefined;
+    await salvou(usuario);
+    expect(nomesEm("Chaves")).toHaveLength(4);
+});
+
+it("se nem apagar dá certo, a tela diz o que sobrou, e a sobra aparece na lista", async () => {
+    servidor.bases = servidor.bases.filter((b) => b.id !== 3);
+    const { usuario } = await abrir(NOVA);
+    await preencherNova(usuario);
+    recusar((metodo, url) => (metodo === "post" && url === "/keys-pairs") || url === "/keys/105");
+    await usuario.click(salvar());
+    expect(await screen.findByRole("alert")).toHaveTextContent("O lado contábil ficou na lista");
+    await waitFor(() => expect(nomesEm("Chaves")).toContain("Documento e nota, falta o lado fiscal"));
+});
+
+it("faltando o nome e as colunas, cada um diz o que falta, e o foco vai ao primeiro", async () => {
+    const { usuario } = await abrir(NOVA);
+    await usuario.click(salvar());
+    expect(texto("Nome")).toHaveFocus();
+    expect(texto("Nome")).toHaveAccessibleDescription("Dê um nome à chave.");
+    expect(painel("contábil")).toHaveAccessibleDescription("Escolha as colunas.");
+    await escrever(usuario, "Nome", "Nota");
+    await usuario.click(salvar());
+    expect(painel("contábil")).toHaveFocus();
+    expect(pedidos()).toEqual([]);
+});
+
+it("lados com quantidades diferentes de colunas não salvam", async () => {
+    const { usuario } = await abrir(LIVRE);
+    await mudarColunas(usuario, "fiscal");
+    await marcar(usuario, "fiscal", "Entrada");
+    expect(screen.getByText("Falta a 2ª coluna")).toBeInTheDocument();
+    await usuario.click(salvar());
+    expect(screen.getByText(/^Os dois lados precisam do mesmo número de colunas/)).toHaveTextContent("Há 1 na contábil e 2 na fiscal.");
+    expect(pedidos()).toEqual([]);
+    await mudarColunas(usuario, "contábil");
+    await marcar(usuario, "contábil", "Nº da nota");
+    await marcar(usuario, "contábil", "Montante", "Nº da nota");
+    await salvou(usuario);
+});
+
+// ---------------------------------------------------------------- escolher e ordenar
+
+it("mover pelo teclado troca a ordem, leva o foco e diz o lugar novo", async () => {
+    const { usuario } = await abrir(EM_USO);
+    await mudarColunas(usuario, "fiscal");
+    expect(painel("fiscal")).toHaveFocus();
+    expect(caixa("fiscal", "Valor Contábil")).toBeChecked();
+    expect(caixa("fiscal", "Valor Contábil")).toHaveAccessibleDescription("2ª");
+    // O outro lado continua à vista, na linha da que se compara com ela.
+    expect(escolhidas("contábil")).toEqual(["Nota Fiscal", "Valor"]);
+    semBotao("Descer a 1ª coluna contábil");
+
+    botao("Subir a 2ª coluna fiscal").focus();
+    await usuario.keyboard("{Enter}");
+    expect(escolhidas("fiscal")).toEqual(["Valor Contábil", "Nota Fiscal"]);
+    expect(anuncio()).toBe("Valor Contábil agora é a 1ª coluna fiscal");
+    expect(botao("Descer a 1ª coluna fiscal")).toHaveFocus();
+    await salvou(usuario);
+    expect(pedidos()).toEqual([["put", "/keys/501", { columns: ["valor_contabil", "nota"] }]]);
+});
+
+it("marcar põe no fim, desmarcar tira, e os dois são ditos", async () => {
+    const { usuario } = await abrir(LIVRE);
+    await mudarColunas(usuario, "fiscal");
+    await marcar(usuario, "fiscal", "Entrada");
+    expect(anuncio()).toBe("Entrada é a 2ª coluna fiscal");
+    await marcar(usuario, "fiscal", "Nota Fiscal");
+    expect(anuncio()).toBe("Nota Fiscal saiu das colunas fiscais. Ficou 1.");
+    expect(escolhidas("fiscal")).toEqual(["Entrada"]);
+    await usuario.click(botao("Remover a 1ª coluna fiscal"));
+    expect(anuncio()).toBe("Entrada saiu das colunas fiscais. Não ficou nenhuma.");
+    expect(painel("fiscal")).toHaveFocus();
+    await usuario.click(botao("Pronto, fiscal"));
+    expect(botao("Escolher colunas, fiscal")).toHaveFocus();
+    expect(screen.getByText("Nenhuma coluna escolhida")).toBeInTheDocument();
+});
+
+it("com muitas colunas há busca, uma parada só do Tab, e Enter na busca não salva", async () => {
+    servidor.colunas[6] = colunas({ ...DO_LIVRO, ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`c${i}`, `Série ${i}`])) });
+    const { usuario } = await abrir(LIVRE);
+    await mudarColunas(usuario, "fiscal");
+    const caixas = () => [...painel("fiscal").querySelectorAll<HTMLElement>("[role=checkbox]")];
+    expect(caixas()).toHaveLength(43);
+    expect(caixas().filter((c) => c.tabIndex === 0)).toHaveLength(1);
+    await usuario.type(within(painel("fiscal")).getByRole("searchbox"), "serie 39{Enter}");
+    expect(caixas().map((c) => c.getAttribute("aria-label"))).toEqual(["Série 39"]);
+    expect(pedidos()).toEqual([]);
+    fireEvent.click(caixas()[0]);
+    // Fora da busca, a escolhida continua à vista, na linha dela.
+    expect(escolhidas("fiscal")).toEqual(["Nota Fiscal", "Série 39"]);
+    await usuario.type(within(painel("fiscal")).getByRole("searchbox"), "x");
+    expect(within(painel("fiscal")).getByRole("status")).toHaveTextContent("Nenhuma coluna com “serie 39x” no nome.");
+});
+
+// ---------------------------------------------------------------- de que base vêm as colunas
+
+it("propõe a base mais nova do lado que tem as colunas da chave, diz qual é, e deixa trocar", async () => {
+    const { usuario } = await abrir(EM_USO);
+    await mudarColunas(usuario, "contábil");
+    // O balancete é mais novo, mas não tem Valor.
+    expect(campo("Base das colunas, contábil")).toHaveTextContent("Razão 223, 11/2025");
+    expect(await opcoesDe(usuario, "Base das colunas, contábil")).toEqual(["Balancete, 12/2025", "Razão 223, 11/2025", "Razão 223, 10/2025"]);
+    await escolher(usuario, "Base das colunas, contábil", "Balancete, 12/2025");
+    await waitFor(() => expect(painel("contábil")).toHaveAccessibleDescription(/^A base Balancete, 12\/2025 não tem a coluna Valor\./));
+    // Ela não some, e trocar de base não é uma mudança na chave.
+    expect(escolhidas("contábil")).toEqual(["Nº da nota", "Valor"]);
+    expect(situacao()).toBe("Tudo salvo");
+});
+
+it("com subtipo, só as bases dele; sem nenhuma dele, oferece as do lado e diz", async () => {
+    const { usuario } = await abrir(LIVRE);
+    await mudarColunas(usuario, "contábil");
+    expect(campo("Base das colunas, contábil")).toHaveTextContent("Balancete, 12/2025");
+    await escolher(usuario, "Vale para, contábil", "Razão");
+    await waitFor(() => expect(campo("Base das colunas, contábil")).toHaveTextContent("Razão 223, 11/2025"));
+    expect(await opcoesDe(usuario, "Base das colunas, contábil")).toHaveLength(2);
+    await escolher(usuario, "Vale para, contábil", "Sem base");
+    expect(await screen.findByText("Nenhuma base contábil do subtipo Sem base foi lida. Estas são de outros.")).toBeInTheDocument();
+    expect(await opcoesDe(usuario, "Base das colunas, contábil")).toHaveLength(3);
+    await escolher(usuario, "Vale para, contábil", "Todos os subtipos");
+    expect(situacao()).toBe("Tudo salvo");
+});
+
+it("trocar para Todos os subtipos grava nulo", async () => {
+    mudarNoServidor("/keys", 510, { base_subtipo: "Razão" });
+    const { usuario } = await abrir(LIVRE);
+    expect(campo("Vale para, contábil")).toHaveTextContent("Razão");
+    await escolher(usuario, "Vale para, contábil", "Todos os subtipos");
+    await salvou(usuario);
+    expect(pedidos()).toEqual([["put", "/keys/510", { base_subtipo: null }]]);
+});
+
+it("subtipo excluído continua na chave, e a tela diz", async () => {
+    mudarNoServidor("/keys", 510, { base_subtipo: "Antigo" });
+    await abrir(LIVRE);
+    expect(campo("Vale para, contábil")).toHaveTextContent("Antigo");
+    expect(campo("Vale para, contábil")).toHaveAccessibleDescription(/foi excluído/);
+});
+
+it("sem base do lado, mostra o que está gravado e leva a importar uma", async () => {
+    servidor.bases = servidor.bases.filter((b) => b.tipo === "FISCAL");
+    const { usuario } = await abrir(LIVRE);
+    expect(fichas("contábil")).toEqual(["nota"]);
+    await mudarColunas(usuario, "contábil");
+    expect(painel("contábil")).toHaveTextContent("Nenhuma base contábil foi lida ainda.");
+    expect(within(painel("contábil")).getByRole("link", { name: "Importar base contábil" })).toHaveAttribute("href", "/bases/new?lado=CONTABIL");
+});
+
+it("enquanto as colunas não chegam, diz isso", async () => {
+    const soltar = segurar(({ url }) => url === "/bases/6/columns");
+    montar(LIVRE);
+    await screen.findByRole("button", { name: "Salvar" }, { timeout: 5_000 });
+    expect(await screen.findByText("Carregando", { selector: "section[aria-label='Regra aberta'] p" })).toBeInTheDocument();
+    await soltar();
+    await waitFor(() => expect(fichas("fiscal")).toEqual(["Nota Fiscal"]));
+});
+
+// ---------------------------------------------------------------- a chave de lado dividida
+
+const dividir = () => {
+    servidor.listas["/keys"].push(lado(521, "FISCAL", "Entrada", ["entrada"]));
+    servidor.listas["/keys-pairs"].push(par(52, "Por entrada", 510, 521, [USOS[0], USOS[2]]));
+};
+
+it("mudar a chave que Nota também usa pede confirmação, citando Nota", async () => {
+    dividir();
+    const { usuario } = await abrir("/regras/chaves/52");
+    expect(screen.getByText("O lado contábil também é de Nota.")).toBeInTheDocument();
+    await mudarColunas(usuario, "contábil");
+    await marcar(usuario, "contábil", "Montante", "Nº da nota");
+    await usuario.click(salvar());
+    expect(dialogo()).toHaveAccessibleName("Mudar também Nota?");
+    expect(dialogo()).toHaveTextContent("1 regra de conciliação e 1 atribuição");
+    await usuario.click(within(dialogo()).getByRole("button", { name: "Cancelar" }));
+    semDialogo();
+    expect(pedidos()).toEqual([]);
+    expect(situacao()).toBe("Mudanças não salvas");
+
+    await usuario.click(salvar());
+    await usuario.click(within(dialogo()).getByRole("button", { name: "Mudar todas" }));
+    await waitFor(() => expect(situacao()).toBe("Tudo salvo"));
+    expect(pedidos()).toEqual([["put", "/keys/510", { columns: ["montante"] }]]);
+});
+
+it("mudar só o nome, a descrição ou o lado que é só dela não pergunta nada", async () => {
+    dividir();
+    const { usuario } = await abrir("/regras/chaves/52");
+    await escrever(usuario, "Nome", "Entrada");
+    await escrever(usuario, "Descrição", "Para o livro");
+    await mudarColunas(usuario, "fiscal");
+    await marcar(usuario, "fiscal", "Valor Contábil", "Entrada");
+    await salvou(usuario);
+    semDialogo();
+    expect(pedidos()).toEqual([
+        ["put", "/keys/521", { columns: ["valor_contabil"] }],
+        ["put", "/keys-pairs/52", { nome: "Entrada", descricao: "Para o livro" }],
+    ]);
+});
+
+const SEPARADA = { id: 14, nome: "Regra antiga", keys: [{ keys_pair_id: null, contabil_key_id: 510, fiscal_key_id: 501 }] };
+
+it("a regra que cita um lado sozinho também é dita, ao mudar e ao excluir", async () => {
+    servidor.listas["/configs/conciliacao"].push(SEPARADA);
+    const { usuario } = await abrir(LIVRE);
+    const onde = screen.getByRole("region", { name: "Onde é usada" });
+    expect(onde).toHaveTextContent("Regra antiga, só o lado contábil");
+    expect(screen.getByText("Só um dos lados é usado, em 1 regra de conciliação. Mudanças valem a partir da próxima.")).toBeInTheDocument();
+    await escolher(usuario, "Vale para, contábil", "Razão");
+    await usuario.click(salvar());
+    expect(dialogo()).toHaveAccessibleName("Mudar também a regra Regra antiga?");
+    await usuario.click(within(dialogo()).getByRole("button", { name: "Cancelar" }));
+    await usuario.click(botao("Excluir"));
+    expect(dialogo()).toHaveTextContent("O lado contábil fica, porque a regra Regra antiga o usa. As colunas do lado fiscal vão junto.");
+});
+
+// ---------------------------------------------------------------- salvar em partes, e outra janela
+
+it("se o segundo pedido falha, diz o que foi salvo e o que não foi, e tentar de novo manda só o resto", async () => {
+    const { usuario } = await abrir(LIVRE);
+    await escolher(usuario, "Vale para, contábil", "Razão");
+    await escolher(usuario, "Vale para, fiscal", "Entradas");
+    recusar((metodo, url) => metodo === "put" && url === "/keys/511");
+    await usuario.click(salvar());
+    expect(await screen.findByRole("alert")).toHaveTextContent("O lado contábil já foi salvo. Falta salvar o lado fiscal: banco ocupado");
+    expect(situacao()).toBe("Mudanças não salvas");
+    expect(screen.queryByText(/em outra janela/)).not.toBeInTheDocument();
+    servidor.antes = () => undefined;
+    servidor.pedidos.length = 0;
+    await salvou(usuario);
+    expect(pedidos()).toEqual([["put", "/keys/511", { base_subtipo: "Entradas" }]]);
+});
+
+it("um lado mudado em outra janela é dito antes de salvar por cima", async () => {
+    const { usuario } = await abrir(LIVRE);
+    await escrever(usuario, "Nome", "Minha nota");
+    mudarNoServidor("/keys", 511, { columns: ["entrada"] });
+    await usuario.click(salvar());
+    expect(await screen.findByText(/^Esta chave foi mudada em outra janela/)).toBeInTheDocument();
+    expect(pedidos()).toEqual([]);
+    await usuario.click(botao("Descartar minhas mudanças"));
+    expect(fichas("fiscal")).toEqual(["Entrada"]);
+});
+
+it("excluída em outra janela: salvar cria outra inteira, com os dois lados", async () => {
+    const { usuario } = await abrir(LIVRE);
+    await escrever(usuario, "Nome", "Minha nota");
+    servidor.listas["/keys-pairs"] = servidor.listas["/keys-pairs"].filter((p) => p.id !== 51);
+    servidor.listas["/keys"] = servidor.listas["/keys"].filter((k) => k.id < 510);
+    await usuario.click(salvar());
+    expect(await screen.findByText(/^Esta chave foi excluída em outra janela/)).toBeInTheDocument();
+    await salvou(usuario);
+    expect(pedidos().map(([metodo, url]) => `${metodo} ${url}`)).toEqual(["post /keys", "post /keys", "post /keys-pairs"]);
+});
+
+// ---------------------------------------------------------------- a avulsa
+
+it("a avulsa aparece na lista com o lado que falta, e abre em endereço que nenhum par usa", async () => {
+    servidor.listas["/keys"].push(lado(50, "FISCAL", "Entrada", ["entrada"]));
+    const daChave = (nome: RegExp) => within(grupo("Chaves")).getByRole("link", { name: nome });
+    const { usuario } = await abrir(EM_USO);
+    expect(nomesEm("Chaves")).toEqual(["Documento, falta o lado fiscal", "Entrada, falta o lado contábil", "Nota", "Nota e valor"]);
+    await usuario.click(daChave(/^Entrada/));
+    expect(endereco()).toBe("/regras/chaves/-50");
+    expect(titulo()).toBe("Entrada");
+    expect(fichas("fiscal")).toEqual(["Entrada"]);
+    expect(within(grupo("Chaves")).getAllByRole("link", { current: "page" })).toEqual([daChave(/^Entrada/)]);
+});
+
+it("Completar cria o outro lado e o par, e não mexe na chave que já existia", async () => {
+    const { usuario } = await abrir(AVULSA);
+    expect(aberta()).toHaveTextContent("Falta o lado fiscal.");
+    await usuario.click(botao("Completar o lado fiscal"));
+    expect(painel("fiscal")).toHaveFocus();
+    await usuario.click(salvar());
+    expect(painel("fiscal")).toHaveAccessibleDescription("Escolha as colunas.");
+    await escolher(usuario, "Vale para, fiscal", "Entradas");
+    await marcar(usuario, "fiscal", "Entrada");
+    await salvou(usuario);
+    expect(pedidos()).toEqual([
+        ["post", "/keys", { nome: "Documento", descricao: null, base_tipo: "FISCAL", base_subtipo: "Entradas", columns: ["entrada"] }],
+        ["post", "/keys-pairs", { nome: "Documento", descricao: null, contabil_key_id: 12, fiscal_key_id: 105 }],
+    ]);
+    expect(endereco()).toBe("/regras/chaves/102");
+    expect(nomesEm("Chaves")).toEqual(["Documento", "Nota", "Nota e valor"]);
+});
+
+it("a avulsa também muda sem ser completada, e dá para desistir de completar", async () => {
+    const { usuario } = await abrir(AVULSA);
+    await usuario.click(botao("Completar o lado fiscal"));
+    await marcar(usuario, "fiscal", "Entrada");
+    await usuario.click(botao("Deixar sem o lado fiscal"));
+    expect(situacao()).toBe("Tudo salvo");
+    expect(botao("Completar o lado fiscal")).toHaveFocus();
+    await escrever(usuario, "Nome", "Documento do razão");
+    await salvou(usuario);
+    expect(pedidos()).toEqual([["put", "/keys/12", { nome: "Documento do razão" }]]);
+    expect(endereco()).toBe(AVULSA);
+});
+
+it("a avulsa que ninguém usa se exclui sozinha", async () => {
+    const { usuario } = await abrir(AVULSA);
+    await usuario.click(botao("Excluir"));
+    expect(dialogo()).toHaveTextContent("Nenhuma regra usa esta chave.");
+    await usuario.click(botao("Excluir chave"));
+    await waitFor(() => expect(pedidos()).toEqual([["delete", "/keys/12"]]));
+    await waitFor(() => expect(nomesEm("Chaves")).toEqual(["Nota", "Nota e valor"]));
+});
+
+it("a avulsa que uma regra antiga usa diz qual, e não se exclui", async () => {
+    servidor.listas["/configs/conciliacao"].push({ ...SEPARADA, keys: [{ keys_pair_id: null, contabil_key_id: 12, fiscal_key_id: 501 }] });
+    await abrir(AVULSA);
+    expect(screen.getByText("Usada em 1 regra de conciliação. Mudanças valem a partir da próxima.")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Onde é usada" })).getByRole("link", { name: "Regra antiga" })).toHaveAttribute("href", "/regras/conciliacao/14");
+    semBotao("Excluir");
+});
+
+it("se outra janela já a completou, salvar não cria um segundo par: diz qual ela é", async () => {
+    const { usuario } = await abrir(AVULSA);
+    await usuario.click(botao("Completar o lado fiscal"));
+    await marcar(usuario, "fiscal", "Entrada");
+    servidor.listas["/keys-pairs"].push(par(53, "Completada lá", 12, 511));
+    await usuario.click(salvar());
+    const recado = await screen.findByText(/^Esta chave já foi completada em outra janela/);
+    expect(within(recado).getByRole("link", { name: "Completada lá" })).toHaveAttribute("href", "/regras/chaves/53");
+    expect(pedidos()).toEqual([]);
+});
+
+// ---------------------------------------------------------------- excluir
+
+it("excluir diz que os dois lados vão junto, e recarrega", async () => {
+    const { usuario } = await abrir(LIVRE);
+    expect(screen.getByText("Ainda não é usada em nenhuma regra nem atribuição.")).toBeInTheDocument();
+    await usuario.click(botao("Excluir"));
+    expect(dialogo()).toHaveAccessibleName("Excluir Nota?");
+    expect(dialogo()).toHaveTextContent("As colunas dos dois lados vão junto.");
+    await usuario.click(botao("Excluir chave"));
+    await waitFor(() => expect(nomesEm("Chaves")).toEqual(["Documento, falta o lado fiscal", "Nota e valor"]));
+    expect(pedidos()).toEqual([["delete", "/keys-pairs/51"]]);
+});
+
+it("o lado que outra chave usa fica, e o diálogo diz de quem ele é", async () => {
+    dividir();
+    const { usuario } = await abrir(LIVRE);
+    await usuario.click(botao("Excluir"));
+    expect(dialogo()).toHaveTextContent("O lado contábil fica, porque também é de Por entrada. As colunas do lado fiscal vão junto.");
+});
+
+it("se alguém passou a usá-la, o app recusa, o diálogo diz por quê, e Excluir sai da tela", async () => {
+    const { usuario } = await abrir(LIVRE);
+    await usuario.click(botao("Excluir"));
+    mudarNoServidor("/keys-pairs", 51, { usos: [USOS[0]] });
+    servidor.antes = ({ metodo }) => {
+        if (metodo === "delete") throw recusa(409, 'Não dá para excluir: em uso por configuração "Razão 223 x Livro".');
+    };
+    await usuario.click(botao("Excluir chave"));
+    expect(await within(dialogo()).findByRole("alert")).toHaveTextContent("Razão 223 x Livro");
+    await usuario.click(within(dialogo()).getByRole("button", { name: "Manter" }));
+    await waitFor(() => semBotao("Excluir"));
+    expect(screen.getByRole("region", { name: "Onde é usada" })).toHaveTextContent("Razão 223 x Livro");
+});
+
+// ---------------------------------------------------------------- dados antigos
+
+it("chave antiga com números diferentes abre, diz isso, e muda de nome", async () => {
+    mudarNoServidor("/keys", 511, { columns: ["nota", "entrada"] });
+    const { usuario } = await abrir(LIVRE);
+    expect(screen.getByText(/São 1 coluna na contábil e 2 na fiscal/)).toBeInTheDocument();
+    await escrever(usuario, "Nome", "Nota antiga");
+    await salvou(usuario);
+    expect(pedidos()).toEqual([["put", "/keys-pairs/51", { nome: "Nota antiga" }]]);
+});
+
+it("chave que perdeu um lado abre com ele vazio, muda de nome e pode ser completada", async () => {
+    servidor.listas["/keys"] = servidor.listas["/keys"].filter((k) => k.id !== 511);
+    const { usuario } = await abrir(LIVRE);
+    expect(nomesEm("Chaves")).toContain("Nota, falta o lado fiscal");
+    await escrever(usuario, "Nome", "Nota antiga");
+    await salvou(usuario);
+    await usuario.click(botao("Completar o lado fiscal"));
+    await marcar(usuario, "fiscal", "Nota Fiscal");
+    await salvou(usuario);
+    expect(pedidos()).toEqual([
+        ["put", "/keys-pairs/51", { nome: "Nota antiga" }],
+        ["post", "/keys", expect.objectContaining({ base_tipo: "FISCAL", columns: ["nota"] })],
+        ["put", "/keys-pairs/51", { fiscal_key_id: 104 }],
+    ]);
+    expect(nomesEm("Chaves")).toContain("Nota antiga");
+});
+
+it("chave cadastrada no lado errado diz isso", async () => {
+    mudarNoServidor("/keys", 510, { base_tipo: "FISCAL" });
+    await abrir(LIVRE);
+    expect(aberta()).toHaveTextContent("Este lado aponta para uma chave fiscal.");
+});
+
+it("duas de mesmo nome são aceitas, como no app, e a lista diz quando cada uma foi criada", async () => {
+    mudarNoServidor("/keys-pairs", 50, { created_at: "2025-11-03 10:00:00" });
+    mudarNoServidor("/keys-pairs", 51, { created_at: "2025-12-04 10:00:00" });
+    const { usuario } = await abrir(LIVRE);
+    await escrever(usuario, "Nome", "Nota e valor");
+    await salvou(usuario);
+    expect(nomesEm("Chaves").slice(1)).toEqual(["Nota e valor, criada em 03/11/2025", "Nota e valor, criada em 04/12/2025"]);
+});
+
+// ---------------------------------------------------------------- o caminho de volta
+
+it("criada a partir de uma regra, a chave está lá para escolher ao voltar", async () => {
+    servidor.listas["/keys-pairs"] = [];
+    servidor.listas["/keys"] = [];
+    servidor.bases = servidor.bases.filter((b) => b.id !== 3);
+    const { usuario } = await abrir("/regras/conciliacao/nova");
+    await usuario.click(within(aberta()).getByRole("link", { name: "Criar chave" }));
+    expect(endereco()).toBe(NOVA);
+    await screen.findByRole("heading", { level: 1, name: "Nova chave" });
+    await waitFor(() => expect(caixa("contábil", "Documento")).toBeInTheDocument());
+    await waitFor(() => expect(caixa("fiscal", "Entrada")).toBeInTheDocument());
+    await preencherNova(usuario);
+    await salvou(usuario);
+    const listasPedidas = () => servidor.pedidos.filter((p) => p.url === "/keys-pairs" && p.metodo === "get").length;
+    await waitFor(() => expect(listasPedidas()).toBeGreaterThan(1));
+    await act(async () => {});
+    await usuario.click(botao("Voltar para a regra"));
+    expect(endereco()).toBe("/regras/conciliacao/nova");
+    await usuario.click(await screen.findByRole("combobox", { name: "1ª chave" }));
+    expect(await screen.findByRole("option", { name: "Documento e nota" })).toBeInTheDocument();
+});
+
+it("se as chaves mudam na lista, a tela aberta sem mudanças acompanha", async () => {
+    const { cache } = await abrir(LIVRE);
+    mudarNoServidor("/keys", 511, { columns: ["entrada"] });
+    await voltarParaAJanela(cache);
+    await waitFor(() => expect(fichas("fiscal")).toEqual(["Entrada"]));
+});

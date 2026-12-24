@@ -1,4 +1,6 @@
 import { inteiro } from "@/lib/formato";
+import { emLista } from "@/lib/periodo";
+import type { Uso } from "./chavesCadastradas";
 import { comGenero, esteTipo, type Tipo } from "./tipos";
 
 const contar = (n: number, um: string, varios: string) => `${inteiro(n)} ${n === 1 ? um : varios}`;
@@ -42,3 +44,20 @@ export function aoExcluirSubtipo(subtipo: BaseSubtype): string {
     const uma = subtipo.bases + subtipo.chaves === 1;
     return `${quem.join(" e ")} ${uma ? "usa este subtipo e continua" : "usam este subtipo e continuam"} com esse nome.`;
 }
+
+/** "2 regras de conciliação e 1 atribuição" */
+export function quantosUsam(usos: Uso[]): string {
+    const regras = usos.filter((u) => u.tipo === "conciliacao").length;
+    const atribuicoes = usos.length - regras;
+    return emLista([regras > 0 && contar(regras, "regra de conciliação", "regras de conciliação"), atribuicoes > 0 && contar(atribuicoes, "atribuição", "atribuições")].filter(Boolean) as string[]);
+}
+
+/** `sozinho`: as regras que citam só um dos lados. */
+export function ondeSeUsaAChave(usos: Uso[], sozinho: Uso[]): string {
+    if (usos.length === 0 && sozinho.length === 0) return "Ainda não é usada em nenhuma regra nem atribuição.";
+    return `${usos.length > 0 ? `Usada em ${quantosUsam(usos)}` : `Só um dos lados é usado, em ${quantosUsam(sozinho)}`}. Mudanças valem a partir da próxima.`;
+}
+
+const CABEM = 3;
+/** "Nota, Nota e valor e mais 4": numa frase, nomes demais ninguém lê. */
+export const algunsNomes = (nomes: string[]) => emLista(nomes.length > CABEM + 1 ? [...nomes.slice(0, CABEM), `mais ${inteiro(nomes.length - CABEM)}`] : nomes);

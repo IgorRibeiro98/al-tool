@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
 
@@ -24,23 +24,16 @@ it("o app abre em Conciliações, e o endereço antigo leva para lá", async () 
     expect(window.location.pathname).toBe("/");
 });
 
-it("Regras lista as 7 telas de hoje, e todas abrem", async () => {
+it("sem nada cadastrado, Regras convida a criar a primeira, e cada tipo abre pela lista", async () => {
     abrir("/regras");
-    const lista = await screen.findByRole("list", { name: "Regras" });
-    const links = within(lista).getAllByRole("link");
-    expect(links.map((a) => a.textContent)).toEqual([
-        "Regras de conciliação",
-        "Estorno",
-        "Cancelamento",
-        "Mapeamento",
-        "Chaves",
-        "Pares de chaves",
-        "Subtipos",
-    ]);
-    for (const endereco of links.map((a) => a.getAttribute("href")!)) {
+    expect(await screen.findByRole("heading", { level: 1, name: "Ainda não há regra de conciliação" })).toBeInTheDocument();
+    const lista = screen.getByRole("navigation", { name: "Regras" });
+    const enderecos = within(lista).getAllByRole("link").map((a) => a.getAttribute("href")!);
+    expect(enderecos).toHaveLength(6);
+    for (const endereco of enderecos) {
         cleanup();
         abrir(endereco);
-        await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).not.toHaveTextContent("404"));
+        expect(await screen.findByRole("heading", { level: 1, name: /^Nov[ao] / })).toBeInTheDocument();
         expect(screen.getByRole("link", { name: "Regras", current: "page" })).toBeInTheDocument();
     }
 }, 20_000);

@@ -8,6 +8,8 @@ export type CampoProps = {
     rotuloNaEspinha?: boolean;
     valor: string;
     aoMudar: (texto: string) => void;
+    /** Dá para deixar vazio. Diga isso na `dica`. */
+    opcional?: boolean;
     /** Ao lado do rótulo, o formato que se espera. */
     dica?: string;
     exemplo?: string;
@@ -25,7 +27,7 @@ export type CampoProps = {
  * Rótulo, campo e, embaixo, o que há a dizer. São dois elementos soltos: num `flex-wrap` com vários campos, as frases
  * ficam depois de todos, com a largura inteira, e não espremidas sob um campo estreito.
  */
-export function Campo({ rotulo, rotuloNaEspinha, valor, aoMudar, dica, exemplo, recado, erro, explicadoPor, aoSair, refCampo, className }: CampoProps) {
+export function Campo({ rotulo, rotuloNaEspinha, valor, aoMudar, opcional, dica, exemplo, recado, erro, explicadoPor, aoSair, refCampo, className }: CampoProps) {
     const id = useId();
     const explicado = [dica && `${id}-dica`, recado && `${id}-recado`, erro && `${id}-erro`, explicadoPor].filter(Boolean).join(" ");
     return (
@@ -49,7 +51,7 @@ export function Campo({ rotulo, rotuloNaEspinha, valor, aoMudar, dica, exemplo, 
                     aria-label={rotuloNaEspinha ? rotulo : undefined}
                     className={cn("h-9 aria-[invalid=true]:border-marca-erro", !rotuloNaEspinha && "mt-1.5")}
                     autoComplete="off"
-                    required
+                    required={!opcional}
                     placeholder={exemplo}
                     aria-invalid={erro ? true : undefined}
                     aria-describedby={explicado || undefined}

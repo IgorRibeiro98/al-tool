@@ -1,13 +1,10 @@
 import { useState } from "react";
 import { useBasesQuery, useColunasDasBases } from "@/hooks/useBases";
 import { explicarFalha } from "@/hooks/useNotas";
-import { basesParaEscolher, falhaDaLeitura, ladoDaBase, lendo, rotuloDaBase, TIPO_DO_LADO, type Lado } from "@/lib/bases";
+import { basesParaEscolher, falhaDaLeitura, ladoDaBase, lendo, NOME_DO_LADO, rotuloDaBase, TIPO_DO_LADO, type Lado } from "@/lib/bases";
 import { letraDaColuna } from "@/lib/colunaDaPlanilha";
 import { deste, esteTipo, oArtigo, type Tipo } from "./tipos";
 import type { Campos, NomeDoCampo, Onde, Problema } from "./useFormulario";
-
-/** Como o lado aparece no nome dos campos e nas frases. */
-export const NOME_DO_LADO = { a: "contábil", b: "fiscal" } as const satisfies Record<Lado, string>;
 
 type Opcao = { valor: string; texto: string };
 
@@ -39,8 +36,13 @@ function oQueHaComABase(base: Base | undefined, lado: Lado, tipo: Tipo): string 
 /** O app cria estas a partir de outra coluna, e só na hora de conciliar: a base ainda pode não ter. */
 const DERIVADA = /^(?:abs_|inverter_a_|inverter_)/;
 
-/** Um lado da regra: as bases que servem de fonte e as colunas da escolhida. */
-export function useLadoDaRegra(lado: Lado, baseId: number | null) {
+const tem = (colunas: BaseColumn[], coluna: string) => colunas.some((c) => c.sqlite_name === coluna);
+/** Das colunas de uma chave, as que a base não tem e o app não vai criar. */
+export const asQueFaltam = (colunas: BaseColumn[], daChave: string[]) =>
+    daChave.filter((c) => !tem(colunas, c) && !(DERIVADA.test(c) && tem(colunas, c.replace(DERIVADA, ""))));
+
+/** Um lado da regra: as bases que servem de fonte e as colunas da escolhida. `serve`: quais das lidas daquele lado se oferecem. */
+export function useLadoDaRegra(lado: Lado, baseId: number | null, serve: (base: Base) => boolean = () => true) {
     const bases = useBasesQuery();
     // Todas as que a pessoa já teve aqui: a coluna que a de agora não tem continua com o título que tinha na outra.
     const [vistas, setVistas] = useState<number[]>(baseId == null ? [] : [baseId]);
@@ -60,9 +62,8 @@ export function useLadoDaRegra(lado: Lado, baseId: number | null) {
     /** Nulo antes de haver base, ou enquanto uma que ainda não respondeu pode ter o título. Só a coluna que não tem mesmo um sai com o nome interno. */
     const tituloDaColuna = (coluna: string) => titulos.get(coluna) ?? (semResposta ? null : coluna);
 
-    const existe = (coluna: string) => !!colunas?.some((c) => c.sqlite_name === coluna);
     /** A coluna escolhida não está na base. Sem as colunas dela, não dá para saber. */
-    const naoTem = (coluna: string) => !!colunas && !!coluna && !existe(coluna);
+    const naoTem = (coluna: string) => !!colunas && !!coluna && !tem(colunas, coluna);
 
     /** O que há de errado com uma coluna escolhida. Sem as colunas da base, nada: ela já diz o que há. */
     function problemasDaColuna<C>(coluna: string, campo: Onde<C>, campoBase: NomeDoCampo<C>, saida = "Escolha outra."): Problema<C>[] {
@@ -87,7 +88,7 @@ export function useLadoDaRegra(lado: Lado, baseId: number | null) {
         baseId,
         /** Nulo enquanto as bases não chegam. */
         opcoesDeBase: bases.data
-            ? basesParaEscolher(bases.data.filter((b) => b.tipo === TIPO_DO_LADO[lado] && b.tabela_sqlite)).map(({ id, nome, detalhe }) => ({
+            ? basesParaEscolher(bases.data.filter((b) => b.tipo === TIPO_DO_LADO[lado] && b.tabela_sqlite && serve(b))).map(({ id, nome, detalhe }) => ({
                   valor: String(id),
                   texto: `${nome}, ${detalhe}`,
               }))
@@ -105,8 +106,7 @@ export function useLadoDaRegra(lado: Lado, baseId: number | null) {
         problemas,
         problemasDaColuna,
         naoTem,
-        /** Das colunas de uma chave, as que a base não tem e o app não vai criar. */
-        faltam: (daChave: string[]) => daChave.filter((c) => naoTem(c) && !(DERIVADA.test(c) && existe(c.replace(DERIVADA, "")))),
+        faltam: (daChave: string[]) => (colunas ? asQueFaltam(colunas, daChave) : []),
         falha:
             bases.isError && !bases.data
                 ? { mensagem: explicarFalha("Não foi possível carregar as bases", bases.error), aoTentar: () => void bases.refetch() }

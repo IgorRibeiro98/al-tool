@@ -561,11 +561,18 @@ it("se as chaves não carregam, a linha mostra as da regra e o app tenta de novo
     expect(await opcoesDe(usuario, "1ª chave")).toHaveLength(3);
 });
 
-it("sem nenhum par cadastrado, leva a criar o primeiro", async () => {
+it("sem nenhuma chave cadastrada, leva a criar a primeira", async () => {
     servidor.listas["/keys-pairs"] = [];
+    servidor.listas["/keys"] = [];
     await abrir(NOVA);
     expect(screen.getByText(/Ainda não há chaves cadastradas\./)).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Regra aberta" })).getByRole("link", { name: "Criar par de chaves" })).toHaveAttribute("href", "/configs/key-pairs");
+    expect(within(screen.getByRole("region", { name: "Regra aberta" })).getByRole("link", { name: "Criar chave" })).toHaveAttribute("href", "/regras/chaves/nova");
+});
+
+it("chave de um lado só não se oferece: a regra precisa dos dois", async () => {
+    servidor.listas["/keys"] = [chave(99, "CONTABIL", "Só da contábil", ["nota"])];
+    const { usuario } = await abrir(ABERTA);
+    expect(await opcoesDe(usuario, "1ª chave")).toHaveLength(3);
 });
 
 it("par excluído em outra janela: o app recusa, a tela diz, e a linha passa a dizer também", async () => {

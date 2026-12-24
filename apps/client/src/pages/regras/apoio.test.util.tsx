@@ -39,7 +39,19 @@ export let servidor: {
     antes: (pedido: Pedido) => unknown;
 };
 export const recusa = (status: number, error?: string) => Object.assign(new Error("recusado"), { response: { status, data: { error } } });
-export const COM_ENVELOPE = ["/bases/subtypes", "/keys-pairs", "/conciliacoes"];
+export const COM_ENVELOPE = ["/bases/subtypes", "/keys-pairs", "/keys", "/conciliacoes"];
+
+/** Um par sai com a chave de cada lado, como ela está agora. A que o teste pôs dentro dele vale se não há outra. */
+const comOsLados = (par: Registro): Registro => {
+    const lado = (campo: string) => servidor.listas["/keys"].find((k) => k.id === par[`${campo}_id`]) ?? par[campo] ?? null;
+    return { ...par, contabil_key: lado("contabil_key"), fiscal_key: lado("fiscal_key") };
+};
+const ladosDe = (par?: Registro) => [par?.contabil_key_id, par?.fiscal_key_id];
+/** Com o par vão as chaves de lado que nenhum outro usa. */
+const apagarLados = (par: Registro | undefined) => {
+    const usadas = servidor.listas["/keys-pairs"].flatMap(ladosDe);
+    servidor.listas["/keys"] = servidor.listas["/keys"].filter((k) => !ladosDe(par).includes(k.id) || usadas.includes(k.id));
+};
 
 export async function atender(pedido: Pedido): Promise<{ data: unknown }> {
     const { metodo, url, corpo } = pedido;
@@ -53,7 +65,11 @@ export async function atender(pedido: Pedido): Promise<{ data: unknown }> {
     if (!caminho) return { data: { data: [], total: 0, totalPages: 0 } };
 
     const lista = servidor.listas[caminho];
-    const responder = (dados: unknown) => ({ data: COM_ENVELOPE.includes(caminho) ? { data: dados } : dados });
+    const sair = (r: Registro) => (caminho === "/keys-pairs" ? comOsLados(r) : r);
+    const responder = (dados: Registro | Registro[]) => {
+        const saida = Array.isArray(dados) ? dados.map(sair) : sair(dados);
+        return { data: COM_ENVELOPE.includes(caminho) ? { data: saida } : saida };
+    };
     if (url === caminho && metodo === "get") return responder(lista);
     if (metodo === "post") {
         const novo = { id: 100 + lista.length, ...(corpo as object) };
@@ -64,6 +80,7 @@ export async function atender(pedido: Pedido): Promise<{ data: unknown }> {
     const achado = lista.find((r) => r.id === id);
     if (metodo === "delete") {
         servidor.listas[caminho] = lista.filter((r) => r.id !== id);
+        if (caminho === "/keys-pairs") apagarLados(achado);
         return { data: "" };
     }
     if (!achado) throw recusa(404, "Not found");
@@ -71,7 +88,7 @@ export async function atender(pedido: Pedido): Promise<{ data: unknown }> {
     // Como o de verdade: quantas conciliações a usam só vem na lista.
     const { usos: _, ...mudado } = { usos: 0, ...achado, ...(corpo as object) };
     servidor.listas[caminho] = lista.map((r) => (r.id === id ? { ...r, ...mudado } : r));
-    return responder(mudado);
+    return responder(mudado as Registro);
 }
 export const enviados = (metodo: Pedido["metodo"]) => servidor.pedidos.filter((p) => p.metodo === metodo && p.url !== "/maintenance/cleanup");
 export const mudarNoServidor = (caminho: string, id: number, campos: object) => {
@@ -111,7 +128,11 @@ export function prepararServidor() {
             "/configs/estorno": [ANTIGO, ESTORNO],
             "/configs/cancelamento": [CANCELAMENTO],
             "/configs/mapeamento": [{ id: 40, nome: "Entradas para Razão" }],
-            "/keys-pairs": [{ id: 50, nome: "Nota e valor" }],
+            "/keys-pairs": [{ id: 50, nome: "Nota e valor", contabil_key_id: 500, fiscal_key_id: 501, usos: [] }],
+            "/keys": [
+                { id: 501, nome: "Nota e valor", base_tipo: "FISCAL", base_subtipo: null, columns: ["nota", "valor_contabil"] },
+                { id: 500, nome: "Nota e valor", base_tipo: "CONTABIL", base_subtipo: null, columns: ["nota", "valor"] },
+            ],
             "/bases/subtypes": [
                 { id: 60, name: "Razão", bases: 3, chaves: 2 },
                 { id: 61, name: "Entradas", bases: 1, chaves: 0 },

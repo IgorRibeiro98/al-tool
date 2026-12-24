@@ -22,26 +22,42 @@ type FormularioDaRegraProps<R extends Gravada, C extends Campos> = {
     uso?: string;
     /** O que acontece com quem a usa, na pergunta de excluir. */
     aoExcluir: string;
+    /** Há quem não viva sem ela: não se oferece excluir, e a tela diz quem é. */
+    presa?: boolean;
+    /** Ao lado do nome, o que mais a descreve. */
+    descricao?: ReactNode;
+    /** Salvar muda mais do que esta: pergunta antes. Nulo: não há o que perguntar. */
+    perguntaAoSalvar?: { titulo: string; confirmar: string; texto: ReactNode } | null;
+    /** Por que ela não existe mais, se não foi excluída. */
+    sumiuPorque?: ReactNode;
     children?: ReactNode;
 };
 
 /** O que todo tipo de regra tem: título, Salvar e Excluir sempre à vista, o nome e, embaixo, o que é do tipo. */
-export function FormularioDaRegra<R extends Gravada, C extends Campos>({ form, problemas = [], uso, aoExcluir, children }: FormularioDaRegraProps<R, C>) {
+export function FormularioDaRegra<R extends Gravada, C extends Campos>(props: FormularioDaRegraProps<R, C>) {
+    const { form, problemas = [], uso, aoExcluir, presa, descricao, perguntaAoSalvar, sumiuPorque, children } = props;
     const { tipo, id, campos } = form;
     const [excluindo, setExcluindo] = useState(false);
+    // Como era ao abrir: enquanto ela salva, o que a pergunta diz já mudou.
+    const [pergunta, setPergunta] = useState(perguntaAoSalvar);
+    const [perguntando, setPerguntando] = useState(false);
+    const perguntar = () => {
+        setPergunta(perguntaAoSalvar);
+        setPerguntando(true);
+    };
     const perguntaAoSair = useSairSemSalvar(form.mudou);
 
     if (form.sumiu && !form.mudou) return <NaoExiste tipo={tipo} />;
 
     const existe = id != null && !form.sumiu;
-    const nome = form.regra ? nomeDaRegra(form.regra) : `${comGenero(tipo, "Nov")} ${tipo.oQue}`;
+    const nome = form.regra ? nomeDaRegra(form.regra, tipo) : `${comGenero(tipo, "Nov")} ${tipo.oQue}`;
     return (
         <>
             <form
                 noValidate
                 onSubmit={(e) => {
                     e.preventDefault();
-                    void form.salvar(problemas);
+                    void form.salvar(problemas, perguntaAoSalvar ? perguntar : undefined);
                 }}
                 className="flex min-h-0 flex-1 flex-col text-sm"
             >
@@ -56,7 +72,7 @@ export function FormularioDaRegra<R extends Gravada, C extends Campos>({ form, p
                 >
                     <div className="flex flex-col items-end">
                         <div className="flex gap-2.5">
-                            {existe && (
+                            {existe && !presa && (
                                 <Button type="button" variant="outline" className="h-9 px-3 font-semibold" onClick={() => setExcluindo(true)}>
                                     Excluir
                                 </Button>
@@ -72,7 +88,7 @@ export function FormularioDaRegra<R extends Gravada, C extends Campos>({ form, p
                 </CabecalhoPagina>
                 {form.sumiu && (
                     <Recado>
-                        {esteTipo(tipo)} foi {comGenero(tipo, "excluíd")} em outra janela. Salvar cria {comGenero(tipo, "outr")} com o que está aqui.
+                        {sumiuPorque ?? `${esteTipo(tipo)} foi ${comGenero(tipo, "excluíd")} em outra janela.`} Salvar cria {comGenero(tipo, "outr")} com o que está aqui.
                     </Recado>
                 )}
                 {form.mudouFora && form.mudou && (
@@ -86,13 +102,27 @@ export function FormularioDaRegra<R extends Gravada, C extends Campos>({ form, p
                 {form.falha && <Recado erro>{form.falha}</Recado>}
                 {/* `relative` prende aqui os campos escondidos do Radix, que são absolutos e esticariam a página. */}
                 <div className="relative min-h-0 flex-1 overflow-y-auto pb-6">
-                    <div className="mb-4 max-w-[340px] px-5">
-                        <Campo {...form.ligar("nome", problemas)} rotulo="Nome" className="mt-0" valor={campos.nome} aoMudar={(nome) => form.mudar({ nome } as Partial<C>)} />
+                    <div className="mb-4 flex flex-wrap items-start gap-x-4 gap-y-3 px-5">
+                        <div className="w-[300px] max-w-full">
+                            <Campo {...form.ligar("nome", problemas)} rotulo="Nome" className="mt-0" valor={campos.nome} aoMudar={(nome) => form.mudar({ nome } as Partial<C>)} />
+                        </div>
+                        {descricao && <div className="min-w-[240px] flex-1">{descricao}</div>}
                     </div>
                     {children}
                 </div>
             </form>
             {existe && <Excluir nome={nome} oQue={tipo.nome} aberto={excluindo} aoFechar={() => setExcluindo(false)} excluir={form.excluir} dito={aoExcluir} />}
+            <DialogoConfirmar
+                aberto={perguntando}
+                aoFechar={() => setPerguntando(false)}
+                titulo={pergunta?.titulo ?? ""}
+                manter="Cancelar"
+                confirmar={pergunta?.confirmar ?? ""}
+                icone={null}
+                aoConfirmar={form.gravar}
+            >
+                {pergunta?.texto}
+            </DialogoConfirmar>
             {perguntaAoSair}
         </>
     );

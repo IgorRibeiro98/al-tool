@@ -7,16 +7,14 @@ import { mensagemDoErro } from "@/hooks/useNotas";
 import { SAI_DA_PAGINA } from "@/hooks/useSairSemSalvar";
 import { ListaDeRegras } from "./ListaDeRegras";
 import { Convite, NaoExiste, SemRegra } from "./SemRegra";
-import { enderecoDaRegra, TIPOS, type Tipo } from "./tipos";
-import { itensDaLista, useRegrasDoTipo } from "./useRegras";
+import { enderecoDaRegra, oTipo, TIPOS, type Tipo } from "./tipos";
+import { itensDaLista, useRegrasDoTipo, useTodasAsRegras } from "./useRegras";
 import type { EstadoDaVolta } from "./volta";
 
 /** A lista de regras à esquerda e, à direita, a que o endereço diz. */
 export default function Regras() {
     const { tipo: doEndereco, id } = useParams();
-    const { state } = useLocation();
     const tipo = TIPOS.find((t) => t.id === doEndereco);
-    if (tipo && !tipo.Formulario) return <Navigate replace to={enderecoDaRegra(tipo, id)} state={state} />;
     return (
         // Cada coluna rola sozinha; se a janela for baixa demais para isso, rola a página.
         <div className="grid h-full min-h-[420px] grid-cols-[236px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
@@ -25,6 +23,8 @@ export default function Regras() {
                 <CaminhoDeVolta />
                 {tipo ? (
                     <RegraAberta key={tipo.id} tipo={tipo} id={id} />
+                ) : doEndereco == null ? (
+                    <PrimeiraRegra />
                 ) : (
                     <SemRegra titulo="Este tipo de regra não existe">
                         <p>O endereço está errado. Escolha uma regra na lista.</p>
@@ -35,7 +35,27 @@ export default function Regras() {
     );
 }
 
+/** `/regras`, sem dizer qual: a primeira da lista ou, se não há nenhuma, o convite para criar a primeira. */
+function PrimeiraRegra() {
+    const listas = useTodasAsRegras();
+    const { state } = useLocation();
+    // Enquanto um grupo de cima não chega, ainda não se sabe qual é a primeira.
+    const lugar = listas.findIndex((l) => l.isPending || l.data?.length);
+    const primeira = listas[lugar]?.data;
+    if (primeira) return <Navigate replace to={enderecoDaRegra(TIPOS[lugar], itensDaLista(TIPOS[lugar], primeira)[0].id)} state={state} />;
+    if (lugar >= 0) return <CarregandoPagina />;
+    const falhas = listas.filter((l) => l.isError);
+    return falhas.length > 0 ? <NaoAbriu erro={falhas[0].error} aoTentar={() => falhas.forEach((l) => void l.refetch())} /> : <Convite tipo={oTipo("conciliacao")} />;
+}
+
+const NaoAbriu = ({ erro, aoTentar }: { erro: unknown; aoTentar: () => void }) => (
+    <SemRegra titulo="Não foi possível abrir">
+        <Falha mensagem={mensagemDoErro(erro)} aoTentar={aoTentar} />
+    </SemRegra>
+);
+
 const VOLTAS = {
+    regra: ["Salve a chave e volte para escolher na regra.", "Voltar para a regra"],
     nova: ["A nova conciliação ficou como você deixou.", "Voltar para a nova conciliação"],
     rodada: ["A conciliação ainda não rodou.", "Voltar para a conciliação"],
     lista: ["A conciliação que não rodou continua na lista.", "Voltar para Conciliações"],
@@ -60,7 +80,7 @@ function RegraAberta({ tipo, id }: { tipo: Tipo; id?: string }) {
     const { data, isError, isFetching, error, refetch } = useRegrasDoTipo(tipo);
     const { state } = useLocation();
     const navegar = useNavigate();
-    const itens = itensDaLista(data ?? []);
+    const itens = itensDaLista(tipo, data ?? []);
 
     // A regra que acaba de nascer ganha um id, e com ele outro endereço: a tela, com o foco dela, continua a mesma.
     const [nascida, setNascida] = useState<{ id: string; tela: string; quantas: number }>({ id: "", tela: "", quantas: 0 });
@@ -72,18 +92,14 @@ function RegraAberta({ tipo, id }: { tipo: Tipo; id?: string }) {
 
     if (!data && id !== "nova") {
         if (!isError || isFetching) return <CarregandoPagina />;
-        return (
-            <SemRegra titulo="Não foi possível abrir">
-                <Falha mensagem={mensagemDoErro(error)} aoTentar={() => void refetch()} />
-            </SemRegra>
-        );
+        return <NaoAbriu erro={error} aoTentar={() => void refetch()} />;
     }
     if (id == null) return itens.length > 0 ? <Navigate replace to={enderecoDaRegra(tipo, itens[0].id)} state={state} /> : <Convite tipo={tipo} />;
     // Ela pode ter acabado de ser criada em outra janela.
     if (!existe && aberta !== tela) return isFetching ? <CarregandoPagina /> : <NaoExiste tipo={tipo} />;
 
     const abrir = (outra?: number) => navegar(enderecoDaRegra(tipo, outra), { replace: true, state });
-    const Formulario = tipo.Formulario!;
+    const { Formulario } = tipo;
     return (
         <Suspense fallback={<CarregandoPagina />}>
             <Formulario

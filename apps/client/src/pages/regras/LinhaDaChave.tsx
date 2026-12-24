@@ -1,15 +1,17 @@
 import { useId, type ComponentProps, type ReactNode } from "react";
 import { CampoDeEscolha } from "@/components/razonete/CampoDeEscolha";
-import type { Lado } from "@/lib/bases";
+import { ficha } from "@/components/razonete/estilo";
+import { NOME_DO_LADO, type Lado } from "@/lib/bases";
 import { cn } from "@/lib/utils";
 import { Acao, Aviso, LadoSemUso, LinhaCampo } from "./CamposDaRegra";
 import { colunasDesiguais, type Chave, type Par } from "./chavesDaRegra";
-import { NOME_DO_LADO, type LadoDaRegra } from "./useLadoDaRegra";
+import type { LadoDaRegra } from "./useLadoDaRegra";
 
-type FichasProps = { rotulo: string; lado: LadoDaRegra; colunas: string[] };
+/** `numeradas`: com muitas, é o número que diz qual se compara com qual. */
+type FichasProps = { rotulo: string; lado: LadoDaRegra; colunas: string[]; numeradas?: boolean };
 
-/** As colunas de um lado da chave, na ordem em que se juntam. A que a base não tem leva o traço do erro. */
-function Fichas({ rotulo, lado, colunas }: FichasProps) {
+/** As colunas de um lado da chave, na ordem em que se juntam. */
+export function Fichas({ rotulo, lado, colunas, numeradas }: FichasProps) {
     const semTitulo = colunas.find((c) => lado.tituloDaColuna(c) == null);
     if (semTitulo) return <LadoSemUso>{lado.nomeDaColuna(semTitulo)}</LadoSemUso>;
     if (colunas.length === 0) return null;
@@ -17,10 +19,8 @@ function Fichas({ rotulo, lado, colunas }: FichasProps) {
     return (
         <ul aria-label={rotulo} className="flex flex-wrap gap-[5px]">
             {colunas.map((c, i) => (
-                <li
-                    key={i}
-                    className={cn("rounded bg-muted px-[7px] text-[13px] font-semibold leading-5 [overflow-wrap:anywhere]", faltam.includes(c) && "ring-1 ring-inset ring-marca-erro")}
-                >
+                <li key={i} className={ficha(faltam.includes(c))}>
+                    {numeradas && <span className="font-normal">{i + 1}ª </span>}
                     {lado.tituloDaColuna(c)}
                 </li>
             ))}
@@ -110,20 +110,21 @@ export function LinhaDaChave({ chave, lugar, lados, opcoes, chegando, refCampo, 
 }
 
 type AcoesDaLinhaProps = {
+    /** "a 2ª chave", no nome de cada botão. */
+    oQue: string;
     lugar: number;
     quantas: number;
-    refDe: (acao: "subir" | "descer") => (elemento: HTMLElement | null) => void;
+    refDe: (acao: "subir" | "descer" | "remover") => (elemento: HTMLElement | null) => void;
     aoMover: (passo: -1 | 1) => void;
     aoRemover: () => void;
+    className?: string;
 };
 
-/** Mudar a prioridade ou tirar a chave. A única da regra não tem nenhuma das duas coisas a fazer. */
-export function AcoesDaLinha({ lugar, quantas, refDe, aoMover, aoRemover }: AcoesDaLinhaProps) {
-    if (quantas === 1) return null;
-    const nome = `a ${lugar}ª chave`;
+/** Mudar de lugar ou tirar uma linha da lista. */
+export function AcoesDaLinha({ oQue: nome, lugar, quantas, refDe, aoMover, aoRemover, className }: AcoesDaLinhaProps) {
     const classe = "font-normal text-muted-foreground hover:text-foreground";
     return (
-        <div className="flex flex-wrap justify-center gap-x-1 text-[13px]">
+        <div className={cn("flex flex-wrap gap-x-1 text-[13px]", className)}>
             {lugar > 1 && (
                 <Acao ref={refDe("subir")} aria-label={`Subir ${nome}`} className={classe} onClick={() => aoMover(-1)}>
                     Subir
@@ -134,7 +135,7 @@ export function AcoesDaLinha({ lugar, quantas, refDe, aoMover, aoRemover }: Acoe
                     Descer
                 </Acao>
             )}
-            <Acao aria-label={`Remover ${nome}`} className={classe} onClick={aoRemover}>
+            <Acao ref={refDe("remover")} aria-label={`Remover ${nome}`} className={classe} onClick={aoRemover}>
                 Remover
             </Acao>
         </div>

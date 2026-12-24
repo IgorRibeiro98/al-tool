@@ -36,7 +36,7 @@ type GrupoProps = { tipo: Tipo; lista: ReturnType<typeof useTodasAsRegras>[numbe
 function Grupo({ tipo, lista, aberta, doTipoAberto }: GrupoProps) {
     const id = useId();
     const { state } = useLocation();
-    const itens = itensDaLista(lista.data ?? []);
+    const itens = itensDaLista(tipo, lista.data ?? []);
     /** O clique na que já está aberta não cria outra página no histórico. */
     const link = (qual: number | "nova") => {
         const estaAberta = aberta === String(qual);

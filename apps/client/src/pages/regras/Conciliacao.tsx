@@ -8,7 +8,8 @@ import { cn } from "@/lib/utils";
 import { createConfigConciliacao, deleteConfigConciliacao, getConfigConciliacao, updateConfigConciliacao } from "@/services/configsService";
 import type { KeyRow } from "@/types/configs";
 import { Acao, Aviso, LadoSemUso, LinhaCampo, RegraNoT, SeletorBase, SeletorColuna } from "./CamposDaRegra";
-import { campoDaChave, chaveDaLinha, chaveNova, linhasDaRegra, nomeDoPar, paraEnvio, problemasDasChaves, type ChaveGravada, type Par } from "./chavesDaRegra";
+import { ehAvulsa, type ChaveCadastrada } from "./chavesCadastradas";
+import { campoDaChave, chaveDaLinha, chaveNova, linhasDaRegra, nomeDoPar, paraEnvio, problemasDasChaves, type ChaveGravada } from "./chavesDaRegra";
 import { lerReais, mostrarReais } from "./diferencaAceita";
 import { FormularioDaRegra } from "./FormularioDaRegra";
 import { AcoesDaLinha, ColunasDoPar, LinhaDaChave } from "./LinhaDaChave";
@@ -17,6 +18,7 @@ import { enderecoDaRegra, oTipo, type FormularioRegra } from "./tipos";
 import { naLinha, useFormulario, type Definicao, type Problema } from "./useFormulario";
 import { useLadoDaRegra } from "./useLadoDaRegra";
 import { useRegrasDoTipo } from "./useRegras";
+import { DA_REGRA } from "./volta";
 
 type RegraDeConciliacao = ConfigConciliacao & { keys?: ChaveGravada[] };
 
@@ -66,8 +68,8 @@ const CONCILIACAO: Definicao<RegraDeConciliacao, CamposDaConciliacao> = {
     criar: createConfigConciliacao,
     mudar: updateConfigConciliacao,
     excluir: deleteConfigConciliacao,
-    // A lista de pares diz quais regras usam cada um.
-    tambem: [["keysPairs"]],
+    // A lista de chaves diz quais regras usam cada uma.
+    tambem: [["chaves"]],
 };
 
 const Conciliacao: FormularioRegra = (props) => {
@@ -82,7 +84,9 @@ const Conciliacao: FormularioRegra = (props) => {
     const form = { ...formulario, mudar };
     const contabil = useLadoDaRegra("a", campos.base_contabil_id);
     const fiscal = useLadoDaRegra("b", campos.base_fiscal_id);
-    const pares = useRegrasDoTipo<Par>(oTipo("chaves"));
+    const lista = useRegrasDoTipo<ChaveCadastrada>(oTipo("chaves"));
+    // A avulsa não se escolhe: a regra compara os dois lados.
+    const pares = { ...lista, data: lista.data?.filter((c) => !ehAvulsa(c)) };
     const chaves = campos.chaves.map((linha) => chaveDaLinha(linha, pares.data, regra));
     const opcoes = (pares.data ?? [])
         .map((par) => ({ valor: String(par.id), texto: nomeDoPar(par), detalhe: <ColunasDoPar par={par} contabil={contabil} fiscal={fiscal} /> }))
@@ -103,7 +107,7 @@ const Conciliacao: FormularioRegra = (props) => {
         ...(diferenca.erro ? [{ campo: "diferenca" as const, texto: diferenca.erro, jaDito: saiuDaDiferenca }] : []),
     ];
 
-    const acao = (linha: KeyRow, qual: "subir" | "descer") => naLinha("chaves", linha.id, qual);
+    const acao = (linha: KeyRow, qual: "subir" | "descer" | "remover") => naLinha("chaves", linha.id, qual);
     const nomeDa = (i: number) => chaves[i].nome || `A ${i + 1}ª chave`;
     const mover = (i: number, passo: -1 | 1) => {
         const novas = [...campos.chaves];
@@ -170,13 +174,17 @@ const Conciliacao: FormularioRegra = (props) => {
                         ditos={form.ditos(campoDaChave(chave.linha), problemas)}
                         aoEscolher={(par) => escolher(chave.linha, par)}
                         acoes={
-                            <AcoesDaLinha
-                                lugar={i + 1}
-                                quantas={chaves.length}
-                                refDe={(qual) => form.refDe(acao(chave.linha, qual))}
-                                aoMover={(passo) => mover(i, passo)}
-                                aoRemover={() => remover(i)}
-                            />
+                            chaves.length > 1 && (
+                                <AcoesDaLinha
+                                    oQue={`a ${i + 1}ª chave`}
+                                    lugar={i + 1}
+                                    quantas={chaves.length}
+                                    refDe={(qual) => form.refDe(acao(chave.linha, qual))}
+                                    aoMover={(passo) => mover(i, passo)}
+                                    aoRemover={() => remover(i)}
+                                    className="justify-center"
+                                />
+                            )
                         }
                     />
                 ))}
@@ -265,7 +273,7 @@ const Conciliacao: FormularioRegra = (props) => {
 };
 
 /** Também o que há a dizer dos pares cadastrados, que são o que se escolhe em cada chave. */
-function AdicionarChave({ pares, aoAdicionar }: { pares: ReturnType<typeof useRegrasDoTipo<Par>>; aoAdicionar: () => void }) {
+function AdicionarChave({ pares, aoAdicionar }: { pares: Pick<ReturnType<typeof useRegrasDoTipo<ChaveCadastrada>>, "data" | "isError" | "error" | "refetch">; aoAdicionar: () => void }) {
     if (pares.isError && !pares.data) {
         return (
             <div>
@@ -280,8 +288,8 @@ function AdicionarChave({ pares, aoAdicionar }: { pares: ReturnType<typeof useRe
         return (
             <p>
                 Ainda não há chaves cadastradas.{" "}
-                <Link to={enderecoDaRegra("chaves", "nova")} className={cn(ELO, "inline-flex min-h-7 items-center")}>
-                    Criar par de chaves
+                <Link to={enderecoDaRegra("chaves", "nova")} state={DA_REGRA} className={cn(ELO, "inline-flex min-h-7 items-center")}>
+                    Criar chave
                 </Link>
             </p>
         );

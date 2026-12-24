@@ -2,8 +2,9 @@ import type { QueryKey } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { explicarFalha, mensagemDoErro, naoExiste } from "@/hooks/useNotas";
 import type { Lado } from "@/lib/bases";
+import { semEnvelope } from "@/lib/envelope";
 import type { Gravada, Tipo } from "./tipos";
-import { semEnvelope, useMudarLista, useRegrasDoTipo } from "./useRegras";
+import { useMudarLista, useRegrasDoTipo } from "./useRegras";
 
 type Valor = string | number | boolean | null | undefined;
 /** Uma linha de uma lista, como uma chave da regra. O `id` é só da tela: diz qual é ela quando a ordem muda. */
@@ -72,6 +73,17 @@ function valorEm<C extends Campos>(campos: C, onde: string): Valor | Linha[] {
     const [campo, linha, parte] = onde.split("/");
     const valor = campos[campo];
     return linha == null || !Array.isArray(valor) ? valor : valor.find((l) => l.id === linha)?.[parte];
+}
+
+/** Para o tipo que salva em mais de um pedido: uma parte foi gravada, e `message` diz o quê. */
+export class SalvaEmParte extends Error {
+    /** `gravada`: como a regra ficou no banco, se ela já existia. */
+    constructor(
+        message: string,
+        readonly gravada?: Gravada,
+    ) {
+        super(message);
+    }
 }
 
 type Opcoes = { id: number | null; aoSalvar: (id: number) => void; aoExcluir: () => void };
@@ -167,20 +179,23 @@ export function useFormulario<R extends Gravada, C extends Campos>(definicao: De
         return false;
     };
 
-    const salvar = async (problemas: Problema<C>[]) => {
+    /** `perguntar`: abre uma confirmação no lugar de gravar. Quem confirma chama `gravar`. */
+    const salvar = async (problemas: Problema<C>[], perguntar?: () => void) => {
         if (emCurso.current) return;
         setFalha("");
         if (!nova && !mudou) return setNadaMudou(true);
-        if (conferir(problemas)) await gravar();
+        if (!conferir(problemas)) return;
+        if (perguntar) perguntar();
+        else await gravar();
     };
 
     const gravar = async () => {
         emCurso.current = true;
         setSalvando(true);
+        const trocar = (nela: R) => (todas: R[]) =>
+            todas.some((r) => r.id === nela.id) ? todas.map((r) => (r.id === nela.id ? { ...r, ...nela } : r)) : [nela, ...todas];
         try {
             const noBanco = nova ? undefined : semEnvelope<R>(await definicao.ler(id));
-            const trocar = (nela: R) => (todas: R[]) =>
-                todas.some((r) => r.id === nela.id) ? todas.map((r) => (r.id === nela.id ? { ...r, ...nela } : r)) : [nela, ...todas];
             // Outra janela a mudou, e esta ainda não disse: agora ela diz, e quem decide é a pessoa.
             if (noBanco && gravada && !iguais(abrir(noBanco), gravada)) return await mudarLista(trocar(noBanco));
 
@@ -193,6 +208,8 @@ export function useFormulario<R extends Gravada, C extends Campos>(definicao: De
             setCampos((escrito) => (iguais(escrito, campos) ? aSalva : escrito));
             setTentou(false);
             if (naTela.current) aoSalvar(salva.id);
+            // Ela passou a ser outra, como a chave avulsa que foi completada: a de antes não existe mais.
+            if (!nova && salva.id !== id) await mudarLista((todas) => todas.filter((r) => r.id !== id));
         } catch (erro) {
             const { campoDoConflito } = definicao;
             const conflito = (erro as { response?: { status?: number } }).response?.status === 409 && mensagemDoErro(erro);
@@ -201,9 +218,13 @@ export function useFormulario<R extends Gravada, C extends Campos>(definicao: De
                 setRecusado({ campo: campoDoConflito, texto: conflito });
                 focar(campoDoConflito);
             } else {
-                setFalha(explicarFalha("Não foi possível salvar", erro));
+                const emParte = erro instanceof SalvaEmParte ? erro : null;
+                const ficou = emParte?.gravada as R | undefined;
+                setFalha(emParte?.message ?? explicarFalha("Não foi possível salvar", erro));
                 // Ele pode ter recusado algo que outra janela mudou: com o que é de agora, a tela mostra o quê.
-                await mudarLista((todas) => todas, tambem);
+                await mudarLista(ficou ? trocar(ficou) : (todas) => todas, tambem);
+                // O que já foi gravado não é mudança de outra janela, nem falta salvar.
+                if (ficou) setPartida(abrir(ficou));
             }
         } finally {
             emCurso.current = false;
@@ -212,7 +233,13 @@ export function useFormulario<R extends Gravada, C extends Campos>(definicao: De
     };
 
     const excluir = async () => {
-        await definicao.excluir(id!);
+        try {
+            await definicao.excluir(id!);
+        } catch (erro) {
+            // A recusa pode ser porque outra janela passou a usá-la: a lista de agora diz por quem.
+            void mudarLista((todas) => todas, tambem);
+            throw erro;
+        }
         await mudarLista((todas) => todas.filter((r) => r.id !== id), tambem);
         if (naTela.current) aoExcluir();
     };
@@ -240,6 +267,7 @@ export function useFormulario<R extends Gravada, C extends Campos>(definicao: De
         mudouFora,
         usarGravada: () => gravada && recomecar(gravada),
         salvar,
+        gravar,
         excluir,
         situacao: situacao(),
         falha,

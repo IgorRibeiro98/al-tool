@@ -62,22 +62,17 @@ it("a lista mostra os seis grupos na ordem, cada um com o seu criar", async () =
         ["Criar regra de estorno", "/regras/estorno/nova"],
         ["Criar regra de cancelamento", "/regras/cancelamento/nova"],
         ["Criar mapeamento", "/regras/mapeamento/nova"],
-        ["Criar par de chaves", "/configs/key-pairs"],
+        ["Criar chave", "/regras/chaves/nova"],
         ["Criar subtipo", "/regras/subtipos/nova"],
     ]);
 });
 
-it("Chaves, que ainda não mudou, abre a tela antiga, da lista e do endereço", async () => {
-    const { usuario, sair } = await abrir("/regras/estorno/20");
+it("cada regra da lista abre no endereço dela", async () => {
+    await abrir("/regras/estorno/20");
     expect(naLista("Razão 223 x Livro")).toHaveAttribute("href", "/regras/conciliacao/10");
     expect(naLista("Entradas para Razão")).toHaveAttribute("href", "/regras/mapeamento/40");
-    await usuario.click(naLista("Nota e valor"));
-    expect(endereco()).toBe("/configs/key-pairs");
-    await waitFor(() => expect(titulo()).toMatch(/chaves/i), { timeout: 5_000 });
-    sair();
-
-    montar("/regras/chaves/50");
-    await waitFor(() => expect(endereco()).toBe("/configs/key-pairs"));
+    expect(naLista("Nota e valor")).toHaveAttribute("href", "/regras/chaves/50");
+    expect(document.querySelector('a[href^="/configs"]')).toBeNull();
 });
 
 it("a regra aberta fica marcada, a inativa diz isso em texto, e os nomes vêm em ordem", async () => {
@@ -93,9 +88,10 @@ it("a regra aberta fica marcada, a inativa diz isso em texto, e os nomes vêm em
 it("grupo sem nada diz isso numa linha", async () => {
     servidor.listas["/configs/cancelamento"] = [];
     servidor.listas["/keys-pairs"] = [];
+    servidor.listas["/keys"] = [];
     await abrir("/regras/estorno/20");
     expect(within(grupo("Cancelamento")).getByText("Nenhuma regra de cancelamento.")).toBeInTheDocument();
-    expect(within(grupo("Chaves")).getByText("Nenhum par de chaves.")).toBeInTheDocument();
+    expect(within(grupo("Chaves")).getByText("Nenhuma chave.")).toBeInTheDocument();
 });
 
 it("duas de mesmo nome dizem quando cada uma foi criada", async () => {
@@ -144,9 +140,48 @@ it.each([
     ["/configs/mapeamento/40", "/regras/mapeamento/40"],
     ["/configs/mapeamento/new", "/regras/mapeamento/nova"],
     ["/configs/mapeamento", "/regras/mapeamento/40"],
+    ["/configs/keys", "/regras/chaves/50"],
+    ["/configs/key-pairs", "/regras/chaves/50"],
+    ["/regras", "/regras/conciliacao/10"],
 ])("%s leva a %s", async (antigo, novo) => {
     await abrir(antigo);
     expect(endereco()).toBe(novo);
+});
+
+it("Regras abre a primeira que existir, no primeiro grupo que tiver alguma", async () => {
+    for (const vazia of ["conciliacao", "estorno", "cancelamento", "mapeamento"]) servidor.listas[`/configs/${vazia}`] = [];
+    await abrir("/regras");
+    expect(endereco()).toBe("/regras/chaves/50");
+});
+
+it("Regras espera o grupo de cima antes de escolher a primeira", async () => {
+    const soltar = segurar(({ url }) => url === "/configs/conciliacao");
+    montar("/regras");
+    expect(await screen.findByRole("link", { name: "Estorno por documento" })).toBeInTheDocument();
+    expect(endereco()).toBe("/regras");
+    await soltar();
+    await waitFor(() => expect(endereco()).toBe("/regras/conciliacao/10"));
+});
+
+it("sem nenhuma regra, Regras convida a criar a primeira", async () => {
+    for (const caminho of Object.keys(servidor.listas)) servidor.listas[caminho] = [];
+    const { usuario } = montar("/regras");
+    expect(await screen.findByRole("heading", { level: 1, name: "Ainda não há regra de conciliação" })).toBeInTheDocument();
+    await usuario.click(within(screen.getByRole("region", { name: "Regra aberta" })).getByRole("link", { name: "Criar regra de conciliação" }));
+    expect(endereco()).toBe("/regras/conciliacao/nova");
+});
+
+it("se nenhuma lista carrega, Regras diz isso em vez de convidar", async () => {
+    let falhar = true;
+    servidor.antes = ({ url }) => {
+        if (falhar && url !== "/license/status") throw recusa(500, "banco ocupado");
+    };
+    const { usuario } = montar("/regras");
+    const aberta = await screen.findByRole("region", { name: "Regra aberta" });
+    expect(await within(aberta).findByRole("alert")).toHaveTextContent("banco ocupado");
+    falhar = false;
+    await usuario.click(within(aberta).getByRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(endereco()).toBe("/regras/conciliacao/10"));
 });
 
 it("tipo sem nenhuma regra convida a criar a primeira", async () => {
@@ -703,7 +738,7 @@ it("subtipo: diz quem usa, e renomear atualiza tudo o que mostra subtipos", asyn
     expect(enviados("put")).toEqual([{ metodo: "put", url: "/bases/subtypes/60", corpo: { name: "Razão geral" } }]);
     expect(nomesEm("Subtipos")).toEqual(["Entradas", "Razão geral", "Sem uso"]);
     const chaves = invalidar.mock.calls.map(([filtro]) => filtro?.queryKey?.[0]);
-    expect(chaves).toEqual(expect.arrayContaining(["baseSubtypes", "bases", "keys", "keysPairs"]));
+    expect(chaves).toEqual(expect.arrayContaining(["baseSubtypes", "bases", "chaves", "keysPairs"]));
 });
 
 it.each(["Entradas", " entradas ", "ENTRADAS"])("subtipo com o nome de outro (%j) é recusado no campo", async (nome) => {
