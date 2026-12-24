@@ -8,6 +8,7 @@ por polling. `process` é o processador chamado pelo JobWorker.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from math import ceil
 from pathlib import Path
@@ -15,6 +16,8 @@ from typing import Any
 
 import re
 import unicodedata
+
+import duckdb
 
 from ..domain.avisos import ALERTA, Aviso
 from ..domain.chaves import normalizar_parte
@@ -32,12 +35,13 @@ from ..engine.export_combined import (
 from ..engine.pipeline import CancelamentoConfig, EstornoConfig, run_conciliacao
 from ..engine.uniao import Parte, unir_bases
 from ..metadata.store import MetadataStore
-from . import busca, colunas_valor, fotografia, verificacao, versoes
+from . import busca, colunas_valor, fotografia, notas, verificacao, versoes
 from .avisos import AvisosService
 from .configs import ConfigsService
 from .jobs import EM_ANDAMENTO
 
 TABLE = "jobs_conciliacao"
+_log = logging.getLogger(__name__)
 
 _MEDIA = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -253,6 +257,26 @@ class ConciliacaoService:
             "rowColumns": _colunas_da_linha(foto),
         }
 
+    def notas(self, job_id: int, **filtros: Any) -> dict[str, Any] | None:
+        """O resultado por nota (`notas.listar`). None: o job ou o resultado dele não existe mais."""
+        job = self._job(job_id)
+        if job is None:
+            return None
+        table = job.get("result_table_name") or f"conciliacao_result_{job_id}"
+        foto = json.loads(job["fotografia"]) if job.get("fotografia") else None
+        vazia = notas.vazia(filtros.get("page", 1), filtros.get("page_size", 50))
+        with self._data.ler() as con:
+            # Job em andamento não mostra resultado, mesmo que a tabela já exista.
+            if job["status"] in EM_ANDAMENTO:
+                return vazia
+            if not _table_exists(con, table):
+                return None if job["status"] == "DONE" else vazia
+            try:
+                return notas.listar(con, tabela=table, foto=foto, **filtros)
+            except duckdb.CatalogException as e:  # o resultado existe, a tabela de uma base não
+                _log.warning("Conciliação %s sem uma das tabelas dela: %s", job_id, e)
+                return None
+
     # ------------------------------------------------------------------ export
     def exportar(
         self, job_id: int, sheets: list[str] | None = None
@@ -440,12 +464,9 @@ def _colunas_da_linha(foto: dict[str, Any] | None) -> list[dict[str, str]]:
     """Sem chaves para mostrar, o que identifica a linha: documento, estorno e indicador."""
     if foto is None or foto["chaves"]:
         return []
-    e, c = foto["estorno"], foto["cancelamento"]
-    usadas = [("base_a", e[x]) for x in ("col_a", "col_b") if e] + (
-        [("base_b", c["coluna"])] if c else [])
     return [{"id": nome, "label": next(
         (x["titulo"] for x in foto[lado]["colunas"] if x["nome"] == nome), nome)}
-        for lado, nome in usadas]
+        for lado, nomes in fotografia.colunas_da_regra(foto).items() for nome in nomes]
 
 
 def _por_periodo(con: Any, foto: dict[str, Any], linhas: list[dict[str, Any]]) -> None:

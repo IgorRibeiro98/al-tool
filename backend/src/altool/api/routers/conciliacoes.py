@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Body, Request
+from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from ...services.conciliacoes import ConciliacaoService
@@ -61,6 +61,26 @@ def resultado(
         res = _svc(request).resultado(
             job_id, page=page, page_size=pageSize, status=status,
             search=search, search_column=searchColumn,
+        )
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
+    if res is None:
+        return JSONResponse(status_code=404, content={"error": "job not found"})
+    return res
+
+
+@router.get("/{job_id:int}/notas")
+def notas(
+    job_id: int, request: Request, page: int = 1, pageSize: int = 50,
+    situacao: str | None = None, grupo: str | None = None, lado: str | None = None,
+    search: str | None = None, searchColumn: str | None = None, ordem: str = "arquivo",
+    colunasA: list[str] = Query(default=[]), colunasB: list[str] = Query(default=[]),
+):  # type: ignore[no-untyped-def]
+    try:
+        res = _svc(request).notas(
+            job_id, page=page, page_size=pageSize, situacao=situacao, grupo=grupo, lado=lado,
+            search=search, search_column=searchColumn, ordem=ordem,
+            colunas_a=colunasA, colunas_b=colunasB,
         )
     except ValueError as e:
         return JSONResponse(status_code=400, content={"error": str(e)})

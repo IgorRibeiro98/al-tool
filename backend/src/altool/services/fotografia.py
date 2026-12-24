@@ -200,3 +200,9 @@ def pares_ligados(foto: dict[str, Any]) -> list[tuple[str, str]]:
     derivadas = [(c["nome"], derivadas_b[c["derivada"]]) for c in foto["base_a"]["colunas"]
                  if c.get("derivada") in derivadas_b]
     return [*chaves, *derivadas, *((a, b) for a, b in foto["mapeamentos"])]
+
+
+def colunas_da_regra(foto: dict[str, Any]) -> dict[str, list[str]]:
+    """Sem chaves, o que identifica a linha em cada base: documento e estorno; indicador."""
+    e, c = foto["estorno"], foto["cancelamento"]
+    return {"base_a": [e["col_a"], e["col_b"]] if e else [], "base_b": [c["coluna"]] if c else []}

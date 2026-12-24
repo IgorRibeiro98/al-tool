@@ -1,0 +1,283 @@
+"""O resultado de uma conciliação por nota, com os dois lados juntos.
+
+Nota é o grupo de linhas que casaram pela mesma chave (`key_id` + `chave_valor`). Linha sem par,
+estornada, cancelada ou ilegível é uma nota sozinha. O id é a primeira linha dela: `A12`, ou `B7`
+quando só existe na fiscal.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from math import ceil
+from typing import Any, Iterable, Sequence
+
+import duckdb
+
+from ..domain.chaves import normalizar_parte
+from ..domain.constants import (
+    STATUS_CONCILIADO,
+    STATUS_FOUND_DIFF,
+    STATUS_NAO_AVALIADO,
+    STATUS_NOT_FOUND,
+)
+from ..engine.sql_valores import usa_ponto_milhar, valor_sql
+from . import busca, fotografia
+
+SITUACOES = {"dif": STATUS_FOUND_DIFF, "nao": STATUS_NOT_FOUND, "nav": STATUS_NAO_AVALIADO,
+             "conc": STATUS_CONCILIADO}
+_SITUACAO = {status: s for s, status in SITUACOES.items()}
+_LADOS = {"a": "base_a", "b": "base_b"}  # letra na API → lado na fotografia
+_ORDENS = {"arquivo": [], "diferenca": ["abs(dif) DESC NULLS LAST"]}
+
+Con = duckdb.DuckDBPyConnection
+
+
+def vazia(page: int = 1, page_size: int = 50) -> dict[str, Any]:
+    """A resposta de `listar` sem nada: a rodada ainda não tem resultado."""
+    return {
+        "page": page, "pageSize": page_size, "total": 0, "totalPages": 0,
+        "resumo": _resumo([], comparou=True), "somas": {"a": 0, "b": 0, "diferenca": 0},
+        "colunas": {"a": [], "b": []}, "searchColumns": [], "sinalInvertido": False, "data": [],
+    }
+
+
+def listar(
+    con: Con, *, tabela: str, foto: dict[str, Any] | None, page: int = 1, page_size: int = 50,
+    situacao: str | None = None, grupo: str | None = None, lado: str | None = None,
+    search: str | None = None, search_column: str | None = None, ordem: str = "arquivo",
+    colunas_a: Sequence[str] = (), colunas_b: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Uma página de notas. ValueError se um filtro ou uma coluna não existe.
+
+    `resumo` respeita a busca e ignora o filtro; `somas` e `total` respeitam os dois. `grupo` vazio
+    é a linha sem marca. `colunas_*`: as que vêm em `a` e `b`, lidas da primeira linha da nota.
+    """
+    if page < 1 or page_size < 1:
+        raise ValueError("Página inválida.")
+    if ordem not in _ORDENS:
+        raise ValueError(f"Ordem desconhecida: {ordem}.")
+    filtro, p_filtro = _filtro(situacao, grupo, lado)
+    chaves = _chaves(con, tabela)
+    colunas = _colunas(con, tabela, foto)
+    pedidas = {"a": _conferir(colunas_a, colunas["a"]), "b": _conferir(colunas_b, colunas["b"])}
+    pesquisaveis = (
+        busca.colunas_pesquisaveis(foto, fotografia.pares_ligados(foto)) if foto else {})
+
+    achada, exata = "true", "false"
+    params: list[object] = []
+    if search and search.strip():
+        achada, params = busca.filtro(
+            con, search, search_column, chaves=chaves, colunas=pesquisaveis, foto=foto)
+        exata = f"? IN ({', '.join(['chave_valor', *(_aspas(k) for k in chaves)])})"
+        params = [*params, normalizar_parte(search)]
+    # Uma ordem total, para as páginas não repetirem notas; com busca, a chave exata vem antes.
+    ordenada = ", ".join(["exata DESC NULLS LAST", *_ORDENS[ordem], "linha_a NULLS LAST", "linha_b"])
+    # Uma consulta só: agrupar as linhas é a parte cara, e as duas leituras saem do mesmo grupo.
+    [(fatias, pagina)] = con.execute(
+        f"{_notas_sql(tabela, foto, achada=achada, exata=exata)}, fatias AS ({_fatias_sql(filtro)}), "
+        f"pagina AS (SELECT * FROM notas WHERE {filtro} ORDER BY {ordenada} LIMIT ? OFFSET ?) "
+        f"SELECT ({_LISTA_DE_FATIAS}), (SELECT list(p ORDER BY {ordenada}) FROM pagina p)",
+        [*params, *p_filtro, *p_filtro, page_size, (page - 1) * page_size]).fetchall()
+    fatias, pagina = fatias or [], pagina or []  # list() de nada é NULL
+    total = sum(f["notas"] for f in fatias if f["no_filtro"])
+    valores = {x: _valores(con, tabela, foto, x, [n[f"linha_{x}"] for n in pagina], pedidas[x])
+               for x in _LADOS}
+    return {
+        "page": page, "pageSize": page_size, "total": total, "totalPages": ceil(total / page_size),
+        "resumo": _resumo(fatias, comparou=bool(chaves)),
+        "somas": {saida: _numero(sum(f[campo] or 0 for f in fatias if f["no_filtro"]))
+                  for saida, campo in (("a", "valor_a"), ("b", "valor_b"), ("diferenca", "dif"))},
+        "colunas": colunas, "searchColumns": busca.opcoes(chaves, pesquisaveis),
+        "sinalInvertido": bool(foto and foto["inverter"]),
+        "data": [{
+            "id": f"A{n['linha_a']}" if n["linhas_a"] else f"B{n['linha_b']}",
+            "situacao": _SITUACAO.get(n["status"]), "grupo": n["grupo"],
+            # Na linha estornada, `key_id` guarda "Estorno c/", que não é uma chave.
+            "chave": n["key_id"] if n["key_id"] in chaves else None,
+            "chaveValor": n["chave_valor"],
+            "valorA": _numero(n["valor_a"]), "valorB": _numero(n["valor_b"]),
+            "diferenca": _numero(n["dif"]), "linhasA": n["linhas_a"], "linhasB": n["linhas_b"],
+            **{x: valores[x].get(n[f"linha_{x}"]) for x in _LADOS},
+        } for n in pagina],
+    }
+
+
+def contar(con: Con, tabela: str) -> dict[str, Any]:
+    """O `resumo` de `listar`, sem busca, e quantas linhas cada base tem no resultado."""
+    [(fatias,)] = con.execute(
+        f"{_notas_sql(tabela, None)}, fatias AS ({_fatias_sql()}) {_LISTA_DE_FATIAS}").fetchall()
+    fatias = fatias or []
+    return {**_resumo(fatias, comparou=bool(_chaves(con, tabela))),
+            "linhas": {x: sum(f[f"linhas_{x}"] for f in fatias) for x in _LADOS}}
+
+
+# ---------------------------------------------------------------------- notas
+
+
+def _notas_sql(
+    tabela: str, foto: dict[str, Any] | None, *, achada: str = "true", exata: str = "false",
+) -> str:
+    """`WITH ... notas AS (...)`, para completar com um SELECT.
+
+    `achada`: condição da busca sobre as linhas; basta uma casar para a nota entrar, inteira.
+    `exata`: a linha tem o termo como chave. `any_value` serve porque o motor grava os mesmos
+    status, grupo, somas e diferença em todas as linhas da nota.
+    """
+    def valor(x: str) -> str:
+        if foto and foto[f"valor_{x}"] is None:  # rodada sem valor deste lado: o motor grava zero
+            return "NULL::DOUBLE"
+        return f"max(value_{x}) FILTER (origem = '{x.upper()}')"
+
+    return f"""WITH linhas AS (
+        SELECT *, {achada} AS achada, {exata} AS exata,
+               CASE WHEN chave_valor IS NULL THEN origem || row_id
+                    ELSE key_id || '|' || chave_valor END AS nota
+        FROM {_aspas(tabela)}),
+    notas AS MATERIALIZED (
+        SELECT any_value(status) AS status, any_value(grupo) AS grupo, any_value(key_id) AS key_id,
+               any_value(chave_valor) AS chave_valor,
+               count(*) FILTER (origem = 'A') AS linhas_a, count(*) FILTER (origem = 'B') AS linhas_b,
+               min(row_id) FILTER (origem = 'A') AS linha_a, min(row_id) FILTER (origem = 'B') AS linha_b,
+               {valor('a')} AS valor_a, {valor('b')} AS valor_b,
+               -- Sem comparação, o motor grava o próprio valor ou zero, e nenhum dos dois é diferença.
+               max(difference) FILTER (status IN ('{STATUS_FOUND_DIFF}', '{STATUS_CONCILIADO}')) AS dif,
+               bool_or(exata) AS exata
+        FROM linhas GROUP BY nota HAVING bool_or(achada))"""
+
+
+def _fatias_sql(filtro: str = "true") -> str:
+    """Contagens e somas por status, grupo, lado e `no_filtro`: dão o resumo, o total e as somas."""
+    return (f"SELECT status, grupo, linhas_a > 0 AS tem_a, COALESCE({filtro}, false) AS no_filtro, "
+            "count(*) AS notas, sum(linhas_a) AS linhas_a, sum(linhas_b) AS linhas_b, "
+            "fsum(valor_a) AS valor_a, fsum(valor_b) AS valor_b, fsum(dif) AS dif "
+            "FROM notas GROUP BY 1, 2, 3, 4")
+
+
+_LISTA_DE_FATIAS = "SELECT list(f ORDER BY f.status, f.grupo) FROM fatias f"
+
+
+def _filtro(situacao: str | None, grupo: str | None, lado: str | None) -> tuple[str, list[object]]:
+    """Condição sobre `notas`."""
+    condicoes: list[str] = []
+    params: list[object] = []
+    if situacao:
+        if situacao not in SITUACOES:
+            raise ValueError(f"Situação desconhecida: {situacao}.")
+        condicoes.append("status = ?")
+        params.append(SITUACOES[situacao])
+    if grupo is not None:
+        condicoes.append("grupo = ?" if grupo else "grupo IS NULL")
+        params += [grupo] if grupo else []
+    if lado:
+        if lado not in _LADOS:
+            raise ValueError(f"Lado desconhecido: {lado}.")
+        condicoes.append(f"linhas_{lado} > 0")
+    return " AND ".join(condicoes) or "true", params
+
+
+def _resumo(fatias: Iterable[dict[str, Any]], *, comparou: bool) -> dict[str, Any]:
+    """Notas por situação e, se a rodada não comparou as bases, por grupo em cada uma."""
+    situacao = dict.fromkeys(SITUACOES, 0)
+    grupo: dict[str, dict[str, int]] = {x: {} for x in _LADOS}
+    for f in fatias:
+        if f["status"] in _SITUACAO:
+            situacao[_SITUACAO[f["status"]]] += f["notas"]
+        if not comparou:
+            do_lado, nome = grupo["a" if f["tem_a"] else "b"], f["grupo"] or ""
+            do_lado[nome] = do_lado.get(nome, 0) + f["notas"]
+    return {"situacao": situacao, "grupo": grupo}
+
+
+# -------------------------------------------------------------------- colunas
+
+
+def _colunas(con: Con, tabela: str, foto: dict[str, Any] | None) -> dict[str, list[dict[str, Any]]]:
+    """As colunas de cada base. Primeiro as `padrao`, que a tela mostra de saída, na ordem delas.
+
+    Sem fotografia, só se conhecem as que estão no JSON da linha: as das chaves e a de valor.
+    """
+    if foto is None:
+        out = {}
+        for x in _LADOS:
+            linha = con.execute(f"SELECT {x}_values FROM {_aspas(tabela)} "
+                                f"WHERE {x}_values IS NOT NULL LIMIT 1").fetchone()
+            out[x] = [{"nome": n, "titulo": n, "monetaria": False, "padrao": True}
+                      for n in (json.loads(linha[0]) if linha else {})]
+        return out
+    out = {}
+    for x, lado in _LADOS.items():
+        todas = {c["nome"]: c for c in (foto[lado] or {"colunas": []})["colunas"]}
+        de_saida = [n for n in _de_saida(foto, x) if n in todas and not todas[n].get("derivada")]
+        out[x] = [{"nome": n, "titulo": todas[n]["titulo"], "monetaria": todas[n]["monetaria"],
+                   "padrao": n in de_saida} for n in dict.fromkeys([*de_saida, *todas])]
+    return out
+
+
+def _de_saida(foto: dict[str, Any], x: str) -> list[str]:
+    """As da primeira chave e as mapeadas, menos a de valor, que já tem a sua coluna na tela."""
+    if not foto["chaves"]:
+        return fotografia.colunas_da_regra(foto)[_LADOS[x]]
+    mapeadas = [par[0 if x == "a" else 1] for par in foto["mapeamentos"]]
+    return [n for n in [*foto["chaves"][0][x], *mapeadas] if n != foto[f"valor_{x}"]]
+
+
+def _conferir(pedidas: Sequence[str], colunas: list[dict[str, Any]]) -> list[str]:
+    """As pedidas, sem repetir. Só um nome da lista da base pode entrar no SQL."""
+    existem = {c["nome"] for c in colunas}
+    for nome in pedidas:
+        if nome not in existem:
+            raise ValueError(f'A coluna "{nome}" não existe nesta conciliação.')
+    return list(dict.fromkeys(pedidas))
+
+
+def _valores(
+    con: Con, tabela: str, foto: dict[str, Any] | None, x: str, linhas: Sequence[int | None],
+    colunas: Sequence[str],
+) -> dict[int, dict[str, Any]]:
+    """{linha: {coluna: valor}}. Coluna monetária sai como número; se ilegível, como veio."""
+    ids = ", ".join(str(int(i)) for i in linhas if i is not None)
+    if not ids:
+        return {}
+    if foto is None:
+        return {i: {c: dados[c] for c in colunas} for i, dados in (
+            (r[0], json.loads(r[1])) for r in con.execute(
+                f"SELECT row_id, {x}_values FROM {_aspas(tabela)} "
+                f"WHERE origem = '{x.upper()}' AND row_id IN ({ids})").fetchall())}
+    base = foto[_LADOS[x]]
+    monetarias = {c["nome"] for c in base["colunas"] if c["monetaria"]}
+
+    def campo(c: str) -> str:
+        """(texto, lido com ponto decimal, lido com ponto de milhar)"""
+        ref = _aspas(c)
+        return f"row({ref}, " + ", ".join(
+            valor_sql(ref, ponto_milhar=pm) if c in monetarias else "NULL" for pm in (False, True)) + ")"
+
+    lidas = con.execute(f"SELECT {', '.join(['rowid', *map(campo, colunas)])} "
+                        f"FROM {_aspas(base['tabela'])} WHERE rowid IN ({ids})").fetchall()
+    out: dict[int, dict[str, Any]] = {r[0]: {} for r in lidas}
+    for k, c in enumerate(colunas, 1):
+        # Só "1.234" muda com o jeito da coluna, e descobrir o jeito exige ler a coluna inteira.
+        milhar = any(r[k][1] != r[k][2] for r in lidas) and usa_ponto_milhar(con, base["tabela"], c)
+        for r in lidas:
+            texto, numero = r[k][0], r[k][2 if milhar else 1]
+            out[r[0]][c] = texto if numero is None else numero + 0.0
+    return out
+
+
+# ---------------------------------------------------------------------- comum
+
+
+def _chaves(con: Con, tabela: str) -> list[str]:
+    """As colunas CHAVE_n do resultado. Nenhuma: a rodada não comparou as bases."""
+    cols = con.execute(f"SELECT * FROM {_aspas(tabela)} LIMIT 0").description
+    return [c[0] for c in cols if re.fullmatch(r"CHAVE_\d+", c[0])]
+
+
+def _numero(n: float | None) -> float | None:
+    """Seis casas, como o motor, e zero sem sinal: com o sinal invertido, 0 vira -0.0."""
+    return None if n is None else round(n, 6) + 0.0
+
+
+def _aspas(nome: str) -> str:
+    return '"' + nome.replace('"', '""') + '"'
