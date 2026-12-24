@@ -58,10 +58,17 @@ class Fotografo:
             for r in rows
         ]
 
-    def ids(self, job: Any) -> dict[str, list[int]]:
-        """As bases de cada lado que alguma etapa usa: as do job ou, sem escolha, as da regra."""
+    def ids(self, job: Any, *, tolerante: bool = False) -> dict[str, list[int]]:
+        """As bases de cada lado que alguma etapa usa: as do job ou, sem escolha, as da regra.
+
+        `tolerante`: para a lista. Lado sem base, ou que dependia de uma regra excluída, vem vazio
+        em vez de levantar erro.
+        """
         rodar = etapas(job)
-        config = self._config(job) if CONCILIACAO in rodar else {}
+        config: dict[str, Any] | None = {}
+        if CONCILIACAO in rodar:
+            config = (self._configs.get_conciliacao(int(job["config_conciliacao_id"] or 0))
+                      if tolerante else self._config(job))
         regras = {"base_a": self._regra(job, ESTORNO), "base_b": self._regra(job, CANCELAMENTO)}
         out: dict[str, list[int]] = {}
         for lado, regra, coluna, tipo, nome in (
@@ -72,10 +79,10 @@ class Fotografo:
             if CONCILIACAO not in rodar and regra not in rodar:
                 continue
             varias = json.loads(job[tipo]) if job[tipo] else []
-            uma = (job[f"{coluna}_override"] or config.get(coluna)
-                   or (regras[lado] or {}).get("base_id"))
+            uma = job[f"{coluna}_override"] or (None if config is None else (
+                config.get(coluna) or (regras[lado] or {}).get("base_id")))
             out[lado] = [int(i) for i in varias] or ([int(uma)] if uma else [])
-            if not out[lado]:
+            if not out[lado] and not tolerante:
                 raise ValueError(f"Escolha a base {nome}.")
         return out
 

@@ -8,6 +8,7 @@ Fluxo em DOIS passos (fiel à v1): POST /runs cria o run (status CREATED, não r
 from __future__ import annotations
 
 import json
+import logging
 import os
 from math import ceil
 from pathlib import Path
@@ -23,6 +24,7 @@ from .jobs import EM_ANDAMENTO
 from .keys import KeysService
 
 RUNS = "atribuicao_runs"
+_log = logging.getLogger(__name__)
 _VALID_TIPOS = {"CONTABIL", "FISCAL"}
 _MEDIA_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -126,6 +128,12 @@ class AtribuicaoService:
         with self._data.use() as con:
             feito = atribuir(con, config, table_origem=origem_table,
                              table_destino=destino_table, result=result_table)
+            try:
+                total_destino = _contar_linhas(con, destino_table)
+            except Exception as e:  # a contagem é acessória; a mensagem pode trazer dado do cliente
+                _log.warning("Atribuição %s: total do destino não gravado (%s)",
+                             run_id, type(e).__name__)
+                total_destino = None
             if run["update_original_base"]:
                 destino_table = versoes.tabela_para_alterar(self._store, con, int(destino_id))
                 aplicar_no_destino(con, selected, table_destino=destino_table, result=result_table)
@@ -136,8 +144,9 @@ class AtribuicaoService:
         with self._store.tx() as con:
             con.execute(
                 f"UPDATE {RUNS} SET pipeline_stage='done', pipeline_progress=100, "
-                "result_table_name=?, updated_at=datetime('now') WHERE id=?",
-                (result_table, run_id),
+                "result_table_name=?, linhas=?, total_destino=?, updated_at=datetime('now') "
+                "WHERE id=?",
+                (result_table, feito.linhas, total_destino, run_id),
             )
 
     # ------------------------------------------------------------------ read
@@ -151,10 +160,12 @@ class AtribuicaoService:
             f"SELECT * FROM {RUNS}{where} ORDER BY id DESC LIMIT ? OFFSET ?",
             params + (page_size, offset),
         )
+        avisos = self._avisos.resumir("atribuicao", [r["id"] for r in rows])
         return {
             "page": page, "pageSize": page_size, "total": total,
             "totalPages": ceil(total / page_size) if page_size else 0,
-            "data": [self._enrich(dict(r)) for r in rows],
+            "data": [{**self._enrich(dict(r)), "avisos": avisos[r["id"]]["quantidade"]}
+                     for r in rows],
         }
 
     def get_run(self, run_id: int) -> dict[str, Any] | None:
@@ -319,6 +330,10 @@ class AtribuicaoService:
 
 def _cols_for(pair_cols: dict[str, list[str]], tipo: str) -> list[str]:
     return pair_cols["contabil"] if tipo == "CONTABIL" else pair_cols["fiscal"]
+
+
+def _contar_linhas(con: Any, table: str) -> int:
+    return int(con.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0])
 
 
 def _table_exists(con: Any, table: str) -> bool:

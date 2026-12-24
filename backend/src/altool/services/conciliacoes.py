@@ -175,13 +175,19 @@ class ConciliacaoService:
                 cancelamento=CancelamentoConfig(**c) if c else None,
                 table_a=a and a["tabela"], table_b=b and b["tabela"],
                 result=result_table, conciliar=fotografia.CONCILIACAO in foto["etapas"],
+                etapa=lambda nome: self._set_etapa(job_id, nome),
             )
+            try:
+                resumo = json.dumps(notas.contar(con, result_table), ensure_ascii=False)
+            except Exception as e:  # a contagem é acessória; a mensagem pode trazer dado do cliente
+                _log.warning("Conciliação %s: contagem não gravada (%s)", job_id, type(e).__name__)
+                resumo = None
         self._avisos.registrar("conciliacao", job_id, [*feito.avisos, *avisos])
         with self._store.tx() as con:
             con.execute(
                 f"UPDATE {TABLE} SET pipeline_stage='done', pipeline_progress=100, "
-                "result_table_name=?, updated_at=datetime('now') WHERE id=?",
-                (result_table, job_id),
+                "result_table_name=?, resumo=?, updated_at=datetime('now') WHERE id=?",
+                (result_table, resumo, job_id),
             )
 
     # ------------------------------------------------------------------ read
@@ -195,11 +201,45 @@ class ConciliacaoService:
             f"SELECT * FROM {TABLE}{where} ORDER BY id DESC LIMIT ? OFFSET ?",
             params + (page_size, offset),
         )
+        jobs = [dict(r) for r in rows]
+        bases = self._bases_da_lista(jobs)
+        avisos = self._avisos.resumir("conciliacao", [j["id"] for j in jobs])
         return {
             "page": page, "pageSize": page_size, "total": total,
             "totalPages": ceil(total / page_size) if page_size else 0,
-            "data": [_publico(dict(r)) for r in rows],
+            "data": [{**_publico(j), "bases": bases[j["id"]],
+                      "avisos": avisos[j["id"]]["quantidade"]} for j in jobs],
         }
+
+    def _bases_da_lista(self, jobs: list[dict[str, Any]]) -> dict[int, dict[str, list[Any]]]:
+        """Por job, as bases de cada lado: as da fotografia ou, antes de rodar, as de hoje.
+
+        Um job estragado fica com os lados vazios; não derruba a lista.
+        """
+        out: dict[int, dict[str, list[Any]]] = {j["id"]: {"a": [], "b": []} for j in jobs}
+        previstas: dict[int, dict[str, list[int]]] = {}
+        for job in jobs:
+            try:
+                if job["fotografia"]:
+                    out[job["id"]] = _bases_da_foto(json.loads(job["fotografia"]))
+                else:
+                    previstas[job["id"]] = self._fotos.ids(job, tolerante=True)
+            except Exception as e:
+                _log.warning("Conciliação %s sem as bases na lista (%s)",
+                             job["id"], type(e).__name__)
+        ids = sorted({i for lados in previstas.values() for v in lados.values() for i in v})
+        if not ids:
+            return out
+        hoje = {r["id"]: {"id": r["id"], "nome": str(r["nome"] or f"Base {r['id']}"),
+                          "periodo": r["periodo"] or None} for r in self._store.query_all(
+            f"SELECT id, nome, periodo FROM bases WHERE id IN ({', '.join('?' * len(ids))})",
+            tuple(ids))}
+        for job_id, lados in previstas.items():
+            for x in "ab":
+                do_lado = lados[f"base_{x}"]
+                if all(i in hoje for i in do_lado):  # faltando uma, o lado fica vazio
+                    out[job_id][x] = [hoje[i] for i in do_lado]
+        return out
 
     def existe(self, job_id: int) -> bool:
         return self._store.query_one(f"SELECT 1 FROM {TABLE} WHERE id = ?", (job_id,)) is not None
@@ -209,8 +249,7 @@ class ConciliacaoService:
         if job is None:
             return None
         foto = json.loads(job["fotografia"]) if job.get("fotografia") else {}
-        bases = {lado: [{"id": p["id"], "nome": p["nome"], "periodo": p["periodo"]} for p in
-                        fotografia.partes(foto.get(f"base_{lado}")) if p["nome"]] for lado in "ab"}
+        bases = _bases_da_foto(foto)
         return {"job": {**_publico(job), **self._nomes_das_regras(job), "bases": bases},
                 "metrics": self._metrics(job)}
 
@@ -421,6 +460,10 @@ class ConciliacaoService:
         return {"path": str(p), "filename": p.name,
                 "media_type": _MEDIA.get(p.suffix.lower(), "application/octet-stream")}
 
+    def _set_etapa(self, job_id: int, etapa: str) -> None:
+        with self._store.tx() as con:
+            con.execute(f"UPDATE {TABLE} SET pipeline_stage=? WHERE id=?", (etapa, job_id))
+
     def _set_export(self, job_id: int, status: str, progress: float | None) -> None:
         with self._store.tx() as con:
             con.execute(
@@ -535,7 +578,20 @@ def _publico(job: dict[str, Any]) -> dict[str, Any]:
     """O job como a API devolve: as etapas em lista e sem o que é interno."""
     internos = {"fotografia", "bases_a", "bases_b"}
     return {**{k: v for k, v in job.items() if k not in internos},
-            "etapas": fotografia.etapas(job)}
+            "etapas": fotografia.etapas(job), "resumo": _resumo_gravado(job)}
+
+
+def _resumo_gravado(job: dict[str, Any]) -> dict[str, Any] | None:
+    try:
+        return json.loads(job["resumo"]) if job.get("resumo") else None
+    except ValueError:
+        _log.warning("Conciliação %s com o resumo ilegível", job.get("id"))
+        return None
+
+
+def _bases_da_foto(foto: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    return {x: [{"id": p["id"], "nome": p["nome"], "periodo": p["periodo"]} for p in
+                fotografia.partes(foto.get(f"base_{x}")) if p["nome"]] for x in "ab"}
 
 
 def _planilhas(foto: dict[str, Any], pedidas: list[str] | None) -> list[str]:

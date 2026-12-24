@@ -22,7 +22,7 @@ from ..engine.ingest import IngestSpec, ResultadoIngestao, ingest
 from ..metadata.store import MetadataStore
 from . import colunas_valor, versoes
 from .avisos import AvisosService
-from .jobs import EM_ANDAMENTO, enqueue_ingest, latest_ingest_job_for_base
+from .jobs import EM_ANDAMENTO, enqueue_ingest
 
 _log = logging.getLogger(__name__)
 _DERIVED_SYNC_MAX = 10_000  # acima disso, derivação vira job assíncrono (igual à v1)
@@ -113,8 +113,12 @@ class BasesService:
             f"SELECT * FROM bases{clause} ORDER BY id DESC LIMIT ? OFFSET ?",
             tuple(params) + (page_size, offset),
         )
+        data = self._enrich(rows)
+        avisos = self._avisos.resumir("base", [b["id"] for b in data])
+        for base in data:
+            base["aviso"] = avisos[base["id"]]["pior"]
         return {
-            "data": [self._enrich(r) for r in rows],
+            "data": data,
             "page": page, "pageSize": page_size,
             "total": total, "totalPages": ceil(total / page_size) if page_size else 0,
         }
@@ -123,7 +127,7 @@ class BasesService:
         row = self._store.query_one("SELECT * FROM bases WHERE id = ?", (base_id,))
         if row is None:
             return None
-        base = self._enrich(row)
+        [base] = self._enrich([row])
         base["rowCount"] = self._row_count(row["tabela_sqlite"])
         return base
 
@@ -184,9 +188,9 @@ class BasesService:
                     (base_id, idx, excel, sqlite_name),
                 )
             con.execute(
-                "UPDATE bases SET tabela_sqlite=?, coluna_valor=NULL, conversion_status='READY', "
-                "updated_at=datetime('now') WHERE id=?",
-                (table, base_id),
+                "UPDATE bases SET tabela_sqlite=?, linhas=?, coluna_valor=NULL, "
+                "conversion_status='READY', updated_at=datetime('now') WHERE id=?",
+                (table, lido.linhas, base_id),
             )
         versoes.limpar(self._store, self._data, base_id)
         avisos = _avisos_da_leitura(lido)
@@ -368,13 +372,22 @@ class BasesService:
         return {"success": True}
 
     # ------------------------------------------------------------------ helpers
-    def _enrich(self, row: sqlite3.Row) -> dict[str, Any]:
-        base = dict(row)
-        job = latest_ingest_job_for_base(self._store, int(row["id"]))
-        base["ingest_job"] = dict(job) if job else None
-        base["ingest_status"] = job["status"] if job else None
-        base["ingest_in_progress"] = bool(job and job["status"] in EM_ANDAMENTO)
-        return base
+    def _enrich(self, rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
+        """O cadastro com o estado da leitura, numa consulta só para todas as linhas."""
+        ids = [int(r["id"]) for r in rows]
+        jobs = {int(j["base_id"]): dict(j) for j in self._store.query_all(
+            "SELECT * FROM ingest_jobs WHERE id IN (SELECT max(id) FROM ingest_jobs "
+            f"WHERE base_id IN ({', '.join('?' * len(ids))}) GROUP BY base_id)", tuple(ids))}
+        bases = []
+        for row in rows:
+            base = dict(row)
+            base["rowCount"] = base.pop("linhas")
+            job = jobs.get(int(row["id"]))
+            base["ingest_job"] = job
+            base["ingest_status"] = job["status"] if job else None
+            base["ingest_in_progress"] = bool(job and job["status"] in EM_ANDAMENTO)
+            bases.append(base)
+        return bases
 
     def _row_count(self, table: str | None) -> int | None:
         if not table:

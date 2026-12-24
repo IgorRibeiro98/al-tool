@@ -6,7 +6,9 @@ Storage híbrido: MetadataStore (SQLite) para metadados; DuckDBStore para dados 
 
 from __future__ import annotations
 
+import logging
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -18,6 +20,7 @@ from .. import __version__
 from ..engine.data_store import DuckDBStore, default_data_store
 from ..engine.db import duckdb_version
 from ..metadata.store import MetadataStore, default_store
+from ..services import retroativo
 from ..services.atribuicoes import AtribuicaoService
 from ..services.avisos import AvisosService
 from ..services.bases import BasesService
@@ -62,9 +65,16 @@ def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = No
     @asynccontextmanager
     async def lifespan(_app: FastAPI):  # type: ignore[no-untyped-def]
         worker.start()
+        fechando = threading.Event()
+        antigos = threading.Thread(
+            target=_preencher_contagens, args=(store, data, fechando), name="retroativo",
+            daemon=True)
+        antigos.start()
         try:
             yield
         finally:
+            fechando.set()
+            antigos.join(timeout=2.0)
             worker.stop()
 
     app = FastAPI(title="AL-Tool v2", version=__version__, lifespan=lifespan)
@@ -112,6 +122,13 @@ def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = No
 
     _mount_spa(app)  # serve o SPA React (client/dist) — registrado por último (catch-all)
     return app
+
+
+def _preencher_contagens(store: MetadataStore, data: DuckDBStore, parar: threading.Event) -> None:
+    try:
+        retroativo.preencher(store, data, parar=parar)
+    except Exception as e:  # o app abre e funciona sem as contagens antigas
+        logging.getLogger(__name__).warning("Contagens antigas não gravadas (%s)", type(e).__name__)
 
 
 def _mount_spa(app: FastAPI) -> None:

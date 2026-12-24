@@ -292,6 +292,11 @@ _MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE jobs_conciliacao ADD COLUMN etapas TEXT",
     "ALTER TABLE jobs_conciliacao ADD COLUMN bases_a TEXT",
     "ALTER TABLE jobs_conciliacao ADD COLUMN bases_b TEXT",
+    # Contagens gravadas ao terminar o trabalho: as listas não consultam o DuckDB.
+    "ALTER TABLE jobs_conciliacao ADD COLUMN resumo TEXT",  # JSON de `notas.contar`
+    "ALTER TABLE bases ADD COLUMN linhas INTEGER",
+    "ALTER TABLE atribuicao_runs ADD COLUMN linhas INTEGER",  # linhas do destino com par
+    "ALTER TABLE atribuicao_runs ADD COLUMN total_destino INTEGER",
 )
 
 

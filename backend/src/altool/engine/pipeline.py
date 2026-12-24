@@ -6,7 +6,7 @@ Estorno e cancelamento viram marcas: a linha já sai com o status e não entra n
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Sequence
+from typing import Callable, Sequence
 
 import duckdb
 
@@ -151,18 +151,22 @@ def run_conciliacao(
     table_b: str | None = "base_b",
     result: str = "conciliacao_result",
     conciliar: bool = True,
+    etapa: Callable[[str], None] = lambda _: None,
 ) -> ConciliacaoResult:
     """Resultado nível-linha em `result`, mais as contagens e os avisos.
 
     `conciliar=False` roda só o estorno (Base A) e o cancelamento (Base B) informados.
+    `etapa` é avisado do nome de cada passo antes de ele começar.
     """
     avisos: list[Aviso] = []
     marks_a: Marcas = {}
     if estorno is not None and table_a:
+        etapa("aplicando_estorno")
         marks_a, novos = marcas_de_estorno(con, estorno, table_a)
         avisos += novos
     marks_b: Marcas = {}
     if cancelamento is not None and table_b:
+        etapa("aplicando_cancelamento")
         marks_b, novos = marcas_de_cancelamento(con, cancelamento, table_b)
         avisos += novos
     elif conciliar:
@@ -170,6 +174,8 @@ def run_conciliacao(
             "SEM_CANCELAMENTO", ALERTA,
             "Esta conciliação rodou sem regra de notas canceladas.", 0))
 
+    if conciliar:
+        etapa("conciliando")
     linhas = conciliar_multichave(
         con, keys, value_col_a=value_col_a, value_col_b=value_col_b,
         inverter=inverter, limite=limite, table_a=table_a, table_b=table_b,

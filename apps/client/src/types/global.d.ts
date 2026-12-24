@@ -19,6 +19,10 @@ declare global {
         subtype?: string | null;
         reference_base_id?: number | null;
         coluna_valor?: string | null;
+        // linhas da última leitura (na lista, sem consultar o banco de dados); nulo: não contadas
+        rowCount?: number | null;
+        // o aviso mais grave, sem os informativos (só na lista)
+        aviso?: { severidade: 'erro' | 'alerta'; mensagem: string } | null;
         // ingest job info (added to support background ingestion status)
         ingest_in_progress?: boolean;
         ingest_status?: JobStatus | null;
@@ -136,8 +140,12 @@ declare global {
         nome?: string | null;
         config_conciliacao_id?: number | null;
         etapas: EtapaConciliacao[];
-        // bases usadas de cada lado (só nos detalhes, depois que o job roda)
+        // bases de cada lado: na lista, sempre; nos detalhes, depois que o job roda
         bases?: { a: BaseDoJob[]; b: BaseDoJob[] };
+        // contagens gravadas quando a rodada termina; nulo antes disso
+        resumo?: import('@/hooks/useNotas').NotasContadas | null;
+        // quantos avisos, sem os informativos (só na lista)
+        avisos?: number;
         config_estorno_id?: number | null;
         config_cancelamento_id?: number | null;
         config_mapeamento_id?: number | null;
