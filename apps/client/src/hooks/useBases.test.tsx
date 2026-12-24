@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { novoQueryClient } from "@/lib/queryClient";
 import { fetchBases, getBaseColumns } from "@/services/baseService";
-import { useBaseColumnsQuery, useBasesQuery } from "./useBases";
+import { useBasesQuery, useColunasDasBases } from "./useBases";
 
 vi.mock("@/services/baseService");
 
@@ -17,7 +17,7 @@ it("quem volta para a janela vê o que outra mudou nas bases, e só a lista é b
     vi.mocked(getBaseColumns).mockResolvedValue(vazia);
     const cache = novoQueryClient();
     const comCache = ({ children }: { children: ReactNode }) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
-    renderHook(() => [useBasesQuery(), useBaseColumnsQuery(1)], { wrapper: comCache });
+    renderHook(() => [useBasesQuery(), useColunasDasBases([1])], { wrapper: comCache });
     await waitFor(() => expect([fetchBases, getBaseColumns].map((f) => vi.mocked(f).mock.calls.length)).toEqual([1, 1]));
 
     await act(() => vi.advanceTimersByTimeAsync(70_000));

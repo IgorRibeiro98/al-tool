@@ -88,7 +88,7 @@ al-tool/
 | Workspace | Tecnologias | Responsabilidade |
 |-----------|-------------|------------------|
 | `apps/api` | Express, Knex, better-sqlite3, TypeScript | API REST, pipeline de processamento, jobs, exportação |
-| `apps/client` | React 18, Vite, Tailwind, shadcn-ui, MUI DataGrid | Interface do usuário, polling de jobs, visualização de dados |
+| `apps/client` | React 18, Vite, Tailwind, shadcn-ui | Interface do usuário, polling de jobs, visualização de dados |
 | `apps/desktop` | Electron, TypeScript | Orquestração, spawn da API, worker Python, empacotamento |
 | `packages/domain` | TypeScript | Tipos e interfaces de domínio |
 | `packages/shared` | TypeScript | Funções utilitárias compartilhadas |
@@ -876,7 +876,6 @@ GET /api/bases?page=2&pageSize=50
 | TypeScript | Tipagem estática |
 | Tailwind CSS | Estilização utility-first |
 | shadcn-ui | Componentes UI |
-| MUI DataGrid | Tabelas de alto volume |
 | React Query | Gerenciamento de estado server-side |
 | React Router | Navegação |
 | Sonner | Notificações toast |
@@ -885,12 +884,20 @@ GET /api/bases?page=2&pageSize=50
 
 | Página | Rota | Descrição |
 |--------|------|-----------|
-| Dashboard | `/` | Visão geral |
-| Bases | `/bases` | Lista e upload de bases |
-| Base Details | `/bases/:id` | Detalhes e dados de uma base |
-| Conciliações | `/conciliacoes` | Lista de jobs |
-| Conciliação Details | `/conciliacoes/:id` | Detalhes e resultados |
-| Configurações | `/configs/*` | Configurações diversas |
+| Conciliações | `/` | As contas em T, o que falta conciliar e, sem nada cadastrado, o primeiro uso |
+| Nova conciliação | `/conciliacoes/new` | Bases dos dois lados e as regras |
+| Resultado | `/conciliacoes/:id` | As notas por situação, os detalhes da rodada e a exportação |
+| Bases | `/bases` | Por período, contábil e fiscal |
+| Importar bases | `/bases/new` | Arquivos dos dois lados, com período e subtipo |
+| Uma base | `/bases/:id` | A planilha importada e a coluna de valor |
+| Atribuições | `/atribuicoes` | As cópias de colunas de uma base para outra |
+| Nova atribuição | `/atribuicoes/new` | Bases, chaves e colunas a copiar |
+| Resultado da atribuição | `/atribuicoes/:id` | As linhas que receberam as colunas |
+| Regras | `/regras/:tipo/:id` | Conciliação, estorno, cancelamento, mapeamento, chaves e subtipos |
+| Ativar licença | `/license/activate` | Só quando o licenciamento está ligado e falta ativar |
+| Licença bloqueada | `/license/blocked` | Licença vencida, revogada ou há tempo demais sem confirmar |
+
+Os endereços antigos (`/conciliacoes` e `/configs/*`) levam aos novos.
 
 ### Polling de Jobs
 
@@ -912,7 +919,7 @@ const shouldPoll =
 # Iniciar dev server
 npm run client:dev
 
-# Acessar em http://localhost:5173
+# Acessar em http://localhost:8080
 ```
 
 ### Variáveis de Ambiente
@@ -1277,7 +1284,7 @@ Escopos: api, client, desktop, pipeline, docs
 | `apps/api/src/worker/jobRunner.ts` | Executor de jobs |
 | `apps/api/src/services/ConciliacaoExportService.ts` | Exportação |
 | `apps/desktop/src/main.ts` | Entry point Electron |
-| `apps/client/src/pages/Conciliacoes.tsx` | Página de jobs |
+| `apps/client/src/pages/conciliacoes/Conciliacoes.tsx` | Página inicial |
 
 ### Variáveis Essenciais
 

@@ -6,7 +6,6 @@ import {
     colunas,
     dialogo,
     endereco,
-    enviados,
     escolher,
     escrever,
     grupo,

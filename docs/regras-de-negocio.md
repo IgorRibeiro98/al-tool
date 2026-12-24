@@ -662,15 +662,17 @@ Define correspondência entre colunas de bases diferentes:
   nome: string,
   descricao?: string,
   base_tipo: 'CONTABIL' | 'FISCAL',
-  base_subtipo: string,           // Deve existir em base_subtypes
+  base_subtipo: string,           // Nome de um subtipo; a API não confere se ele existe
   columns: string[]               // Lista de colunas que compõem a chave
 }
 ```
 
 **Validações:**
-- `nome` único por `base_tipo` + `base_subtipo`
-- `columns` não pode ser vazio
-- Cada coluna deve ser string não-vazia
+- Ao criar, `nome` e `columns` não podem ser vazios (400).
+- `nome` pode se repetir, inclusive no mesmo tipo e subtipo. Quem identifica a chave é o id; a tela mostra o que
+  distingue as de mesmo nome.
+- `base_tipo` não muda enquanto um par ou uma regra de conciliação usa a chave (400).
+- Não dá para excluir a que está em uso por um par, por uma regra ou por uma atribuição que ainda pode rodar (409).
 
 ### 8.2.1 Subtipos (`base_subtypes`)
 
@@ -695,10 +697,12 @@ O subtipo separa bases do mesmo tipo, como razão e balancete. Bases (`bases.sub
 ```
 
 **Validações:**
+- Os dois ids são obrigatórios ao criar, e cada chave precisa existir (400).
 - `contabil_key_id` deve referenciar chave com `base_tipo = 'CONTABIL'`
 - `fiscal_key_id` deve referenciar chave com `base_tipo = 'FISCAL'`
-- `base_subtipo` das chaves deve ser compatível
-- Par de IDs deve ser único
+- `nome` e o par de ids podem se repetir, e o subtipo de um lado não é comparado com o do outro.
+- Não dá para excluir o par em uso por uma regra ou por uma atribuição que ainda pode rodar (409). Ao excluir, vão
+  junto as chaves dos lados que mais ninguém usa.
 
 ### 8.4 Configuração de Conciliação (`configs_conciliacao`)
 
@@ -729,7 +733,7 @@ O subtipo separa bases do mesmo tipo, como razão e balancete. Bases (`bases.sub
   coluna_b: string,          // Coluna de referência B
   coluna_soma: string,       // Coluna de valor para soma
   limite_zero?: number,      // Tolerância (default: 0)
-  ativa?: boolean            // default: true
+  ativa?: boolean            // default: true; ver 8.7
 }
 ```
 
@@ -742,9 +746,20 @@ O subtipo separa bases do mesmo tipo, como razão e balancete. Bases (`bases.sub
   coluna_indicador: string,  // Coluna que indica status
   valor_cancelado: string,   // Valor que indica cancelamento
   valor_nao_cancelado: string,
-  ativa?: boolean            // default: true
+  ativa?: boolean            // default: true; ver 8.7
 }
 ```
+
+### 8.7 Regra inativa
+
+Só as regras de estorno e de cancelamento têm `ativa`. Com `ativa = false`:
+
+- A regra não é oferecida em Nova conciliação. Se todas as de um tipo estão inativas, a etapa não pode ser marcada.
+- **Rodar de novo** uma conciliação que a usou deixa a regra de fora e diz isso na tela. Se só uma outra do mesmo
+  tipo está ativa, ela entra no lugar.
+- As conciliações já feitas não mudam, e a regra continua na lista de Regras, onde se ativa de novo.
+
+Quem aplica isso é a tela. A API não confere: um pedido que cita uma regra inativa roda com ela.
 
 ---
 
@@ -985,6 +1000,7 @@ Ver a seção 1.1.
 | 23/12/2026 | 1.1 | Valores, chaves, três passadas, estorno e cancelamento conforme o contador |
 | 23/12/2026 | 1.2 | Exportação: números, sinal da Base B, coluna chave e limite de linhas |
 | 24/12/2026 | 1.3 | Subtipos: nome único, e renomear leva junto bases e chaves |
+| 24/12/2026 | 1.4 | Regra inativa; chaves e pares: nomes podem se repetir |
 
 ---
 

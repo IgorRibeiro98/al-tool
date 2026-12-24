@@ -70,5 +70,3 @@ export function downloadConciliacaoFile(id: number) {
 export function deleteConciliacao(id: number) {
     return api.delete(`/conciliacoes/${id}`);
 }
-
-export default { fetchConciliacoes, fetchPendencias, createConciliacao, getConciliacao, exportConciliacao, fetchExportStatus, downloadConciliacaoFile, deleteConciliacao };

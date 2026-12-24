@@ -1,6 +1,4 @@
-import { Toaster as AppToaster } from "@/components/ui/toaster";
-import { Toaster as SonnerToaster } from "@/components/ui/sonner";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { Toaster } from "@/components/ui/sonner";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, useLocation, useNavigate, useParams, Navigate } from "react-router-dom";
 import { lazy, Suspense, useEffect } from 'react';
@@ -90,13 +88,10 @@ export const Rotas = () => (
 const App = () => (
     <ThemeProvider attribute="class" defaultTheme="system">
         <QueryClientProvider client={queryClient}>
-            <TooltipProvider>
-                <AppToaster />
-                <SonnerToaster />
-                <BrowserRouter>
-                    <Rotas />
-                </BrowserRouter>
-            </TooltipProvider>
+            <Toaster />
+            <BrowserRouter>
+                <Rotas />
+            </BrowserRouter>
         </QueryClientProvider>
     </ThemeProvider>
 );

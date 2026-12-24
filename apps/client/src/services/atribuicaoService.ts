@@ -116,14 +116,8 @@ export function getResults(id: number, page = 1, pageSize = 50, search?: string)
     return api.get<ResultadoDaAtribuicao>(`/atribuicoes/runs/${id}/results`, { params });
 }
 
-
-// Novo fluxo: checar status e baixar arquivo
 export function getExportStatus(id: number) {
     return api.get<{ status: 'ready' | 'processing' }>(`/atribuicoes/runs/${id}/export`);
-}
-
-export function getDownloadUrl(id: number) {
-    return `${api.defaults.baseURL || ''}/atribuicoes/runs/${id}/download-xlsx`;
 }
 
 export function downloadExportFile(id: number) {
@@ -133,15 +127,3 @@ export function downloadExportFile(id: number) {
 export function deleteRun(id: number) {
     return api.delete<{ failedFiles?: number }>(`/atribuicoes/runs/${id}`);
 }
-
-export default {
-    listRuns,
-    createRun,
-    getRun,
-    startRun,
-    getResults,
-    getExportStatus,
-    getDownloadUrl,
-    downloadExportFile,
-    deleteRun,
-};

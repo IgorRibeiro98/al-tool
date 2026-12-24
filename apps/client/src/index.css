@@ -2,9 +2,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
-All colors MUST be HSL.
-*/
+/* As cores ficam em HSL, sem `hsl()`: o tailwind.config.ts é quem as monta. */
 
 @layer base {
     :root {
@@ -97,7 +95,7 @@ All colors MUST be HSL.
         --linha: 210 20% 96% / 0.38;
         --marca-aviso: 38 92% 50%;
         --marca-erro: 0 84% 60%;
-        /* Sidebar levemente mais escura que o background geral */
+        /* Barra superior levemente mais escura que o fundo geral */
         --sidebar-background: 220 20% 9%;
         --sidebar-foreground: 210 20% 96%;
         --sidebar-primary: 162 100% 40%;

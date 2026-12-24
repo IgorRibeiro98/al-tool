@@ -19,7 +19,7 @@ import {
     type StatusDaExportacao,
 } from "@/services/conciliacaoService";
 import { fetchLicenseStatus } from "@/services/licenseService";
-import { fetchNota, fetchNotas, type CampoDaNota, type Nota, type NotaDetalhe, type PaginaDeNotas } from "@/services/notasService";
+import { fetchNota, fetchNotas, type CampoDaNota, type Nota, type NotaDetalhe } from "@/services/notasService";
 import { PainelExportar } from "./PainelExportar";
 import Resultado from "./Resultado";
 

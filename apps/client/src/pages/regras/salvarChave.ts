@@ -5,9 +5,7 @@ import { emLista } from "@/lib/periodo";
 import { createKeysPair, updateKeysPair } from "@/services/keysPairsService";
 import { createKey, deleteKey, updateKey } from "@/services/keysService";
 import { avulsa, CAMPO_DO_LADO, ladoCerto, lerListas, montada, soltas, type ChaveCadastrada, type ChaveDoLado, type Listas } from "./chavesCadastradas";
-import { oTipo } from "./tipos";
 import { SalvaEmParte } from "./useFormulario";
-import { nomeDaRegra } from "./useRegras";
 
 /** `chaveId` nulo: a chave deste lado ainda não existe, ou a que está nele é do outro tipo e não serve. */
 export type LadoChave = { chaveId: number | null; subtipo: string | null; colunas: string[] };
@@ -47,9 +45,7 @@ const corpoDe = ({ subtipo, colunas }: LadoChave) => ({ base_subtipo: subtipo, c
 export const ladosQueMudam = (r: RascunhoChave, gravada: ChaveCadastrada): Lado[] =>
     LADOS.filter((l) => r[l]?.chaveId != null && temAlgo(diferente(corpoDe(r[l]!), gravada[CAMPO_DO_LADO[l]])));
 
-/** Os nomes dos pares que dividem uma chave de lado com este. */
-export const outrosPares = (par: KeysPair, pares: KeysPair[], lados: Lado[] = LADOS): string[] => paresQueDividem(par, pares, lados).map((outro) => nomeDaRegra(outro, oTipo("chaves")));
-
+/** Os outros pares que dividem uma chave de lado com este. */
 export const paresQueDividem = <P extends KeysPair>(par: KeysPair, pares: P[], lados: Lado[] = LADOS): P[] =>
     pares.filter((outro) => outro.id !== par.id && lados.some((l) => par[`${CAMPO_DO_LADO[l]}_id`] != null && outro[`${CAMPO_DO_LADO[l]}_id`] === par[`${CAMPO_DO_LADO[l]}_id`]));
 

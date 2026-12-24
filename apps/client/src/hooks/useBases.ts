@@ -42,8 +42,5 @@ const consultaDeColunas = (id: number) => ({
     retry,
 });
 
-/** Colunas de uma base (cacheadas por base). */
-export const useBaseColumnsQuery = (baseId?: number | null) => useQuery<BaseColumn[]>(consultaDeColunas(Number(baseId)));
-
-/** As de várias bases, na ordem dada. */
+/** Colunas de várias bases (cacheadas por base), na ordem dada. */
 export const useColunasDasBases = (ids: number[]) => useQueries({ queries: ids.map(consultaDeColunas) });

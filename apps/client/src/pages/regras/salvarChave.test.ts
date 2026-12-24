@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from "vitest";
 import { avulsa, montada, type ChaveCadastrada, type ChaveDoLado, type Listas } from "./chavesCadastradas";
-import { outrosPares, salvarChave, type ApiChaves, type RascunhoChave } from "./salvarChave";
+import { paresQueDividem, salvarChave, type ApiChaves, type RascunhoChave } from "./salvarChave";
 import { SalvaEmParte } from "./useFormulario";
 
 const lado = (id: number, base_tipo: string, columns: string[], base_subtipo: string | null = null): ChaveDoLado => ({ id, nome: "Nota", base_tipo, base_subtipo, columns });
@@ -135,14 +135,15 @@ it("a chave que está no lado errado fica como está, até alguém mudar o lado:
     ]);
 });
 
-it("outrosPares: quem mais usa uma das chaves de lado, ou só a do lado que interessa", () => {
+it("paresQueDividem: quem mais usa uma das chaves de lado, ou só a do lado que interessa", () => {
     const par = (id: number, nome: string, contabil_key_id: number, fiscal_key_id: number) => ({ id, nome, contabil_key_id, fiscal_key_id });
     const nota = par(50, "Nota", 1, 2);
     const pares = [nota, par(51, "Nota e valor", 1, 3), par(52, "Só fiscal", 4, 2), par(53, "Outra", 5, 6), par(54, "Sem lados", null as never, null as never)];
-    expect(outrosPares(nota, pares)).toEqual(["Nota e valor", "Só fiscal"]);
-    expect(outrosPares(nota, pares, ["b"])).toEqual(["Só fiscal"]);
-    expect(outrosPares(nota, pares, [])).toEqual([]);
-    expect(outrosPares(pares[4], pares)).toEqual([]);
+    const nomes = (...args: Parameters<typeof paresQueDividem>) => paresQueDividem(...args).map((p) => p.nome);
+    expect(nomes(nota, pares)).toEqual(["Nota e valor", "Só fiscal"]);
+    expect(nomes(nota, pares, ["b"])).toEqual(["Só fiscal"]);
+    expect(nomes(nota, pares, [])).toEqual([]);
+    expect(nomes(pares[4], pares)).toEqual([]);
 });
 
 // ---------------------------------------------------------------- a resposta que se perde

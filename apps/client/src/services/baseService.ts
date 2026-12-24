@@ -90,24 +90,3 @@ export function updateBaseSubtype(id: number, body: { name?: string }) {
 export function deleteBaseSubtype(id: number) {
     return api.delete(`/bases/subtypes/${id}`);
 }
-
-export default {
-    fetchBases,
-    ingestBase,
-    createBases,
-    fetchBasePreview,
-    getBase,
-    getBaseColumns,
-    createDerivedColumn,
-    getColunaValor,
-    setColunaValor,
-    getDerivedColumnJobs,
-    deleteDerivedColumnJob,
-    setBaseColumnMonetary,
-    reuseMonetaryFlags,
-    patchBase,
-    fetchBaseSubtypes,
-    createBaseSubtype,
-    updateBaseSubtype,
-    deleteBaseSubtype
-};

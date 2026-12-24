@@ -20,5 +20,3 @@ export function updateKey(id: number, payload: unknown) {
 export function deleteKey(id: number) {
     return api.delete(`/keys/${id}`);
 }
-
-export default { fetchKeys, getKey, createKey, updateKey, deleteKey };

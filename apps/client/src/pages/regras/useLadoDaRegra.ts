@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useBasesQuery, useColunasDasBases } from "@/hooks/useBases";
 import { explicarFalha } from "@/hooks/useNotas";
 import { basesParaEscolher, falhaDaLeitura, ladoDaBase, lendo, NOME_DO_LADO, rotuloDaBase, TIPO_DO_LADO, type Lado } from "@/lib/bases";
-import { deste, esteTipo, oArtigo, type Tipo } from "./tipos";
+import { deste, oArtigo, type Tipo } from "./tipos";
 import type { Campos, NomeDoCampo, Onde, Problema } from "./useFormulario";
 
 type Opcao = { valor: string; texto: string };

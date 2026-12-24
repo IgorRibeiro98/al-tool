@@ -5,7 +5,7 @@ import { ELO } from "@/components/razonete/estilo";
 import { FOCO_DA_LISTA } from "@/hooks/useDevolverFoco";
 import { explicarFalha } from "@/hooks/useNotas";
 import { cn } from "@/lib/utils";
-import { comGenero, enderecoDaRegra, TIPOS, type Tipo } from "./tipos";
+import { enderecoDaRegra, TIPOS, type Tipo } from "./tipos";
 import { itensDaLista, useTodasAsRegras } from "./useRegras";
 import { paraOutraRegra } from "./volta";
 
