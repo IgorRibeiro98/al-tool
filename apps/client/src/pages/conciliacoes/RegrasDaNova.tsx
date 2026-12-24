@@ -1,12 +1,12 @@
 import { ChevronRight } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { ELO } from "@/components/razonete/estilo";
 import { Opcao } from "@/components/razonete/Opcao";
 import { ETAPAS } from "@/lib/etapas";
 import { cn } from "@/lib/utils";
 import { ativas, nomeDaRegra, type Escolha, type Regras } from "./escolhaInicial";
 import { EscolhaDeRegra } from "./EscolhaDeRegra";
-import { ELO } from "./estilo";
 import { Problema } from "./Problema";
 import { PASSOS, type Problemas } from "./textosDaNova";
 

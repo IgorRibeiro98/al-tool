@@ -1,6 +1,7 @@
 import { useQueries, useQuery, type UseQueryOptions } from '@tanstack/react-query';
 import { fetchBases, getBaseColumns } from '@/services/baseService';
 import { columnsMapFromRows, type ColumnsMap } from '@/lib/columns';
+import { retry } from './useNotas';
 
 export const basesQueryKey = ['bases'] as const;
 export const baseColumnsQueryKey = (baseId: number) => ['bases', baseId, 'columns'] as const;
@@ -23,6 +24,7 @@ export function useBasesQuery(options?: BasesQueryOptions) {
         refetchInterval: options?.refetchInterval ?? false,
         enabled: options?.enabled ?? true,
         refetchOnMount: options?.refetchOnMount,
+        retry,
     });
 }
 

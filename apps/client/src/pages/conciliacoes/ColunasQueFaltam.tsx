@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
+import { ELO } from "@/components/razonete/estilo";
 import { cn } from "@/lib/utils";
-import { ELO } from "./estilo";
 import type { Falta } from "./faltas";
 import { Problema } from "./Problema";
 import { PASSOS } from "./textosDaNova";

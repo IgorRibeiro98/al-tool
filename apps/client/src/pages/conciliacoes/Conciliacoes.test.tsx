@@ -834,9 +834,10 @@ it("se a lista não vier, a tela diz e oferece tentar de novo, e não mostra lis
 
 it("sem saber se há bases, não dá para dizer que é o primeiro uso", async () => {
     servidor.rodadas = [];
-    vi.mocked(fetchBases).mockRejectedValueOnce({ response: { status: 500, data: { error: "não deu" } } });
+    vi.mocked(fetchBases).mockRejectedValue({ response: { status: 500, data: { error: "não deu" } } });
     const { usuario } = abrir();
     expect(await screen.findByRole("alert")).toHaveTextContent("não deu");
+    vi.mocked(fetchBases).mockResolvedValue(resposta({ data: [], total: servidor.bases }));
     await usuario.click(screen.getByRole("button", { name: "Tentar de novo" }));
     await linha("Nenhuma conciliação ainda");
 });

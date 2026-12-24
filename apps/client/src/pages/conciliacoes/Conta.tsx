@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
+import { ELO, NOME } from "@/components/razonete/estilo";
 import { RazoneteCabecalho, RazoneteLinha } from "@/components/razonete/Razonete";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { ELO, NOME } from "./estilo";
 import { LinhaConciliacao } from "./LinhaConciliacao";
 import { LinhaPendencia } from "./LinhaPendencia";
 import type { Acao } from "./Paineis";

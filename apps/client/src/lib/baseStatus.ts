@@ -55,17 +55,3 @@ export function getIngestStatusMeta(base?: Base | null): BaseStatusMeta {
 
     return INGEST_META[key] ?? FALLBACK_INGEST;
 }
-
-const ACTIVE_CONVERSION = new Set(['PENDING', 'RUNNING', 'PROCESSING']);
-export function isConversionStatusActive(status?: ConversionStatus | null): boolean {
-    const key = normalizeStatus(status);
-    return !!key && ACTIVE_CONVERSION.has(key);
-}
-
-const ACTIVE_INGEST = new Set(['PENDING', 'RUNNING']);
-export function isIngestStatusActive(base?: Base | null): boolean {
-    if (!base) return false;
-    const key = normalizeStatus(base.ingest_status);
-    if (key && ACTIVE_INGEST.has(key)) return true;
-    return Boolean(base.ingest_in_progress);
-}

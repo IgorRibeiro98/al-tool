@@ -1,16 +1,13 @@
 import { Plus } from "lucide-react";
 import { Link } from "react-router-dom";
 import { AreaTracejada } from "@/components/razonete/AreaTracejada";
+import { NOME } from "@/components/razonete/estilo";
 import { RazoneteLinha } from "@/components/razonete/Razonete";
 import { Button } from "@/components/ui/button";
+import { useImportar } from "@/hooks/useImportar";
+import { BASE_DO_LADO, LADOS, TIPO_DO_LADO, type Lado } from "@/lib/bases";
 import { rotuloPeriodo } from "@/lib/periodo";
-import { LADOS, type Lado } from "../resultado/filtros";
-import { NOME } from "./estilo";
 import { LadoDaConta } from "./LadoDaConta";
-import { useImportar } from "./useImportar";
-
-const TIPOS = { a: "CONTABIL", b: "FISCAL" } as const;
-const NOMES = { a: "contábil", b: "fiscal" } as const;
 
 /** Um período que ainda não foi conciliado: o que falta, e o botão que resolve. */
 export function LinhaPendencia({ pendencia }: { pendencia: Pendencia }) {
@@ -21,8 +18,8 @@ export function LinhaPendencia({ pendencia }: { pendencia: Pendencia }) {
     const lado = (l: Lado) =>
         l === falta ? (
             <AreaTracejada
-                aoClicar={() => importar(TIPOS[l], { periodo })}
-                aoSoltar={(arquivos) => importar(TIPOS[l], { periodo, arquivos })}
+                aoClicar={() => importar(TIPO_DO_LADO[l], { periodo })}
+                aoSoltar={(arquivos) => importar(TIPO_DO_LADO[l], { periodo, arquivos })}
             >
                 <Plus aria-hidden="true" className="size-4 shrink-0" />
                 Importar {periodo}
@@ -43,7 +40,7 @@ export function LinhaPendencia({ pendencia }: { pendencia: Pendencia }) {
                     {/* Com o texto ampliado, o botão desce em vez de espremer a frase. */}
                     <div className="min-w-0 flex-1 basis-40">
                         <h2 className={NOME}>
-                            {falta ? `Falta a base ${NOMES[falta]} de ${periodo}` : "Ainda não conciliado"}
+                            {falta ? `Falta a ${BASE_DO_LADO[falta]} de ${periodo}` : "Ainda não conciliado"}
                         </h2>
                         <p className="mt-0.5 leading-5 text-muted-foreground">
                             {falta ? "Importe o arquivo para conciliar este período." : "As bases dos dois lados já estão aqui."}

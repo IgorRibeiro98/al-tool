@@ -33,9 +33,12 @@ function gravar(chave: string, valor: string) {
     window.dispatchEvent(new StorageEvent("storage", { key: chave }));
 }
 
+// Fora do hook para ser sempre a mesma função: quem a usa num efeito não o repete à toa.
+const mudarLeitura = (ligada: boolean) => gravar(LEITURA, String(ligada));
+
 /** Ler os arquivos assim que chegam. Mudar em um componente muda em todos. */
 export function useLeituraAutomatica(): [boolean, (ligada: boolean) => void] {
-    return [useSyncExternalStore(assinar, lerLeitura), (ligada) => gravar(LEITURA, String(ligada))];
+    return [useSyncExternalStore(assinar, lerLeitura), mudarLeitura];
 }
 
 /** O painel da nota aberto ou recolhido. Sem escolha, quem decide é a altura da janela. */

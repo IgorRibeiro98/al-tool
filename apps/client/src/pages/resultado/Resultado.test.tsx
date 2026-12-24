@@ -5,11 +5,13 @@ import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from "rea
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Layout } from "@/components/Layout";
 import type { Situacao } from "@/lib/situacao";
+import { fetchBases } from "@/services/baseService";
 import { getConciliacao } from "@/services/conciliacaoService";
 import { fetchLicenseStatus } from "@/services/licenseService";
 import { fetchNota, fetchNotas, type Coluna, type FiltroNotas, type Nota, type PaginaDeNotas } from "@/services/notasService";
 import Resultado from "./Resultado";
 
+vi.mock("@/services/baseService");
 vi.mock("@/services/conciliacaoService");
 vi.mock("@/services/licenseService");
 vi.mock("@/services/maintenanceService");
@@ -118,6 +120,7 @@ beforeEach(() => {
     vi.resetAllMocks();
     servidor = { job: conciliacao(), notas: [nota(1)], colunas: COLUNAS, sinalInvertido: false };
     vi.mocked(fetchLicenseStatus).mockResolvedValue({ data: { status: "active", expiresAt: null } } as never);
+    vi.mocked(fetchBases).mockResolvedValue({ data: { data: [], total: 0 } } as never);
     vi.mocked(getConciliacao).mockImplementation(async () => ({ data: { job: servidor.job, metrics: null } }) as never);
     vi.mocked(fetchNotas).mockImplementation(async (_, f) => responder(f));
     vi.mocked(fetchNota).mockReturnValue(new Promise(() => {})); // o painel da nota tem os testes dele

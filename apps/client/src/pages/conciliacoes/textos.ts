@@ -1,6 +1,7 @@
 import { shouldPollJob } from "@/lib/conciliacaoStatus";
-import { data, dataEHora, inteiro } from "@/lib/formato";
+import { inteiro } from "@/lib/formato";
 import { rotuloPeriodo } from "@/lib/periodo";
+import { criacaoDosRepetidos } from "@/lib/repetidos";
 import { pendentes, totalDeNotas } from "@/lib/situacao";
 import { LADOS } from "../resultado/filtros";
 
@@ -60,22 +61,9 @@ export function fimDaRodada(job: JobConciliacao): string {
     return [`${tituloDe(job)} terminou`, ...frases].join(", ");
 }
 
-/** Para distinguir as de mesmo nome, quando cada uma foi criada; com a hora, se foi no mesmo dia de outra. */
-export function criacaoDasRepetidas(jobs: JobConciliacao[]): Map<number, string> {
-    const porNome = new Map<string, JobConciliacao[]>();
-    for (const job of jobs) porNome.set(tituloDe(job), [...(porNome.get(tituloDe(job)) ?? []), job]);
-    const criadas = new Map<number, string>();
-    for (const iguais of porNome.values()) {
-        if (iguais.length < 2) continue;
-        const dias = iguais.map((j) => data(j.created_at));
-        iguais.forEach((job, i) => {
-            const sozinhaNoDia = dias.filter((d) => d === dias[i]).length === 1;
-            const quando = sozinhaNoDia ? dias[i] : dataEHora(job.created_at);
-            if (quando) criadas.set(job.id, quando);
-        });
-    }
-    return criadas;
-}
+/** "24/12/2026", para as que têm o mesmo nome de outra na tela. */
+export const criacaoDasRepetidas = (jobs: JobConciliacao[]) =>
+    criacaoDosRepetidos(jobs.map((job) => ({ id: job.id, nome: tituloDe(job), created_at: job.created_at })));
 
 const uma = (n: number) => (n === 1 ? "uma" : inteiro(n));
 const conciliacoes = (n: number) => (n === 1 ? "Uma conciliação" : `${inteiro(n)} conciliações`);

@@ -1,7 +1,8 @@
+import { BASE_DO_LADO, rotuloDaBase } from "@/lib/bases";
 import { inteiro } from "@/lib/formato";
 import { cadaPeriodo, emLista } from "@/lib/periodo";
 import { LADOS, type Lado } from "../resultado/filtros";
-import { emOrdemDeEnvio, rotuloDaBase } from "./basesDaNova";
+import { emOrdemDeEnvio } from "./basesDaNova";
 import { usaLado, type Escolha } from "./escolhaInicial";
 
 /** O que cada etapa faz, na ordem da tela. `verbo` continua as frases "Vai" e "Só". */
@@ -12,8 +13,8 @@ export const PASSOS = [
 ] as const satisfies ReadonlyArray<{ id: EtapaConciliacao; nome: string; detalhe: string; regra: string; verbo: string }>;
 
 export const DO_LADO = {
-    a: { titulo: "Contábil", base: "base contábil", uma: "contábil", varias: "contábeis" },
-    b: { titulo: "Fiscal", base: "base fiscal", uma: "fiscal", varias: "fiscais" },
+    a: { titulo: "Contábil", base: BASE_DO_LADO.a, uma: "contábil", varias: "contábeis" },
+    b: { titulo: "Fiscal", base: BASE_DO_LADO.b, uma: "fiscal", varias: "fiscais" },
 } as const;
 
 const verboDe = (etapa: EtapaConciliacao) => PASSOS.find((p) => p.id === etapa)!.verbo;

@@ -1,7 +1,7 @@
 import { TriangleAlert } from "lucide-react";
 import { useState } from "react";
+import { ELO } from "@/components/razonete/estilo";
 import { cn } from "@/lib/utils";
-import { ELO } from "./estilo";
 import type { Aviso } from "./ficouDeFora";
 
 /** O que não pôde voltar, antes do T. Com muitos, rolam aqui: o espaço é das bases e das regras. */

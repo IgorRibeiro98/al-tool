@@ -1,10 +1,10 @@
 import { useSearchParams } from "react-router-dom";
 import { CarregandoPagina } from "@/components/Layout";
 import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
+import { useSoltoFora } from "@/hooks/useSoltoFora";
 import { Falha } from "../resultado/SemResultado";
 import { FormularioDaNova } from "./FormularioDaNova";
 import { useNova } from "./useNova";
-import { useSoltoFora } from "./useSoltoFora";
 
 /** O T como formulário: bases contábeis à esquerda, o que fazer na espinha e bases fiscais à direita. */
 export default function NovaConciliacao() {

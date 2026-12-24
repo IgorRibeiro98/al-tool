@@ -7,11 +7,13 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom
 import { beforeEach, expect, it, vi } from "vitest";
 import { Toaster } from "@/components/ui/sonner";
 import { useLeituraAutomatica } from "@/hooks/usePreferencias";
+import { fetchBases } from "@/services/baseService";
 import { fetchLicenseStatus } from "@/services/licenseService";
 import { maintenanceCleanup, maintenanceCleanupStorage } from "@/services/maintenanceService";
 import { NaBarra } from "./BarraSuperior";
 import { Layout } from "./Layout";
 
+vi.mock("@/services/baseService");
 vi.mock("@/services/licenseService");
 vi.mock("@/services/maintenanceService");
 
@@ -21,6 +23,7 @@ beforeEach(() => {
     localStorage.clear();
     vi.resetAllMocks();
     vi.mocked(fetchLicenseStatus).mockResolvedValue(resposta({ status: "active", expiresAt: null }));
+    vi.mocked(fetchBases).mockResolvedValue(resposta({ data: [], total: 0 }));
     vi.mocked(maintenanceCleanup).mockResolvedValue(resposta({}));
     vi.mocked(maintenanceCleanupStorage).mockResolvedValue(resposta({}));
 });
@@ -85,7 +88,7 @@ it("ao trocar de página, a nova começa do topo", async () => {
     const pagina = screen.getByRole("main");
     pagina.scrollTop = 300;
     await usuario.click(screen.getByRole("link", { name: "Bases" }));
-    expect(screen.getByRole("status")).toHaveTextContent("/bases");
+    expect(within(pagina).getByRole("status")).toHaveTextContent("/bases");
     expect(pagina.scrollTop).toBe(0);
 });
 
@@ -220,7 +223,7 @@ it.each([
 function rotasComLista() {
     const buscar = vi.fn(async () => []);
     const Lista = () => {
-        useQuery({ queryKey: ["bases"], queryFn: buscar });
+        useQuery({ queryKey: ["conciliacoes"], queryFn: buscar });
         return <Endereco />;
     };
     return { buscar, rotas: <Route path="*" element={<Lista />} /> };

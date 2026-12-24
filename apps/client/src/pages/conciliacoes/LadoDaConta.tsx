@@ -1,8 +1,8 @@
-import { inteiro } from "@/lib/formato";
+import { NOME } from "@/components/razonete/estilo";
+import { quantasLinhas } from "@/lib/bases";
 import { rotuloPeriodos } from "@/lib/periodo";
 import { cn } from "@/lib/utils";
 import { descreverBases } from "../resultado/bases";
-import { NOME } from "./estilo";
 
 /** "10 e 11/2025". O que não é mês e ano aparece como foi digitado. */
 function periodosDe(bases: BaseDoJob[]): string {
@@ -32,7 +32,7 @@ export function LadoDaConta({ bases, linhas, juntas }: LadoDaContaProps) {
                 {uma ? bases[0].nome : `${bases.length} bases${juntas ? " juntas" : ""}`}
             </p>
             <p className="mt-0.5 leading-5 text-muted-foreground [overflow-wrap:anywhere]">
-                {[periodosDe(bases), total != null && `${inteiro(total)} ${total === 1 ? "linha" : "linhas"}`].filter(Boolean).join(", ")}
+                {[periodosDe(bases), total != null && quantasLinhas(total)].filter(Boolean).join(", ")}
             </p>
         </>
     );

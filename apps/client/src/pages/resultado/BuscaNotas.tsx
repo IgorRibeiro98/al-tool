@@ -1,5 +1,6 @@
 import { ChevronDown, Search, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { BUSCA } from "@/components/razonete/estilo";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -8,6 +9,7 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { livreParaAtalho } from "@/lib/teclado";
+import { cn } from "@/lib/utils";
 import type { PaginaDeNotas } from "@/services/notasService";
 
 const ESPERA_MS = 300;
@@ -64,10 +66,7 @@ export function BuscaNotas({ refCampo, busca, aoBuscar, opcoes, onde, aoMudarOnd
     const escolheu = useRef(false);
     const rotulo = opcoes.find((o) => o.id === onde)?.label;
     return (
-        <div
-            role="search"
-            className="mr-2 flex h-8 w-[360px] items-center rounded-md border border-linha bg-background outline-offset-1 has-[input:focus-visible]:outline has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-foreground"
-        >
+        <div role="search" className={cn(BUSCA.moldura, "mr-2 w-[360px]")}>
             <Search aria-hidden="true" className="ml-2.5 size-4 shrink-0 text-muted-foreground" />
             <input
                 ref={refCampo}
@@ -82,7 +81,7 @@ export function BuscaNotas({ refCampo, busca, aoBuscar, opcoes, onde, aoMudarOnd
                 onKeyDown={(e) => {
                     if (e.key === "Enter" && texto.trim() !== busca) enviar(texto.trim());
                 }}
-                className="peer h-full min-w-0 flex-1 bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
+                className={cn(BUSCA.texto, "peer")}
             />
             {texto ? (
                 <button
@@ -93,7 +92,7 @@ export function BuscaNotas({ refCampo, busca, aoBuscar, opcoes, onde, aoMudarOnd
                         if (busca) enviar("");
                         refCampo.current?.focus();
                     }}
-                    className="flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground -outline-offset-2 hover:bg-muted hover:text-foreground"
+                    className={BUSCA.limpar}
                 >
                     <X className="size-4" />
                 </button>

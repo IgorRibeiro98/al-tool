@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { ArrowLeft, Trash, Loader2 } from 'lucide-react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FC } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -26,14 +26,9 @@ import { toast } from 'sonner';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
 import { StatusChip } from '@/components/StatusChip';
-import {
-    getConversionStatusMeta,
-    getIngestStatusMeta,
-    isConversionStatusActive,
-    isIngestStatusActive,
-} from '@/lib/baseStatus';
+import { getConversionStatusMeta, getIngestStatusMeta } from '@/lib/baseStatus';
+import { lendo } from '@/lib/bases';
 
-const POLL_INTERVAL_MS = 5000;
 const PREVIEW_CONTAINER_MAX_HEIGHT = '48vh';
 const PREVIEW_CONTAINER_MAX_WIDTH = '80vw';
 
@@ -55,6 +50,9 @@ type DerivedOp = 'ABS' | 'INVERTER';
 
 const BaseDetails: FC = () => {
     const navigate = useNavigate();
+    const { state } = useLocation();
+    // Quem veio da lista volta para ela como estava, com o filtro.
+    const voltar = useCallback(() => (state?.daLista ? navigate(-1) : navigate('/bases')), [state, navigate]);
     const { id } = useParams();
     const queryClient = useQueryClient();
     const numId = Number(id);
@@ -76,7 +74,6 @@ const BaseDetails: FC = () => {
         totalRows: number;
         error?: string;
     }>>({});
-    const lastBaseRef = useRef<Base | null>(null);
     const referenceBaseIdRef = useRef<number | null>(null);
     const isMountedRef = useRef(true);
     const jobTimeoutIdsRef = useRef<Set<number>>(new Set());
@@ -101,16 +98,11 @@ const BaseDetails: FC = () => {
         jobTimeoutIdsRef.current.add(tid);
     }, []);
 
-    // Detalhe da base com polling condicional: só refaz a cada 5s enquanto conversão/ingestão estiver ativa.
+    // Quando a leitura começa ou termina, quem manda buscar de novo é o LeitorAutomatico.
     const baseQuery = useQuery<Base>({
         queryKey: ['bases', numId],
         queryFn: async () => (await getBase(numId)).data as Base,
         enabled: hasValidId,
-        refetchInterval: (query) => {
-            const current = query.state.data;
-            const active = !!current && (isConversionStatusActive(current.conversion_status) || isIngestStatusActive(current));
-            return active ? POLL_INTERVAL_MS : false;
-        },
     });
     const baseData = baseQuery.data;
     const base = baseData ?? null;
@@ -127,16 +119,6 @@ const BaseDetails: FC = () => {
     });
     const preview = previewQuery.data ?? null;
     const previewLoading = previewQuery.isLoading || columnsQuery.isLoading;
-
-    // Toast "Ingestão concluída" apenas na transição (sem tabela -> com tabela); a primeira carga só semeia o snapshot.
-    useEffect(() => {
-        if (!baseData) return;
-        const previous = lastBaseRef.current;
-        if (previous && previous.id === baseData.id && !previous.tabela_sqlite && baseData.tabela_sqlite) {
-            toast.success('Ingestão concluída. Atualizando preview...');
-        }
-        lastBaseRef.current = baseData;
-    }, [baseData]);
 
     // Erro só na carga inicial: falhas de refetch em background (polling) mantêm os dados e ficam silenciosas.
     useEffect(() => {
@@ -193,7 +175,7 @@ const BaseDetails: FC = () => {
         mutationFn: (baseId: number) => deleteBase(baseId),
         onSuccess: () => {
             toast.success('Base deletada');
-            navigate('/bases');
+            voltar();
             queryClient.removeQueries({ queryKey: ['bases', numId] });
             queryClient.invalidateQueries({ queryKey: basesQueryKey });
         },
@@ -365,7 +347,7 @@ const BaseDetails: FC = () => {
                         <div className="flex items-center justify-between">
                             <CardTitle>Informações da Base</CardTitle>
                             <div className="flex items-center gap-2">
-                                <Button variant="ghost" size="sm" onClick={() => navigate('/bases')}><ArrowLeft size={16} /> Voltar</Button>
+                                <Button variant="ghost" size="sm" onClick={voltar}><ArrowLeft size={16} /> Voltar</Button>
                                 <Button variant="destructive" size="sm" onClick={() => setDeleteDialogOpen(true)}><Trash size={16} /></Button>
                             </div>
                         </div>
@@ -442,9 +424,9 @@ const BaseDetails: FC = () => {
                     </CardContent>
                 </Card>
 
-                {base?.tabela_sqlite && !isIngestStatusActive(base) && <AvisosCard escopo="base" id={numId} />}
+                {base?.tabela_sqlite && !lendo(base) && <AvisosCard escopo="base" id={numId} />}
 
-                {base?.tabela_sqlite && !isIngestStatusActive(base) && (
+                {base?.tabela_sqlite && !lendo(base) && (
                     <ColunaValorCard baseId={numId} tipo={base.tipo} colunas={baseColumns} />
                 )}
 

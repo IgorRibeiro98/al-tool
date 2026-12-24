@@ -3,14 +3,15 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { AreaTracejada } from "@/components/razonete/AreaTracejada";
 import { Opcao } from "@/components/razonete/Opcao";
 import { Input } from "@/components/ui/input";
+import { useImportar } from "@/hooks/useImportar";
+import { nomeDaBase, TIPO_DO_LADO } from "@/lib/bases";
 import { cn } from "@/lib/utils";
 import type { Lado } from "../resultado/filtros";
-import { achada, detalheDaBase, impedimento, nomeDaBase, TIPO_DO_LADO } from "./basesDaNova";
+import { achada, detalheDaBase, impedimento } from "./basesDaNova";
 import { ColunasQueFaltam } from "./ColunasQueFaltam";
 import type { Falta } from "./faltas";
 import { Problema } from "./Problema";
 import { basesJuntas, DO_LADO } from "./textosDaNova";
-import { useImportar } from "./useImportar";
 
 /** Com mais que isto, procurar é mais rápido que rolar. */
 const CABEM_SEM_BUSCA = 12;

@@ -4,13 +4,13 @@ import { Link } from "react-router-dom";
 import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
 import { Button } from "@/components/ui/button";
 import { FOCO_DA_LISTA } from "@/hooks/useDevolverFoco";
+import { useSoltoFora } from "@/hooks/useSoltoFora";
 import { Falha } from "../resultado/SemResultado";
 import { Conta } from "./Conta";
 import { Paineis, type Acao, type Painel } from "./Paineis";
 import { PrimeiroUso } from "./PrimeiroUso";
 import { apoioDaLista } from "./textos";
 import { useConciliacoes } from "./useConciliacoes";
-import { useSoltoFora } from "./useSoltoFora";
 
 /** A tela inicial: o que falta fazer e, embaixo, cada conciliação como uma linha do T. */
 export default function Conciliacoes() {

@@ -4,9 +4,6 @@ import { useBasesQuery } from "@/hooks/useBases";
 import { mensagemDoErro, naoExiste, podeExistir, retry, useRodada } from "@/hooks/useNotas";
 import { fetchConciliacoes } from "@/services/conciliacaoService";
 import { fetchConfigsCancelamento, fetchConfigsConciliacao, fetchConfigsEstorno, fetchConfigsMapeamento } from "@/services/configsService";
-import { lendo } from "./basesDaNova";
-
-const LENDO_MS = 2000;
 
 // As telas de regras usam as mesmas chaves e invalidam ao criar uma. `staleTime`: quem volta de lá tem de achá-la.
 const useRegras = <T>(chave: string, buscar: () => Promise<{ data: T[] }>) =>
@@ -18,10 +15,8 @@ const chegou = (q: Pick<UseQueryResult, "isFetchedAfterMount" | "isFetching" | "
 
 /** Tudo de que a tela precisa para abrir já com as escolhas feitas. `idDe`: a conciliação a repetir. */
 export function useNova(idDe: string | null) {
-    const bases = useBasesQuery({
-        refetchInterval: ({ state }) => (state.data?.some(lendo) ? LENDO_MS : false),
-        refetchOnMount: "always",
-    });
+    // Enquanto uma base é lida, quem pergunta de novo é o LeitorAutomatico, no mesmo cache.
+    const bases = useBasesQuery({ refetchOnMount: "always" });
     const conciliacao = useRegras<ConfigConciliacao>("configsConciliacao", fetchConfigsConciliacao);
     const estorno = useRegras<ConfigEstorno>("configsEstorno", fetchConfigsEstorno);
     const cancelamento = useRegras<ConfigCancelamento>("configsCancelamento", fetchConfigsCancelamento);

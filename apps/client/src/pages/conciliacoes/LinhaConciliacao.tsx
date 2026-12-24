@@ -1,6 +1,8 @@
 import { Download, Info, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { BarraEmCurso } from "@/components/razonete/BarraEmCurso";
+import { ELO, NOME } from "@/components/razonete/estilo";
 import { MenuAcoes, type ItemMenu } from "@/components/razonete/MenuAcoes";
 import { RazoneteLinha } from "@/components/razonete/Razonete";
 import { BarraProporcional } from "@/components/razonete/Situacao";
@@ -10,7 +12,6 @@ import { erroDaRodada, etapaDaRodada, isExportStatusActive, shouldPollJob } from
 import { usaBaseContabil, usaBaseFiscal } from "@/lib/etapas";
 import { cn } from "@/lib/utils";
 import type { Lado } from "../resultado/filtros";
-import { ELO, NOME } from "./estilo";
 import { LadoDaConta } from "./LadoDaConta";
 import type { Acao } from "./Paineis";
 import { contagemDe, frasesDoResultado, idDoNome, nomeUnico, perdeuResultado, tituloDe } from "./textos";
@@ -103,9 +104,8 @@ function Andamento({ job, aoAbrir }: Pick<LinhaConciliacaoProps, "job" | "aoAbri
         case "RUNNING":
             return (
                 <>
-                    {/* Sem percentual: o motor não sabe quanto falta. */}
-                    <div aria-hidden="true" className="mb-[7px] mt-2.5 h-1.5 overflow-hidden rounded-[3px] bg-secondary">
-                        <div className="h-full w-[35%] animate-vaivem bg-primary motion-reduce:w-full motion-reduce:animate-none motion-reduce:opacity-50" />
+                    <div className="mb-[7px] mt-2.5">
+                        <BarraEmCurso />
                     </div>
                     <p className="leading-5">{etapaDaRodada(job)}</p>
                 </>

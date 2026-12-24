@@ -1,5 +1,6 @@
+import { rotuloDaBase } from "@/lib/bases";
 import { LADOS, type Lado } from "../resultado/filtros";
-import { podeUsar, rotuloDaBase } from "./basesDaNova";
+import { podeUsar } from "./basesDaNova";
 import {
     ativas,
     basesDeAntes,

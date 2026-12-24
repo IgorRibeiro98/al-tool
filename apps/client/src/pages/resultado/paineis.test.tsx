@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Layout } from "@/components/Layout";
 import type { NotasContadas } from "@/hooks/useNotas";
 import { downloadFromResponse } from "@/lib/download";
+import { fetchBases } from "@/services/baseService";
 import { fetchAvisos } from "@/services/avisosService";
 import {
     deleteConciliacao,
@@ -24,6 +25,7 @@ import Resultado from "./Resultado";
 
 vi.mock("@/lib/download");
 vi.mock("@/services/avisosService");
+vi.mock("@/services/baseService");
 vi.mock("@/services/conciliacaoService");
 vi.mock("@/services/licenseService");
 vi.mock("@/services/maintenanceService");
@@ -145,6 +147,7 @@ beforeEach(() => {
     };
     const resposta = (data: unknown) => ({ data }) as never;
     vi.mocked(fetchLicenseStatus).mockResolvedValue(resposta({ status: "active", expiresAt: null }));
+    vi.mocked(fetchBases).mockResolvedValue(resposta({ data: [], total: 0 }));
     vi.mocked(fetchConciliacoes).mockImplementation(async () => resposta({ data: [] }));
     vi.mocked(getConciliacao).mockImplementation(async () => resposta({ job: servidor.job, metrics: { notas: servidor.contagem } }));
     vi.mocked(fetchAvisos).mockResolvedValue([]);

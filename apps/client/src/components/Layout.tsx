@@ -2,6 +2,7 @@ import { Loader2 } from "lucide-react";
 import { Suspense, useLayoutEffect } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { BarraSuperior } from "@/components/BarraSuperior";
+import { LeitorAutomatico } from "@/components/LeitorAutomatico";
 
 export const CarregandoPagina = () => (
     <div className="flex items-center justify-center py-24 text-muted-foreground" role="status" aria-label="Carregando página">
@@ -31,6 +32,7 @@ export function Layout() {
     return (
         <div className="flex h-screen flex-col">
             <BarraSuperior />
+            <LeitorAutomatico />
             {/* `relative` prende aqui os campos escondidos do Radix, que são absolutos e esticariam a janela. */}
             <main tabIndex={-1} className="relative min-h-0 min-w-0 flex-1 overflow-auto outline-none">
                 <Suspense fallback={<CarregandoPagina />}>
