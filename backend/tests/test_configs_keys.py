@@ -465,3 +465,113 @@ def test_criar_enquanto_o_par_e_excluido(  # type: ignore[no-untyped-def]
     tmp_path, monkeypatch, criar: str, excluir_na_frente: bool
 ) -> None:
     em_cada_passo(tmp_path, monkeypatch, _criar_e_excluir(criar, excluir_na_frente))
+
+
+# ------------------------------------------------------------------ o par tem os dois lados
+_NAO_EXISTE = {"error": "Uma das chaves escolhidas não existe mais."}
+
+
+@pytest.mark.parametrize("lado", ["contabil_key_id", "fiscal_key_id"])
+def test_par_nao_grava_chave_que_nao_existe(lado: str) -> None:
+    client = _client()
+    ck, fk, pair = _mk_pair(client)
+    antes = _pares(client)
+    corpo = {"nome": "novo", "contabil_key_id": ck["id"], "fiscal_key_id": fk["id"], lado: 999}
+
+    for r in (client.post("/api/keys-pairs", json=corpo),
+              client.put(f"/api/keys-pairs/{pair['id']}", json=corpo)):
+        assert (r.status_code, r.json()) == (400, _NAO_EXISTE)
+        assert _pares(client) == antes
+
+
+def test_par_nao_grava_chave_no_lado_errado() -> None:
+    client = _client()
+    ck, fk, pair = _mk_pair(client)
+    antes = _pares(client)
+    for corpo, lado in (({"contabil_key_id": fk["id"], "fiscal_key_id": fk["id"]}, "contábil"),
+                        ({"contabil_key_id": ck["id"], "fiscal_key_id": ck["id"]}, "fiscal")):
+        erro = {"error": f"A chave escolhida no lado {lado} não é uma chave {lado}."}
+        for r in (client.post("/api/keys-pairs", json=corpo),
+                  client.put(f"/api/keys-pairs/{pair['id']}", json=corpo)):
+            assert (r.status_code, r.json()) == (400, erro)
+            assert _pares(client) == antes
+
+
+def test_par_que_ja_perdeu_um_lado_ainda_muda_de_nome() -> None:
+    client = _client()
+    ck, fk, pair = _mk_pair(client)
+    with client.app.state.store.tx() as con:  # type: ignore[attr-defined]
+        con.execute("DELETE FROM keys_definitions WHERE id=?", (fk["id"],))
+    url = f"/api/keys-pairs/{pair['id']}"
+
+    r = client.put(url, json={"nome": "outro", "descricao": "d"})
+    assert r.status_code == 200
+    assert (r.json()["nome"], r.json()["descricao"]) == ("outro", "d")
+    # A tela atual manda o par inteiro de volta: o que não mudou não é conferido.
+    r = client.put(url, json={"nome": "mais um", "contabil_key_id": ck["id"],
+                              "fiscal_key_id": fk["id"]})
+    assert r.status_code == 200 and r.json()["nome"] == "mais um"
+
+
+def test_editar_par_que_nao_existe_da_404() -> None:
+    client = _client()
+    assert client.put("/api/keys-pairs/999", json={"nome": "x"}).status_code == 404
+
+
+def test_duas_edicoes_ao_mesmo_tempo_nao_se_desfazem(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    def montar(pasta):  # type: ignore[no-untyped-def]
+        c = Cenario(pasta)
+        client = TestClient(create_app(store=c.store, data=c.data))
+        _ck, _fk, pair = _mk_pair(client)
+        keys = client.app.state.keys  # type: ignore[attr-defined]
+
+        def conferir(_saida: Any) -> None:
+            par = keys.get_pair(pair["id"])
+            assert (par["nome"], par["descricao"]) == ("novo", "d")
+
+        return (c, lambda: keys.update_pair(pair["id"], {"nome": "novo"}),
+                lambda: keys.update_pair(pair["id"], {"descricao": "d"}), conferir)
+
+    em_cada_passo(tmp_path, monkeypatch, montar)
+
+
+@pytest.mark.parametrize("excluir_na_frente", [False, True])
+@pytest.mark.parametrize("gravar", ["criar", "editar", "editar o excluído"])
+def test_gravar_par_enquanto_outro_e_excluido(  # type: ignore[no-untyped-def]
+    tmp_path, monkeypatch, gravar: str, excluir_na_frente: bool
+) -> None:
+    def montar(pasta):  # type: ignore[no-untyped-def]
+        c = Cenario(pasta)
+        client = TestClient(create_app(store=c.store, data=c.data))
+        ck, _fk, pair = _mk_pair(client)
+        fk2, outro = _outro_par(client, ck["id"])
+        keys = client.app.state.keys  # type: ignore[attr-defined]
+        # O outro par começa com chave contábil própria e passa a dividir a do que será excluído.
+        ck2 = keys.create_key(nome="ck2", base_tipo="CONTABIL", base_subtipo="x", columns=["n"])
+        keys.update_pair(outro["id"], {"contabil_key_id": ck2["id"]})
+
+        def salvar() -> None:
+            try:
+                if gravar == "criar":
+                    keys.create_pair(nome="p3", contabil_key_id=ck["id"], fiscal_key_id=fk2["id"])
+                elif gravar == "editar":
+                    keys.update_pair(outro["id"], {"contabil_key_id": ck["id"]})
+                else:
+                    keys.update_pair(pair["id"], {"nome": "novo"})
+            except ValueError as e:
+                assert str(e) == _NAO_EXISTE["error"]
+
+        def excluir() -> None:
+            keys.delete_pair(pair["id"])
+
+        def conferir(saida: Any) -> None:
+            assert not isinstance(saida, Exception), repr(saida)
+            assert keys.get_pair(pair["id"]) is None, "o par excluído voltou"
+            for r in c.store.query_all("SELECT id FROM keys_pairs"):
+                par = keys.get_pair(r["id"])
+                assert par["contabil_key"] and par["fiscal_key"], f"par {par['nome']} sem um lado"
+
+        principal, meio = (excluir, salvar) if excluir_na_frente else (salvar, excluir)
+        return c, principal, meio, conferir
+
+    em_cada_passo(tmp_path, monkeypatch, montar)

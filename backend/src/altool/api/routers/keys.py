@@ -83,16 +83,22 @@ def create_pair(request: Request, body: dict[str, Any] = Body(default={})):  # t
     if not body.get("contabil_key_id") or not body.get("fiscal_key_id"):
         return JSONResponse(status_code=400,
                             content={"error": "contabil_key_id e fiscal_key_id são obrigatórios"})
-    p = _svc(request).create_pair(
-        nome=body.get("nome"), contabil_key_id=body["contabil_key_id"],
-        fiscal_key_id=body["fiscal_key_id"], descricao=body.get("descricao"),
-    )
+    try:
+        p = _svc(request).create_pair(
+            nome=body.get("nome"), contabil_key_id=body["contabil_key_id"],
+            fiscal_key_id=body["fiscal_key_id"], descricao=body.get("descricao"),
+        )
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
     return JSONResponse(status_code=201, content=p)
 
 
 @keys_pairs_router.put("/{pair_id:int}")
 def update_pair(pair_id: int, request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
-    p = _svc(request).update_pair(pair_id, body)
+    try:
+        p = _svc(request).update_pair(pair_id, body)
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
     return p if p is not None else _nf()
 
 

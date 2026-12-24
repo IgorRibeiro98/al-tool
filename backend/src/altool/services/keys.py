@@ -15,6 +15,10 @@ from typing import Any
 from ..metadata.store import MetadataStore
 
 
+_CHAVE_SUMIU = "Uma das chaves escolhidas não existe mais."
+# Campo do par → (tipo da chave que ele aceita, nome do lado).
+_LADOS = {"contabil_key_id": ("CONTABIL", "contábil"), "fiscal_key_id": ("FISCAL", "fiscal")}
+
 _ROTULOS = {"conciliacao": "configuração", "atribuicao": "atribuição"}
 
 # Quem usa um par: regras de conciliação e atribuições que ainda podem rodar. Tudo que não é DONE
@@ -133,6 +137,8 @@ class KeysService:
         descricao: str | None = None,
     ) -> dict[str, Any]:
         with self._store.tx() as con:
+            _exigir_chave(con, "contabil_key_id", contabil_key_id)
+            _exigir_chave(con, "fiscal_key_id", fiscal_key_id)
             cur = con.execute(
                 "INSERT INTO keys_pairs (nome, descricao, contabil_key_id, fiscal_key_id) "
                 "VALUES (?,?,?,?)", (nome, descricao, contabil_key_id, fiscal_key_id),
@@ -175,10 +181,15 @@ class KeysService:
         return {"data": data, "meta": {"total": total, "page": page, "pageSize": page_size}}
 
     def update_pair(self, pair_id: int, body: dict[str, Any]) -> dict[str, Any] | None:
-        cur = self.get_pair(pair_id)
-        if cur is None:
-            return None
+        # Ler e gravar na mesma transação: outra janela não desfaz a mudança nem exclui no meio.
         with self._store.tx() as con:
+            cur = con.execute("SELECT * FROM keys_pairs WHERE id=?", (pair_id,)).fetchone()
+            if cur is None:
+                return None
+            # Só o que muda: um par antigo que já perdeu um lado ainda troca de nome.
+            for campo in _LADOS:
+                if campo in body and str(body[campo]) != str(cur[campo]):
+                    _exigir_chave(con, campo, body[campo])
             con.execute(
                 "UPDATE keys_pairs SET nome=?, descricao=?, contabil_key_id=?, fiscal_key_id=?, "
                 "updated_at=datetime('now') WHERE id=?",
@@ -213,4 +224,15 @@ class KeysService:
 def exigir_par(con: sqlite3.Connection, pair_id: object) -> None:
     """Na transação de quem vai citar o par: ele pode ter sido excluído desde a escolha."""
     if not con.execute("SELECT 1 FROM keys_pairs WHERE id=?", (pair_id,)).fetchone():
-        raise ValueError("Uma das chaves escolhidas não existe mais.")
+        raise ValueError(_CHAVE_SUMIU)
+
+
+def _exigir_chave(con: sqlite3.Connection, campo: str, key_id: object) -> None:
+    """Na transação que grava o par: a chave existe e é do lado em que entra."""
+    chave = con.execute("SELECT base_tipo FROM keys_definitions WHERE id=?", (key_id,)).fetchone()
+    if chave is None:
+        raise ValueError(_CHAVE_SUMIU)
+    tipo, lado = _LADOS[campo]
+    # Sem diferenciar maiúsculas, como a tela ao oferecer as chaves.
+    if str(chave["base_tipo"]).upper() != tipo:
+        raise ValueError(f"A chave escolhida no lado {lado} não é uma chave {lado}.")
