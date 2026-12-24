@@ -12,7 +12,14 @@ import json
 from typing import Any
 
 from ..metadata.store import MetadataStore
-from .keys import KeysService, exigir_par
+from .keys import KeysService, exigir_chave, exigir_par
+
+_CITACOES = ("keys_pair_id", "contabil_key_id", "fiscal_key_id")
+Citacao = tuple[str, int]  # (campo, id) de um par ou de uma chave que a regra cita
+
+
+def _citacoes(chave: Any) -> list[Citacao]:
+    return [(campo, int(chave[campo])) for campo in _CITACOES if chave[campo]]
 
 
 def _com_usos(tabela: str, coluna: str, etapa: str) -> str:
@@ -82,7 +89,8 @@ class ConfigsService:
     def update_conciliacao(self, config_id: int, body: dict[str, Any]) -> dict[str, Any]:
         if self.get_conciliacao(config_id) is None:
             raise ConfigNotFound()
-        chaves_c, chaves_f, key_rows = self._resolve_keys(body.get("keys") or [])
+        chaves_c, chaves_f, key_rows = self._resolve_keys(
+            body.get("keys") or [], self._colunas_citadas(config_id))
         with self._store.tx() as con:
             con.execute(
                 "UPDATE configs_conciliacao SET nome=?, base_contabil_id=?, base_fiscal_id=?, "
@@ -95,8 +103,12 @@ class ConfigsService:
                  1 if body.get("inverter_sinal_fiscal") else 0,
                  float(body.get("limite_diferenca_imaterial") or 0), config_id),
             )
+            # O que a regra já citava não é conferido: uma antiga que perdeu chave ainda se edita.
+            citadas = {c for r in con.execute(
+                "SELECT * FROM configs_conciliacao_keys WHERE config_conciliacao_id=?", (config_id,))
+                for c in _citacoes(r)}
             con.execute("DELETE FROM configs_conciliacao_keys WHERE config_conciliacao_id=?", (config_id,))
-            self._insert_keys(con, config_id, key_rows)
+            self._insert_keys(con, config_id, key_rows, citadas)
         return self.get_conciliacao(config_id)  # type: ignore[return-value]
 
     def delete_conciliacao(self, config_id: int) -> None:
@@ -140,10 +152,17 @@ class ConfigsService:
             self._insert_keys(con, cid, key_rows)
         return cid
 
-    def _insert_keys(self, con: Any, config_id: int, key_rows: list[dict]) -> None:
+    def _insert_keys(
+        self, con: Any, config_id: int, key_rows: list[dict], citadas: set[Citacao] | None = None
+    ) -> None:
         for kr in key_rows:
-            if kr.get("keys_pair_id"):
-                exigir_par(con, kr["keys_pair_id"])
+            for campo, citado in _citacoes(kr):
+                if (campo, citado) in (citadas or ()):
+                    continue
+                if campo == "keys_pair_id":
+                    exigir_par(con, citado)
+                else:
+                    exigir_chave(con, campo, citado)
             con.execute(
                 "INSERT INTO configs_conciliacao_keys (config_conciliacao_id, key_identifier, "
                 "keys_pair_id, contabil_key_id, fiscal_key_id, ordem) VALUES (?,?,?,?,?,?)",
@@ -151,21 +170,38 @@ class ConfigsService:
                  kr.get("contabil_key_id"), kr.get("fiscal_key_id"), kr.get("ordem", 0)),
             )
 
-    def _resolve_keys(self, keys: list[dict]) -> tuple[dict, dict, list[dict]]:
+    def _colunas_citadas(self, config_id: int) -> dict[Citacao, tuple[list[str], list[str]]]:
+        """Por citação da regra, as colunas de A e de B que valem hoje."""
+        a, b = self.chaves_atuais(config_id)
+        return {c: (a.get(k["key_identifier"], []), b.get(k["key_identifier"], []))
+                for k in self._expanded_keys(config_id) for c in _citacoes(k)}
+
+    def _resolve_keys(
+        self, keys: list[dict], antes: dict[Citacao, tuple[list[str], list[str]]] | None = None
+    ) -> tuple[dict, dict, list[dict]]:
+        """`antes`: o que a regra já citava. De chave que sumiu, as colunas gravadas são tudo o
+        que sobrou: salvar de novo não as apaga."""
+        antes = antes or {}
         chaves_c: dict[str, list[str]] = {}
         chaves_f: dict[str, list[str]] = {}
         rows: list[dict] = []
         for i, k in enumerate(keys):
             kid = k.get("key_identifier") or f"CHAVE_{i + 1}"
             if k.get("keys_pair_id"):
-                cols = self._keys.pair_columns(int(k["keys_pair_id"]))
+                par = int(k["keys_pair_id"])
+                sumiu = ("keys_pair_id", par) in antes and self._keys.get_pair(par) is None
+                cols = {"contabil": [], "fiscal": []} if sumiu else self._keys.pair_columns(par)
                 cc, fc = cols["contabil"], cols["fiscal"]
+                de_a = de_b = ("keys_pair_id", par)
             elif k.get("contabil_key_id") and k.get("fiscal_key_id"):
                 cc = (self._keys.get_key(int(k["contabil_key_id"])) or {}).get("columns", [])
                 fc = (self._keys.get_key(int(k["fiscal_key_id"])) or {}).get("columns", [])
+                de_a = ("contabil_key_id", int(k["contabil_key_id"]))
+                de_b = ("fiscal_key_id", int(k["fiscal_key_id"]))
             else:
                 raise ValueError("cada key precisa de keys_pair_id ou contabil_key_id+fiscal_key_id")
-            chaves_c[kid], chaves_f[kid] = cc, fc
+            chaves_c[kid] = cc or antes.get(de_a, ([], []))[0]
+            chaves_f[kid] = fc or antes.get(de_b, ([], []))[1]
             rows.append({"key_identifier": kid, "keys_pair_id": k.get("keys_pair_id"),
                          "contabil_key_id": k.get("contabil_key_id"),
                          "fiscal_key_id": k.get("fiscal_key_id"), "ordem": k.get("ordem", i)})

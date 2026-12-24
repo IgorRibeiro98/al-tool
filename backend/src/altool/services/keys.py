@@ -82,16 +82,25 @@ class KeysService:
         return {"data": data, "meta": {"total": total, "page": page, "pageSize": page_size}}
 
     def update_key(self, key_id: int, body: dict[str, Any]) -> dict[str, Any] | None:
-        cur = self.get_key(key_id)
-        if cur is None:
-            return None
         with self._store.tx() as con:
+            cur = con.execute("SELECT * FROM keys_definitions WHERE id=?", (key_id,)).fetchone()
+            if cur is None:
+                return None
+            tipo = body.get("base_tipo", cur["base_tipo"])
+            # Quem usa a chave a pôs num lado: com outro tipo, ela ficaria no lado errado.
+            if str(tipo).upper() != str(cur["base_tipo"]).upper() and con.execute(
+                "SELECT 1 FROM keys_pairs WHERE contabil_key_id=?1 OR fiscal_key_id=?1 "
+                "UNION ALL SELECT 1 FROM configs_conciliacao_keys "
+                "WHERE contabil_key_id=?1 OR fiscal_key_id=?1", (key_id,)
+            ).fetchone():
+                raise ValueError("Não dá para mudar o tipo de base desta chave, porque um par ou "
+                                 "uma regra a usa. Crie outra chave para o outro tipo.")
             con.execute(
                 "UPDATE keys_definitions SET nome=?, descricao=?, base_tipo=?, base_subtipo=?, "
                 "columns=?, updated_at=datetime('now') WHERE id=?",
-                (body.get("nome", cur["nome"]), body.get("descricao", cur["descricao"]),
-                 body.get("base_tipo", cur["base_tipo"]), body.get("base_subtipo", cur["base_subtipo"]),
-                 json.dumps(body.get("columns", cur["columns"])), key_id),
+                (body.get("nome", cur["nome"]), body.get("descricao", cur["descricao"]), tipo,
+                 body.get("base_subtipo", cur["base_subtipo"]),
+                 json.dumps(body["columns"]) if "columns" in body else cur["columns"], key_id),
             )
         return self.get_key(key_id)
 
@@ -137,8 +146,8 @@ class KeysService:
         descricao: str | None = None,
     ) -> dict[str, Any]:
         with self._store.tx() as con:
-            _exigir_chave(con, "contabil_key_id", contabil_key_id)
-            _exigir_chave(con, "fiscal_key_id", fiscal_key_id)
+            exigir_chave(con, "contabil_key_id", contabil_key_id)
+            exigir_chave(con, "fiscal_key_id", fiscal_key_id)
             cur = con.execute(
                 "INSERT INTO keys_pairs (nome, descricao, contabil_key_id, fiscal_key_id) "
                 "VALUES (?,?,?,?)", (nome, descricao, contabil_key_id, fiscal_key_id),
@@ -159,7 +168,7 @@ class KeysService:
         """Resolve o par para {contabil: [...], fiscal: [...]}."""
         pair = self.get_pair(pair_id)
         if pair is None:
-            raise ValueError(f"keys_pair {pair_id} não encontrado")
+            raise ValueError(_CHAVE_SUMIU)
         return {
             "contabil": (pair["contabil_key"] or {}).get("columns", []),
             "fiscal": (pair["fiscal_key"] or {}).get("columns", []),
@@ -189,7 +198,7 @@ class KeysService:
             # Só o que muda: um par antigo que já perdeu um lado ainda troca de nome.
             for campo in _LADOS:
                 if campo in body and str(body[campo]) != str(cur[campo]):
-                    _exigir_chave(con, campo, body[campo])
+                    exigir_chave(con, campo, body[campo])
             con.execute(
                 "UPDATE keys_pairs SET nome=?, descricao=?, contabil_key_id=?, fiscal_key_id=?, "
                 "updated_at=datetime('now') WHERE id=?",
@@ -227,8 +236,8 @@ def exigir_par(con: sqlite3.Connection, pair_id: object) -> None:
         raise ValueError(_CHAVE_SUMIU)
 
 
-def _exigir_chave(con: sqlite3.Connection, campo: str, key_id: object) -> None:
-    """Na transação que grava o par: a chave existe e é do lado em que entra."""
+def exigir_chave(con: sqlite3.Connection, campo: str, key_id: object) -> None:
+    """Na transação de quem vai citar a chave (par ou regra): existe e é do lado em que entra."""
     chave = con.execute("SELECT base_tipo FROM keys_definitions WHERE id=?", (key_id,)).fetchone()
     if chave is None:
         raise ValueError(_CHAVE_SUMIU)

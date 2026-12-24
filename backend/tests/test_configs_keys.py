@@ -426,11 +426,13 @@ def _criar_e_excluir(criar: str, excluir_na_frente: bool):  # type: ignore[no-un
             chaves_fiscal={}, coluna_conciliacao_contabil="v", coluna_conciliacao_fiscal="v")["id"]
 
         def regra() -> None:
-            corpo = {"nome": "r", "keys": [{"keys_pair_id": pair["id"]}]}
+            chave = ({"contabil_key_id": _ck["id"], "fiscal_key_id": _fk["id"]}
+                     if "separadas" in criar else {"keys_pair_id": pair["id"]})
+            corpo = {"nome": "r", "keys": [chave]}
             if criar == "atribuicao":
                 state.atribuicoes.create_run({"baseOrigemId": ids[0], "baseDestinoId": ids[1],
                                               "keysPairs": [{"keysPairId": pair["id"]}]})
-            elif criar == "edicao":
+            elif criar.startswith("edicao"):
                 state.configs.update_conciliacao(antiga, corpo)
             else:
                 state.configs.create_conciliacao_from_body(corpo)
@@ -446,8 +448,12 @@ def _criar_e_excluir(criar: str, excluir_na_frente: bool):  # type: ignore[no-un
 
         def conferir(_saida: Any) -> None:
             citado = c.store.query_one(
-                "SELECT 1 FROM configs_conciliacao_keys UNION ALL SELECT 1 FROM atribuicao_run_keys")
+                "SELECT 1 FROM configs_conciliacao_keys WHERE keys_pair_id IS NOT NULL "
+                "UNION ALL SELECT 1 FROM atribuicao_run_keys")
             assert not citado or state.keys.get_pair(pair["id"]), "ficou citando um par excluído"
+            for r in c.store.query_all("SELECT contabil_key_id a, fiscal_key_id b "
+                                       "FROM configs_conciliacao_keys WHERE contabil_key_id"):
+                assert state.keys.get_key(r["a"]) and state.keys.get_key(r["b"]), "cita chave excluída"
 
         def principal() -> None:
             try:
@@ -461,7 +467,8 @@ def _criar_e_excluir(criar: str, excluir_na_frente: bool):  # type: ignore[no-un
 
 
 @pytest.mark.parametrize("excluir_na_frente", [False, True])
-@pytest.mark.parametrize("criar", ["conciliacao", "edicao", "atribuicao"])
+@pytest.mark.parametrize("criar", [
+    "conciliacao", "edicao", "atribuicao", "conciliacao separadas", "edicao separadas"])
 def test_criar_enquanto_o_par_e_excluido(  # type: ignore[no-untyped-def]
     tmp_path, monkeypatch, criar: str, excluir_na_frente: bool
 ) -> None:
@@ -576,3 +583,107 @@ def test_gravar_par_enquanto_outro_e_excluido(  # type: ignore[no-untyped-def]
         return c, principal, meio, conferir
 
     em_cada_passo(tmp_path, monkeypatch, montar)
+
+
+# ------------------------------------------------------------- a regra e as chaves que ela cita
+def _corpo(*chaves: dict[str, Any], **k: Any) -> dict[str, Any]:
+    return {"nome": "r", "coluna_conciliacao_contabil": "v", "coluna_conciliacao_fiscal": "v",
+            "keys": [{"key_identifier": f"CHAVE_{i}", **c} for i, c in enumerate(chaves, 1)], **k}
+
+
+def _separadas(ck: dict[str, Any], fk: dict[str, Any]) -> dict[str, Any]:
+    return {"contabil_key_id": ck["id"], "fiscal_key_id": fk["id"]}
+
+
+def _regras(client) -> list[dict[str, Any]]:  # type: ignore[no-untyped-def]
+    return client.get("/api/configs/conciliacao").json()
+
+
+@pytest.mark.parametrize("lado, trocado, erro", [
+    ("contabil_key_id", None, _NAO_EXISTE["error"]),
+    ("fiscal_key_id", None, _NAO_EXISTE["error"]),
+    ("contabil_key_id", "fk", "A chave escolhida no lado contábil não é uma chave contábil."),
+    ("fiscal_key_id", "ck", "A chave escolhida no lado fiscal não é uma chave fiscal."),
+])
+def test_regra_nao_grava_chave_separada_que_nao_serve(lado, trocado, erro) -> None:  # type: ignore[no-untyped-def]
+    client = _client()
+    ck, fk, pair = _mk_pair(client)
+    boa = _regra(client, [{"keys_pair_id": pair["id"]}])
+    antes = _regras(client)
+    chave = {**_separadas(ck, fk), lado: {"ck": ck["id"], "fk": fk["id"], None: 999}[trocado]}
+
+    for r in (client.post("/api/configs/conciliacao", json=_corpo(chave)),
+              client.put(f"/api/configs/conciliacao/{boa}", json=_corpo(chave))):
+        assert (r.status_code, r.json()) == (400, {"error": erro})
+        assert _regras(client) == antes
+
+
+def test_regra_antiga_que_perdeu_chaves_ainda_pode_ser_editada() -> None:
+    client = _client()
+    ck, fk, pair = _mk_pair(client)
+    fk2, par2 = _outro_par(client, ck["id"])
+    chaves = ({"keys_pair_id": par2["id"]}, _separadas(ck, fk))
+    cfg = client.post("/api/configs/conciliacao", json=_corpo(*chaves)).json()["id"]
+    # Como uma versão anterior deixava: o par e as chaves excluídos com a regra citando.
+    with client.app.state.store.tx() as con:  # type: ignore[attr-defined]
+        con.execute("DELETE FROM keys_pairs WHERE id=?", (par2["id"],))
+        con.execute("DELETE FROM keys_definitions WHERE id IN (?,?)", (ck["id"], fk["id"]))
+    url = f"/api/configs/conciliacao/{cfg}"
+
+    for nome in ("outro", "mais um"):
+        r = client.put(url, json=_corpo(*chaves, nome=nome))
+        assert r.status_code == 200, r.text
+        # As colunas gravadas são tudo o que sobrou dessas chaves: editar não as apaga.
+        assert r.json()["chaves_contabil"] == {"CHAVE_1": ["nota"], "CHAVE_2": ["nota"]}
+        assert r.json()["chaves_fiscal"] == {"CHAVE_1": ["nf2"], "CHAVE_2": ["nf"]}
+    # Outra chave que entra é conferida, e um par que a regra não citava também.
+    for nova, erro in (({"keys_pair_id": 999}, _NAO_EXISTE),
+                       ({**chaves[1], "fiscal_key_id": 999}, _NAO_EXISTE)):
+        r = client.put(url, json=_corpo(*chaves, nova))
+        assert (r.status_code, r.json()) == (400, erro)
+    r = client.put(url, json=_corpo(*chaves, {"keys_pair_id": pair["id"]}))
+    assert r.status_code == 200, r.text
+
+
+def test_par_que_ja_saiu_tem_a_mesma_frase_em_todo_caminho() -> None:
+    client = _client()
+    r = client.post("/api/configs/conciliacao", json=_corpo({"keys_pair_id": 5}))
+    assert (r.status_code, r.json()) == (400, _NAO_EXISTE)
+    with pytest.raises(ValueError, match=_NAO_EXISTE["error"]):
+        client.app.state.keys.pair_columns(5)  # type: ignore[attr-defined]
+    with client.app.state.store.tx() as con:  # type: ignore[attr-defined]
+        ids = [con.execute("INSERT INTO bases (tipo) VALUES (?)", (t,)).lastrowid
+               for t in ("CONTABIL", "FISCAL")]
+    r = client.post("/api/atribuicoes/runs", json={
+        "baseOrigemId": ids[0], "baseDestinoId": ids[1], "keysPairs": [{"keysPairId": 5}]})
+    assert (r.status_code, r.json()) == (400, _NAO_EXISTE)
+
+
+@pytest.mark.parametrize("uso", ["par", "regra"])
+def test_chave_em_uso_nao_muda_de_tipo(uso: str) -> None:
+    client = _client()
+    ck, fk, pair = _mk_pair(client)
+    if uso == "regra":
+        _regra(client, [_separadas(ck, fk)])
+        assert client.delete(f"/api/keys-pairs/{pair['id']}").status_code == 204
+    antes = client.get(f"/api/keys/{ck['id']}").json()
+
+    for tipo in ("FISCAL", None):
+        r = client.put(f"/api/keys/{ck['id']}", json={"base_tipo": tipo, "nome": "outra"})
+        assert (r.status_code, r.json()) == (400, {"error": (
+            "Não dá para mudar o tipo de base desta chave, porque um par ou uma regra a usa. "
+            "Crie outra chave para o outro tipo.")})
+        assert client.get(f"/api/keys/{ck['id']}").json() == antes
+    # O resto ainda muda, também com a tela mandando o tipo de volta.
+    r = client.put(f"/api/keys/{ck['id']}", json={"nome": "novo", "base_tipo": "CONTABIL"})
+    assert r.status_code == 200 and r.json()["nome"] == "novo"
+
+
+def test_chave_sem_uso_muda_de_tipo() -> None:
+    client = _client()
+    ck, _fk, pair = _mk_pair(client)
+    livre = client.post("/api/keys", json={"nome": "l", "base_tipo": "CONTABIL",
+                                           "columns": ["a"]}).json()
+    r = client.put(f"/api/keys/{livre['id']}", json={"base_tipo": "FISCAL"})
+    assert r.status_code == 200 and r.json()["base_tipo"] == "FISCAL"
+    assert client.put("/api/keys/999", json={"base_tipo": "FISCAL"}).status_code == 404

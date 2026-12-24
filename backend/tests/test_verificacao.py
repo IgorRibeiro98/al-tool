@@ -9,6 +9,7 @@ from cenario import Cenario
 from fastapi.testclient import TestClient
 
 from altool.api.app import create_app
+from altool.services.jobs import process_pending_once
 from altool.services.verificacao import ColunasAusentes, verificar_colunas
 
 CAB = ["Nota", "Valor", "Serie"]
@@ -214,6 +215,48 @@ def _com_par(c: Cenario) -> tuple[int, int, dict[str, Any], dict[str, Any], dict
         "keys": [{"key_identifier": "CHAVE_1", "keys_pair_id": par["id"]}],
         "coluna_conciliacao_contabil": "valor", "coluna_conciliacao_fiscal": "valor"})
     return a, b, ka, kb, cfg
+
+
+def _perder(c: Cenario, cfg: int, *lados: str) -> None:
+    """Como uma versão anterior deixava: a chave excluída, e nada gravado no lugar das colunas."""
+    with c.store.tx() as con:
+        for lado in lados:
+            con.execute(f"UPDATE configs_conciliacao SET chaves_{lado}='{{}}' WHERE id=?", (cfg,))
+            con.execute("DELETE FROM keys_definitions WHERE base_tipo=?", (lado.upper(),))
+
+
+@pytest.mark.parametrize("lados", [("contabil",), ("fiscal",), ("contabil", "fiscal")])
+def test_nunca_roda_deixando_uma_chave_de_fora(c: Cenario, lados: tuple[str, ...]) -> None:
+    *_x, cfg = _com_par(c)
+    cliente = TestClient(create_app(store=c.store, data=c.data))
+    ja_na_fila = c.concil.create_job({"configConciliacaoId": cfg["id"]})["id"]
+    _perder(c, cfg["id"], *lados)
+    frase = "A Chave_01 da regra está sem colunas. Abra a regra e escolha essa chave de novo."
+
+    r = cliente.post("/api/conciliacoes", json={"configConciliacaoId": cfg["id"]})
+    assert (r.status_code, r.json()) == (400, {"error": frase})
+    process_pending_once(c.store, "jobs_conciliacao", c.concil.process)
+    job = c.concil.get_with_metrics(ja_na_fila)["job"]  # type: ignore[index]
+    assert (job["status"], job["erro"]) == ("FAILED", frase)
+
+
+def test_chave_excluida_com_colunas_gravadas_ainda_roda(c: Cenario) -> None:
+    *_x, cfg = _com_par(c)
+    with c.store.tx() as con:
+        con.execute("DELETE FROM keys_definitions")
+    job = c.rodar({"configConciliacaoId": cfg["id"]})
+    assert c.situacao(job)["A"] == [("01_Conciliado", "Conciliado")]
+
+
+def test_frase_diz_todas_as_chaves_sem_colunas(c: Cenario) -> None:
+    a, b = c.base("CONTABIL", [CAB, [1, 10, "x"]]), c.base("FISCAL", [CAB, [1, 10, "x"]])
+    # De antes das chaves cadastradas: uma só com o lado contábil, outra só com o fiscal.
+    cfg = _config(c, a, b, chaves_contabil={"CHAVE_1": ["nota"], "CHAVE_2": ["serie"]},
+                  chaves_fiscal={"CHAVE_1": ["nota"], "CHAVE_3": ["serie"]})
+    with pytest.raises(ValueError) as e:
+        c.concil.create_job({"configConciliacaoId": cfg["id"]})
+    assert str(e.value) == ("Chave_02, Chave_03 da regra estão sem colunas. "
+                            "Abra a regra e escolha essas chaves de novo.")
 
 
 def test_editar_chave_muda_proxima_conciliacao_e_nao_o_job_antigo(c: Cenario) -> None:

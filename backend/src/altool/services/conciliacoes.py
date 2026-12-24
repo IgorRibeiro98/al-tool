@@ -116,6 +116,9 @@ class ConciliacaoService:
                 raise ValueError(f"Escolha a configuração de {nome}.")
             if config_id and obter(int(config_id)) is None:
                 raise ValueError(f"A configuração de {nome} escolhida não existe mais.")
+        if fotografia.CONCILIACAO in etapas:
+            verificacao.conferir_chaves(
+                *self._configs.chaves_atuais(int(job["config_conciliacao_id"])))
 
     def _conferir_colunas(
         self, job: Any, foto: dict[str, Any], bases: dict[str, list[dict[str, Any]]]

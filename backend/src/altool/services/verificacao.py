@@ -80,6 +80,18 @@ def faltas_da_base(
     return faltas
 
 
+def conferir_chaves(chaves_a: Mapping[str, list[str]], chaves_b: Mapping[str, list[str]]) -> None:
+    """Uma chave sem colunas num lado ficaria de fora, e a conciliação sairia sem avisar."""
+    vazias = [rotulo_chave(k) for k in {**chaves_a, **chaves_b}
+              if not (chaves_a.get(k) and chaves_b.get(k))]
+    if len(vazias) == 1:
+        raise ValueError(f"A {vazias[0]} da regra está sem colunas. "
+                         "Abra a regra e escolha essa chave de novo.")
+    if vazias:
+        raise ValueError(f"{', '.join(vazias)} da regra estão sem colunas. "
+                         "Abra a regra e escolha essas chaves de novo.")
+
+
 def verificar_colunas(
     fotografia: dict[str, Any], colunas_a: set[str], colunas_b: set[str]
 ) -> list[str]:

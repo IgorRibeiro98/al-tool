@@ -53,7 +53,10 @@ def create_key(request: Request, body: dict[str, Any] = Body(default={})):  # ty
 
 @keys_router.put("/{key_id:int}")
 def update_key(key_id: int, request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
-    k = _svc(request).update_key(key_id, body)
+    try:
+        k = _svc(request).update_key(key_id, body)
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
     return k if k is not None else _nf()
 
 
