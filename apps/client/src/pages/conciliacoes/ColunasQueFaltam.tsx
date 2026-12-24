@@ -3,25 +3,24 @@ import { cn } from "@/lib/utils";
 import { ELO } from "./estilo";
 import type { Falta } from "./faltas";
 import { Problema } from "./Problema";
+import { PASSOS } from "./textosDaNova";
 
-/** As colunas que faltam numa base, com o caminho para a regra de cada uma. */
+/** As colunas que faltam numa base, com o caminho para cada regra que pede alguma delas. */
 export function ColunasQueFaltam({ id, faltas, className }: { id?: string; faltas: Falta[]; className?: string }) {
-    const tipos = [...new Set(faltas.map((f) => f.tipo))];
+    const pedem = PASSOS.flatMap(({ id: tipo, regra }) => {
+        const achada = faltas.flatMap((f) => f.regras).find((r) => r.tipo === tipo);
+        return achada ? [{ ...achada, regra }] : [];
+    });
     return (
         <Problema id={id} className={className}>
-            {tipos.map((tipo) => {
-                const doTipo = faltas.filter((f) => f.tipo === tipo);
-                return (
-                    <div key={tipo} className="[&+&]:mt-2">
-                        {doTipo.map((f) => (
-                            <p key={f.mensagem}>{f.mensagem}</p>
-                        ))}
-                        <Link to={`/configs/${tipo}/${doTipo[0].regraId}`} className={cn(ELO, "inline-flex min-h-7 items-center")}>
-                            Corrigir as regras
-                        </Link>
-                    </div>
-                );
-            })}
+            {faltas.map((f) => (
+                <p key={f.mensagem}>{f.mensagem}</p>
+            ))}
+            {pedem.map(({ tipo, id: regraId, regra }) => (
+                <Link key={tipo} to={`/configs/${tipo}/${regraId}`} className={cn(ELO, "mr-4 inline-flex min-h-7 items-center")}>
+                    {pedem.length > 1 ? `Corrigir a regra de ${regra}` : "Corrigir as regras"}
+                </Link>
+            ))}
         </Problema>
     );
 }

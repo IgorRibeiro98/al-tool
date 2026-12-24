@@ -10,8 +10,17 @@ export function fetchPendencias() {
     return api.get<{ data: Pendencia[] }>('/conciliacoes/pendencias');
 }
 
-/** Coluna que uma regra usa e a base não tem. `base` vem com o período: "Razão, 11/2025". */
-export type FaltaDeColuna = { lado: 'a' | 'b'; coluna: string; base: string; mensagem: string };
+/** Coluna que uma ou mais regras usam e a base não tem. */
+export type FaltaDeColuna = {
+    lado: 'a' | 'b';
+    coluna: string;
+    /** Para ler: "Razão, 11/2025". Quem diz qual é a base é o `baseId`. */
+    base: string;
+    baseId: number;
+    /** Primeiro a de conciliação, depois a do lado. */
+    regras: EtapaConciliacao[];
+    mensagem: string;
+};
 
 export type PedidoDeConciliacao = {
     nome?: string;

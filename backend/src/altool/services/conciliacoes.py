@@ -131,14 +131,15 @@ class ConciliacaoService:
             valor = foto["valor_a" if lado == "base_a" else "valor_b"]
             colunas = {c["nome"] for c in base["colunas"]} | colunas_valor.previstas(
                 self._store, base["id"], valor)
-            rotulo = _rotulo_da_base(base)
-            # A tabela pode ter colunas fora da lista (ABS de uma escolha anterior).
-            if not verificacao.faltas_da_base(foto, lado, rotulo, colunas):
-                return []
             titulos = {**{c["nome"]: c["titulo"] for c in base["colunas"]},
                        **self._fotos.titulos_da_regra(job, lado)}
-            return verificacao.faltas_da_base(
-                foto, lado, rotulo, colunas | na_tabela(base), titulos)
+
+            def faltando(existentes: set[str]) -> list[verificacao.Falta]:
+                return verificacao.faltas_da_base(
+                    foto, lado, base["id"], _rotulo_da_base(base), existentes, titulos)
+
+            # A tabela pode ter colunas fora da lista (ABS de uma escolha anterior).
+            return faltando(colunas) and faltando(colunas | na_tabela(base))
 
         if faltas := [f for lado in fotografia.LADOS for b in bases[lado] for f in conferir(lado, b)]:
             raise verificacao.ColunasAusentes(faltas)
@@ -220,37 +221,46 @@ class ConciliacaoService:
         }
 
     def _bases_da_lista(self, jobs: list[dict[str, Any]]) -> dict[int, dict[str, list[Any]]]:
-        """Por job, as bases de cada lado: as da fotografia ou, antes de rodar, as de hoje.
+        """Por job, as bases de cada lado. Antes de rodar, faltando uma, o lado fica vazio."""
+        rodaram = {job["id"] for job in jobs if job["fotografia"]}
+        return {i: {x: [] if excluidas[x] and i not in rodaram else bases[x] for x in "ab"}
+                for i, (bases, excluidas) in self._bases_dos_jobs(jobs).items()}
 
+    def _bases_dos_jobs(
+        self, jobs: list[dict[str, Any]]
+    ) -> dict[int, tuple[dict[str, list[Any]], dict[str, list[int]]]]:
+        """Por job, (as bases de cada lado, os ids das que foram excluídas).
+
+        As bases são as da fotografia, também as excluídas, ou, antes de rodar, as de hoje.
         `linhas` é sempre a de hoje; None se a base foi excluída ou ainda não foi contada. Um job
         estragado fica com os lados vazios; não derruba a lista.
         """
         out: dict[int, dict[str, list[Any]]] = {j["id"]: {"a": [], "b": []} for j in jobs}
-        previstas: dict[int, dict[str, list[int]]] = {}
+        ids: dict[int, dict[str, list[int]]] = {j["id"]: {"a": [], "b": []} for j in jobs}
         for job in jobs:
             try:
                 if job["fotografia"]:
-                    out[job["id"]] = _bases_da_foto(json.loads(job["fotografia"]))
+                    out[job["id"]] = bases = _bases_da_foto(json.loads(job["fotografia"]))
+                    ids[job["id"]] = {x: [b["id"] for b in bases[x]] for x in "ab"}
                 else:
-                    previstas[job["id"]] = self._fotos.ids(job, tolerante=True)
+                    previstas = self._fotos.ids(job, tolerante=True)
+                    ids[job["id"]] = {x: previstas[f"base_{x}"] for x in "ab"}
             except Exception as e:
                 _log.warning("Conciliação %s sem as bases na lista (%s)",
                              job["id"], type(e).__name__)
         hoje = self._bases_de_hoje(
-            [b["id"] for lados in out.values() for lado in lados.values() for b in lado]
-            + [i for lados in previstas.values() for lado in lados.values() for i in lado])
-        for job_id, lados in previstas.items():
-            for x in "ab":
-                do_lado = lados[f"base_{x}"]
-                if all(i in hoje for i in do_lado):  # faltando uma, o lado fica vazio
-                    out[job_id][x] = [
-                        {"id": i, "nome": hoje[i]["nome"], "periodo": hoje[i]["periodo"]}
-                        for i in do_lado]
-        for lados in out.values():
+            [i for lados in ids.values() for lado in lados.values() for i in lado])
+        for job in jobs:
+            lados = out[job["id"]]
+            if not job["fotografia"]:
+                for x in "ab":
+                    lados[x] = [{"id": i, "nome": hoje[i]["nome"], "periodo": hoje[i]["periodo"]}
+                                for i in ids[job["id"]][x] if i in hoje]
             _completar_periodo(lados, hoje)
             for base in (*lados["a"], *lados["b"]):
                 base["linhas"] = hoje[base["id"]]["linhas"] if base["id"] in hoje else None
-        return out
+        return {j: (out[j], {x: [i for i in lados[x] if i not in hoje] for x in "ab"})
+                for j, lados in ids.items()}
 
     def _bases_de_hoje(self, ids: list[int]) -> dict[int, dict[str, Any]]:
         """O cadastro atual das que ainda existem, em uma consulta."""
@@ -294,9 +304,11 @@ class ConciliacaoService:
         job = self._job(job_id)
         if job is None:
             return None
+        lados, excluidas = self._bases_dos_jobs([job])[job_id]
         bases = {lado: [{k: v for k, v in b.items() if k != "linhas"} for b in do_lado]
-                 for lado, do_lado in self._bases_da_lista([job])[job_id].items()}
-        return {"job": {**_publico(job), **self._nomes_das_regras(job), "bases": bases},
+                 for lado, do_lado in lados.items()}
+        return {"job": {**_publico(job), **self._nomes_das_regras(job), "bases": bases,
+                        "basesExcluidas": excluidas},
                 "metrics": self._metrics(job)}
 
     def _nomes_das_regras(self, job: dict[str, Any]) -> dict[str, str | None]:

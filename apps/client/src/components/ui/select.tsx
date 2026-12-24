@@ -81,15 +81,23 @@ const contarOpcoes = (children: React.ReactNode): number =>
     }, 0);
 
 // Fora da busca, o item só some da vista. Se saísse da árvore, o Radix trocaria o item que ele guarda para receber
-// o foco e o levaria para lá, tirando-o de quem digita.
-const mostrar = (ch: React.ReactElement<SelectChildProps & { style?: React.CSSProperties }>, serve: boolean) =>
-    serve ? ch : React.cloneElement(ch, { style: { ...ch.props.style, display: 'none' } });
+// o foco e o levaria para lá, tirando-o de quem digita. Desabilitado, as setas passam por cima dele.
+const mostrar = (
+    ch: React.ReactElement<SelectChildProps & { style?: React.CSSProperties; disabled?: boolean }>,
+    serve: boolean,
+) =>
+    serve
+        ? ch
+        : React.cloneElement(ch, { style: { ...ch.props.style, display: 'none' }, ...(ch.type === SelectItem && { disabled: true }) });
+
+const primeiraAchada = (lista: Element) => lista.querySelector<HTMLElement>('[role=option]:not([data-disabled])');
 
 const SelectContent = React.forwardRef<
     React.ElementRef<typeof SelectPrimitive.Content>,
     React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content> & { searchable?: boolean }
->(({ className, children, position = "popper", searchable = true, ...props }, ref) => {
+>(({ className, children, position = "popper", searchable = true, onKeyDown, onCloseAutoFocus, ...props }, ref) => {
     const [query, setQuery] = React.useState('');
+    const campo = React.useRef<HTMLInputElement>(null);
     const comBusca = searchable && contarOpcoes(children) >= MINIMO_PARA_BUSCAR;
 
     const filteredChildren = React.useMemo(() => {
@@ -109,36 +117,61 @@ const SelectContent = React.forwardRef<
         });
     }, [children, query, comBusca]);
 
+    // O Radix anula o Tab e não conhece a busca: pelo teclado, ninguém chegaria a ela.
+    const irParaBusca = (e: React.KeyboardEvent<HTMLDivElement>) => {
+        onKeyDown?.(e);
+        if (e.defaultPrevented || !comBusca || !campo.current) return;
+        const noComeco = e.target === primeiraAchada(e.currentTarget);
+        if (e.key !== 'Tab' && !(e.key === 'ArrowUp' && noComeco)) return;
+        e.preventDefault();
+        campo.current.focus();
+    };
+    const sairDaBusca = (e: React.KeyboardEvent<HTMLInputElement>) => {
+        e.stopPropagation();
+        if (e.key !== 'Tab' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        const lista = e.currentTarget.closest('[role=listbox]');
+        if (lista) primeiraAchada(lista)?.focus();
+    };
+
     return (
         <SelectPrimitive.Portal>
             <SelectPrimitive.Content
                 ref={ref}
                 className={cn(
-                    "relative z-50 max-h-96 min-w-[8rem] overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-120 data-[state=open]:duration-120 data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
+                    "relative z-50 max-h-[min(24rem,var(--radix-select-content-available-height))] min-w-[8rem] overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-120 data-[state=open]:duration-120 data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
                     position === "popper" &&
                     "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
                     className,
                 )}
                 position={position}
+                onKeyDown={irParaBusca}
+                onCloseAutoFocus={(e) => {
+                    onCloseAutoFocus?.(e);
+                    setQuery('');
+                }}
                 {...props}
             >
                 <SelectScrollUpButton />
                 <SelectPrimitive.Viewport
                     className={cn(
                         "p-1",
+                        comBusca && "scroll-pt-12",
                         position === "popper" &&
                         "h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)]",
                     )}
                 >
                     {comBusca && (
-                        <div className="px-2 pb-2">
+                        // Presa em cima: a lista abre rolada até a opção escolhida, e a busca ficaria fora da vista.
+                        <div className="sticky -top-1 z-10 -mx-1 -mt-1 bg-popover px-3 pb-2 pt-1">
                             <input
+                                ref={campo}
                                 type="text"
                                 value={query}
                                 onChange={(e) => setQuery(e.target.value)}
                                 placeholder="Pesquisar..."
                                 className="w-full rounded-md border border-linha bg-background px-2 py-1 text-sm"
-                                onKeyDown={(e) => e.stopPropagation()}
+                                onKeyDown={sairDaBusca}
                                 onKeyUp={(e) => e.stopPropagation()}
                                 onKeyPress={(e) => e.stopPropagation()}
                                 onMouseDown={(e) => e.stopPropagation()}

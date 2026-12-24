@@ -1,14 +1,16 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { RazoneteCabecalho } from "@/components/razonete/Razonete";
 import { mensagemDoErro } from "@/hooks/useNotas";
 import { createConciliacao, type FaltaDeColuna, type PedidoDeConciliacao } from "@/services/conciliacaoService";
 import { LADOS, type Lado } from "../resultado/filtros";
-import { basesDoLado, linhasDaBase, podeUsar } from "./basesDaNova";
-import { ativas, escolhaInicial, ficouDeFora, sugestaoDeNome, usaLado, type Escolha, type Partida } from "./escolhaInicial";
-import { aindaFalta, situarFaltas, type Falta } from "./faltas";
+import { AvisosDaNova } from "./AvisosDaNova";
+import { basesDoLado, emOrdemDeEnvio, linhasDaBase, podeUsar } from "./basesDaNova";
+import { ativas, escolhaInicial, sugestaoDeNome, usaLado, vigente, type Escolha, type Partida } from "./escolhaInicial";
+import { ficouDeFora } from "./ficouDeFora";
+import { aindaFaltam, comAsRegras, type Falta } from "./faltas";
+import { paraGuardar, type Guardada } from "./guardada";
 import { LadoDaNova } from "./LadoDaNova";
 import { NomeDaNova } from "./NomeDaNova";
 import { RegrasDaNova } from "./RegrasDaNova";
@@ -17,28 +19,41 @@ import { DO_LADO, motivoDoLado, oQueVaiAcontecer, PASSOS, problemasDe } from "./
 
 const COLUNAS = "minmax(0,1fr) minmax(320px,1.15fr) minmax(0,1fr)";
 
-type FormularioDaNovaProps = Omit<Partida, "url"> & {
+/** Lado vazio fica vazio, e não ausente: ausente, voltariam as bases da conciliação repetida. */
+function comAsBases(busca: string, escolha: Record<Lado, number[]>): string {
+    const url = new URLSearchParams(busca);
+    for (const lado of LADOS) {
+        url.delete(lado);
+        (escolha[lado].length > 0 ? escolha[lado] : [""]).forEach((i) => url.append(lado, String(i)));
+    }
+    return url.toString();
+}
+
+type FormularioDaNovaProps = Omit<Partida, "url" | "guardada"> & {
     /** A conciliação que o endereço manda repetir não existe mais. */
     semDe: boolean;
 };
 
 export function FormularioDaNova({ bases, regras, ultima, de, semDe }: FormularioDaNovaProps) {
-    const [url, setUrl] = useSearchParams();
+    const [url] = useSearchParams();
+    const { state } = useLocation() as { state: { nova?: Guardada } | null };
     const navegar = useNavigate();
     const cache = useQueryClient();
     const id = useId();
 
     // As escolhas são da pessoa a partir daqui: bases e regras que mudam no meio do caminho não as refazem.
-    const [escolha, setEscolha] = useState(() => escolhaInicial({ url, bases, regras, ultima, de }));
-    const [fora] = useState(() => {
-        if (semDe) return ["A conciliação que você quis repetir não existe mais."];
-        return de ? ficouDeFora({ url, bases, regras, ultima, de }) : [];
+    const [inicial] = useState(() => {
+        const partida = { url, bases, regras, ultima, de, guardada: state?.nova };
+        const fora = semDe ? [{ frase: "A conciliação que você quis repetir não existe mais", nomes: [] }] : ficouDeFora(partida);
+        return { busca: url.toString(), escolha: escolhaInicial(partida), fora };
     });
-    const [escrito, setEscrito] = useState<string | null>(escolha.nome || null);
+    const [escolhida, setEscolhida] = useState(inicial.escolha);
+    const [escrito, setEscrito] = useState<string | null>(inicial.escolha.nome || null);
     const [faltas, setFaltas] = useState<Falta[]>([]);
     const [recusa, setRecusa] = useState<string | null>(null);
     const [tentou, setTentou] = useState(false);
 
+    const escolha = vigente(escolhida, regras);
     const { etapas } = escolha;
     // Uma base marcada pode ter sido excluída, ou a leitura dela ter falhado, com a tela aberta.
     const doLado = (lado: Lado) => escolha[lado].flatMap((i) => bases.find((b) => b.id === i && podeUsar(b)) ?? []);
@@ -53,26 +68,20 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
     };
 
     const mudar = (campos: Partial<Escolha>) => {
-        const nova = { ...escolha, ...campos };
-        setEscolha(nova);
-        setFaltas((antes) => antes.filter((f) => aindaFalta(f, escolha, nova)));
+        const nova = { ...escolhida, ...campos };
+        setEscolhida(nova);
+        setFaltas((antes) => aindaFaltam(antes, nova));
         setRecusa(null);
-        if (!campos.a && !campos.b) return;
-        // No endereço, para que ir criar uma regra e voltar não perca o que foi marcado.
-        setUrl(
-            (atual) => {
-                const novo = new URLSearchParams(atual);
-                for (const lado of LADOS) {
-                    novo.delete(lado);
-                    nova[lado].forEach((i) => novo.append(lado, String(i)));
-                    // Vazio, e não ausente: ausente, voltariam as da conciliação repetida.
-                    if (nova[lado].length === 0) novo.set(lado, "");
-                }
-                return novo;
-            },
-            { replace: true },
-        );
     };
+
+    // Sair para corrigir uma regra e voltar não pode perder nada: as bases ficam no endereço, e o resto, na entrada
+    // do histórico. Em texto, para o efeito só agir quando algo muda de verdade.
+    const mexeuNasBases = LADOS.some((lado) => escolhida[lado] !== inicial.escolha[lado]);
+    const busca = mexeuNasBases ? comAsBases(inicial.busca, escolhida) : inicial.busca;
+    const guardada = JSON.stringify(paraGuardar({ ...escolhida, nome: escrito ?? "" }, regras, marcadas));
+    useEffect(() => {
+        navegar({ search: busca }, { replace: true, state: { nova: JSON.parse(guardada) } });
+    }, [busca, guardada, navegar]);
 
     // Depois de um clique que não passou, o foco vai para o primeiro problema, quando ele já está na tela.
     const formulario = useRef<HTMLFormElement>(null);
@@ -106,7 +115,7 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
         setTentou(false);
         setFaltas([]);
         const daEtapa = (etapa: EtapaConciliacao) => (etapas.includes(etapa) ? (escolha[etapa] ?? null) : null);
-        const enviadas = (lado: Lado) => (usaLado(etapas, lado) ? marcadas[lado].map((b) => b.id) : []);
+        const enviadas = (lado: Lado) => (usaLado(etapas, lado) ? emOrdemDeEnvio(marcadas[lado]).map((b) => b.id) : []);
         envio.mutate(
             {
                 nome: escrito?.trim() || sugerido,
@@ -124,7 +133,7 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
                     enviando.current = false;
                     const ausentes = (erro as { response?: { data?: { faltas?: FaltaDeColuna[] } } }).response?.data?.faltas;
                     if (ausentes?.length) {
-                        setFaltas(situarFaltas(ausentes, escolha, bases));
+                        setFaltas(comAsRegras(ausentes, escolha));
                         setRecusados((n) => n + 1);
                         return;
                     }
@@ -139,8 +148,8 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
             lado={qual}
             titulo={`${id}-${qual}`}
             bases={basesDoLado(bases, qual)}
-            marcadas={marcadas[qual].map((b) => b.id)}
-            aoMarcar={(i, sim) => mudar({ [qual]: sim ? [...escolha[qual], i] : escolha[qual].filter((outra) => outra !== i) })}
+            marcadas={marcadas[qual]}
+            aoMarcar={(i, sim) => mudar({ [qual]: sim ? [...escolhida[qual], i] : escolhida[qual].filter((outra) => outra !== i) })}
             semUso={motivoDoLado(etapas, qual)}
             problema={visiveis[qual]}
             faltas={faltas.filter((f) => f.lado === qual)}
@@ -149,16 +158,7 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
 
     return (
         <form ref={formulario} noValidate onSubmit={conciliar} className="flex min-h-0 flex-1 flex-col">
-            {fora.length > 0 && (
-                <ul className="mx-5 mb-3 shrink-0 space-y-1 text-sm leading-5">
-                    {fora.map((frase) => (
-                        <li key={frase} className="flex gap-2">
-                            <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-marca-aviso" />
-                            <span className="min-w-0 [overflow-wrap:anywhere]">{frase}</span>
-                        </li>
-                    ))}
-                </ul>
-            )}
+            {inicial.fora.length > 0 && <AvisosDaNova avisos={inicial.fora} />}
             <RazoneteCabecalho
                 semTabela
                 className="mx-5 shrink-0"

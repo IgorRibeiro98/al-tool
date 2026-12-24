@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { motivoDoLado, oQueVaiAcontecer, problemasDe, regraDaFalta } from "./textosDaNova";
+import { basesJuntas, motivoDoLado, oQueVaiAcontecer, problemasDe } from "./textosDaNova";
 
 const TODAS: EtapaConciliacao[] = ["conciliacao", "estorno", "cancelamento"];
 const pronta = { a: [1], b: [4], conciliacao: 10, estorno: 20, cancelamento: 30 };
@@ -47,22 +47,19 @@ it("o lado que ninguém usa não é problema, e diz por que está apagado", () =
     }
 });
 
-const falta = (lado: "a" | "b", usos: string, coluna = "Valor") => ({
-    lado,
-    coluna,
-    base: "Razão, 11/2025",
-    mensagem: `A coluna "${coluna}" (${usos}) não existe na base "Razão, 11/2025".`,
-});
+const base = (id: number, nome: string, periodo: string | null): Base => {
+    const [mes, ano] = periodo?.split("/") ?? [];
+    return { id, tipo: "CONTABIL", nome, periodo, periodoChave: ano ? `${ano}-${mes}` : null };
+};
 it.each([
-    [falta("a", "Chave_01, valor"), TODAS, "conciliacao"],
-    [falta("a", "estorno"), TODAS, "estorno"],
-    [falta("b", "cancelamento"), TODAS, "cancelamento"],
-    [falta("a", "Chave_01, estorno"), TODAS, "conciliacao"],
-    [falta("a", "estorno", "Valor (estorno)"), TODAS, "estorno"],
-    [falta("a", "valor", "Valor (estorno)"), TODAS, "conciliacao"],
-    // Sem comparar as bases, o valor é o da regra de estorno.
-    [falta("a", "valor, estorno"), ["estorno"], "estorno"],
-    [falta("b", "cancelamento"), ["estorno", "cancelamento"], "cancelamento"],
-] as const)("%j com %j é da regra de %s", (f, etapas, regra) => {
-    expect(regraDaFalta(f, [...etapas])).toBe(regra);
+    ["períodos diferentes", [base(1, "Razão", "12/2025"), base(2, "Razão", "01/2024")], "2 bases marcadas entram juntas, como uma só: 01/2024 e 12/2025."],
+    ["do mesmo ano", [base(1, "Razão", "10/2025"), base(2, "Razão", "11/2025")], "2 bases marcadas entram juntas, como uma só: 10 e 11/2025."],
+    ["período repetido", [base(1, "Razão 223", "11/2025"), base(2, "Razão 224", "11/2025")], "2 bases marcadas entram juntas, como uma só: Razão 223 e Razão 224."],
+    [
+        "período que não é mês e ano",
+        [base(1, "Razão", "10/2025"), base(2, "Safra", "safra 24"), base(3, "Impostos", null)],
+        "3 bases marcadas entram juntas, como uma só: Razão, Safra e Impostos.",
+    ],
+])("diz quais entram juntas: %s", (_, bases, frase) => {
+    expect(basesJuntas(bases)).toBe(frase);
 });

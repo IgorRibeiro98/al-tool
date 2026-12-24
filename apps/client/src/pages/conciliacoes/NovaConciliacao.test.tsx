@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Layout } from "@/components/Layout";
 import { pegarArquivos } from "@/lib/arquivosPendentes";
@@ -86,6 +86,12 @@ function Endereco() {
         </>
     );
 }
+const OutraTela = () => (
+    <>
+        <p>Outra tela</p>
+        <Link to="/conciliacoes/new">Nova conciliação</Link>
+    </>
+);
 const endereco = () => screen.getByTestId("endereco").textContent;
 
 const cacheNovo = () => new QueryClient({ defaultOptions: { queries: { staleTime: 5_000 } } });
@@ -97,7 +103,7 @@ function montar(busca = "", cache = cacheNovo()) {
                 <Routes>
                     <Route element={<Layout />}>
                         <Route path="conciliacoes/new" element={<NovaConciliacao />} />
-                        <Route path="*" element={<p>Outra tela</p>} />
+                        <Route path="*" element={<OutraTela />} />
                     </Route>
                 </Routes>
             </MemoryRouter>
@@ -160,16 +166,16 @@ it("vindo do mês pendente, está tudo escolhido: conferir o que vai acontecer e
     expect(cache.getQueryState(["conciliacoes", "lista"])?.isInvalidated).toBe(true);
 });
 
-it("duas bases de um lado entram juntas, e o rodapé soma as linhas", async () => {
+it("duas bases de um lado entram juntas, da mais antiga para a mais nova, e o rodapé soma as linhas", async () => {
     const { usuario } = await abrir("?a=2&b=5");
     expect(screen.queryByText(/entram juntas/)).not.toBeInTheDocument();
     await usuario.click(opcao(contabil(), /^10\/2025/));
     await usuario.click(opcao(fiscal(), /^10\/2025/));
-    expect(within(contabil()).getByText("2 bases marcadas entram juntas, como uma só.")).toBeInTheDocument();
-    expect(within(fiscal()).getByText("2 bases marcadas entram juntas, como uma só.")).toBeInTheDocument();
+    expect(within(contabil()).getByText("2 bases marcadas entram juntas, como uma só: 10 e 11/2025.")).toBeInTheDocument();
+    expect(within(fiscal()).getByText("2 bases marcadas entram juntas, como uma só: 10 e 11/2025.")).toBeInTheDocument();
     expect(rodape()).toBe("Vai cruzar 1.899 linhas contábeis com 1.864 fiscais.");
     await usuario.click(botao());
-    expect(pedido()).toMatchObject({ nome: "Razão 223 10 e 11/2025", basesContabeis: [2, 1], basesFiscais: [5, 4] });
+    expect(pedido()).toMatchObject({ nome: "Razão 223 10 e 11/2025", basesContabeis: [1, 2], basesFiscais: [4, 5] });
 });
 
 it("no lado que ninguém usa, as marcadas não entram, nem juntas", async () => {
@@ -265,7 +271,7 @@ it("a que não foi lida ou falhou aparece desabilitada, com o motivo", async () 
     expect(opcao(contabil(), /^10\/2025/)).not.toBeChecked();
     expect(opcao(contabil(), /ainda não foi lido/)).toBeDisabled();
     expect(opcao(contabil(), /A leitura do arquivo falhou: Planilha vazia/)).toBeDisabled();
-    expect(opcao(fiscal(), /^10\/2025/)).toBeEnabled();
+    expect(opcao(fiscal(), "10/2025, 840 linhas. A última leitura falhou. Valem os dados de antes.")).toBeEnabled();
 });
 
 it("as marcadas ficam no endereço, sem encher o histórico", async () => {
@@ -354,6 +360,30 @@ it("com várias regras, vem a da última que terminou", async () => {
     expect(escolhaDe("Regra de estorno")).toHaveTextContent("Por documento");
 });
 
+it("a regra que deixa de valer com a tela aberta não vai no pedido", async () => {
+    servidor.estorno = [regra(20, "Por documento", 1), regra(21, "Por valor", 1), regra(22, "Por histórico", 1)];
+    servidor.rodadas = [rodada()];
+    const { usuario, cache } = await abrir("?a=2&b=5");
+    const mudou = (chave: string) => act(() => cache.invalidateQueries({ queryKey: [chave] }));
+    servidor.estorno = [regra(20, "Por documento", 0), regra(21, "Por valor", 1), regra(22, "Por histórico", 1)];
+    await mudou("configsEstorno");
+    await waitFor(() => expect(escolhaDe("Regra de estorno")).toHaveTextContent("Escolha a regra"));
+    expect(rodape()).toBe("Falta escolher a regra de estorno.");
+    await usuario.click(botao());
+    expect(createConciliacao).not.toHaveBeenCalled();
+    expect(escolhaDe("Regra de estorno")).toHaveFocus();
+
+    // Sem nenhuma ativa, a etapa desmarca; sem o mapeamento, fica Nenhum.
+    servidor.estorno = [];
+    servidor.mapeamento = [];
+    await mudou("configsEstorno");
+    await mudou("configsMapeamento");
+    await waitFor(() => expect(etapa("Marcar estornos")).toBeDisabled());
+    expect(etapa("Marcar estornos")).not.toBeChecked();
+    await usuario.click(botao());
+    expect(pedido()).toMatchObject({ etapas: ["cancelamento", "conciliacao"], configEstornoId: null, configMapeamentoId: null });
+});
+
 it("nenhuma etapa marcada: diz o que falta", async () => {
     const { usuario } = await abrir("?a=2&b=5");
     for (const nomeDaEtapa of ["Conciliar as duas bases", "Marcar estornos", "Separar notas canceladas"]) await usuario.click(etapa(nomeDaEtapa));
@@ -401,6 +431,93 @@ it("sem bases e sem regras, a tela diz por onde começar", async () => {
     await usuario.click(botao());
     expect(screen.getByRole("link", { name: "Criar regra de conciliação" })).toHaveFocus();
     expect(createConciliacao).not.toHaveBeenCalled();
+});
+
+// ---------------------------------------------------------------- sair e voltar
+
+const sairEVoltar = async (usuario: ReturnType<typeof userEvent.setup>, sair: () => Promise<void>, enquantoIsso = () => {}) => {
+    await sair();
+    await screen.findByText("Outra tela");
+    enquantoIsso();
+    await usuario.click(screen.getByRole("button", { name: "Voltar do navegador" }));
+    await screen.findByRole("button", { name: "Conciliar" });
+};
+
+it("quem vai corrigir a regra e volta encontra tudo como deixou", async () => {
+    servidor.conciliacao = [regra(10, "Razão x Livro"), regra(11, "Razão x Saídas")];
+    servidor.rodadas = [rodada()];
+    recusar(falta(LIVRO_11, "Nota Fiscal", ["conciliacao"]));
+    const { usuario } = await abrir("?a=2&b=5");
+    await usuario.click(etapa("Marcar estornos"));
+    await escolher(usuario, "Regra de conciliação", "Razão x Saídas");
+    await usuario.click(screen.getByRole("button", { name: /Mapeamento do Comparativo/ }));
+    await escolher(usuario, "Mapeamento do Comparativo", "Nenhum");
+    await usuario.clear(nome());
+    await usuario.type(nome(), "Meu nome");
+    await usuario.click(botao());
+    await within(fiscal()).findByText(/A coluna "Nota Fiscal"/);
+    await sairEVoltar(usuario, () => usuario.click(screen.getByRole("link", { name: "Corrigir as regras" })));
+
+    expect(etapa("Marcar estornos")).not.toBeChecked();
+    expect(nome()).toHaveValue("Meu nome");
+    expect(escolhaDe("Regra de conciliação")).toHaveTextContent("Razão x Saídas");
+    expect(screen.queryByText(/ficou de fora/)).not.toBeInTheDocument();
+    await usuario.click(botao());
+    expect(vi.mocked(createConciliacao).mock.calls[1][0]).toEqual({
+        nome: "Meu nome",
+        etapas: ["cancelamento", "conciliacao"],
+        configConciliacaoId: 11,
+        configEstornoId: null,
+        configCancelamentoId: 30,
+        configMapeamentoId: null,
+        basesContabeis: [2],
+        basesFiscais: [5],
+    });
+});
+
+it("quem não mexeu em nada também não perde o que a tela mostrava", async () => {
+    const { usuario } = await abrir("?a=2&b=5");
+    await sairEVoltar(
+        usuario,
+        () => usuario.click(within(contabil()).getByRole("button", { name: "Importar base contábil" })),
+        () => (servidor.estorno = [...servidor.estorno, regra(21, "Outra", 1)]),
+    );
+    // Com duas regras e nenhuma conciliação feita, uma tela nova deixaria a etapa desmarcada.
+    expect(etapa("Marcar estornos")).toBeChecked();
+    expect(escolhaDe("Regra de estorno")).toHaveTextContent("Estorno por documento");
+    expect(nome()).toHaveValue("Razão 223 11/2025");
+    await usuario.click(opcao(contabil(), /^10\/2025/));
+    expect(nome()).toHaveValue("Razão 223 10 e 11/2025");
+});
+
+it("o que deixou de valer enquanto a pessoa estava fora fica de fora, e a tela diz", async () => {
+    const { usuario } = await abrir("?b=5");
+    await usuario.click(opcao(contabil(), /^11\/2025/));
+    await usuario.click(opcao(contabil(), /^10\/2025/));
+    await sairEVoltar(
+        usuario,
+        () => usuario.click(within(contabil()).getByRole("button", { name: "Importar base contábil" })),
+        () => {
+            servidor.estorno = [regra(20, "Estorno por documento", 0)];
+            servidor.bases = servidor.bases.filter((b) => b.id !== 1);
+        },
+    );
+    expect(screen.getByText("A regra Estorno por documento está inativa e ficou de fora.")).toBeInTheDocument();
+    expect(screen.getByText("A base Razão 223, 10/2025 não existe mais e ficou de fora.")).toBeInTheDocument();
+    expect(opcao(contabil(), /^11\/2025/)).toBeChecked();
+    expect(etapa("Marcar estornos")).not.toBeChecked();
+});
+
+it("uma nova conciliação aberta depois começa limpa", async () => {
+    const { usuario } = await abrir("?a=2&b=5");
+    await usuario.click(etapa("Marcar estornos"));
+    await usuario.type(nome(), " editado");
+    await usuario.click(screen.getByRole("link", { name: "Cancelar" }));
+    await usuario.click(screen.getByRole("link", { name: "Nova conciliação" }));
+    await screen.findByRole("button", { name: "Conciliar" });
+    expect(etapa("Marcar estornos")).toBeChecked();
+    expect(nome()).toHaveValue("");
+    expect(screen.getAllByRole("checkbox", { name: /Razão|Livro/, checked: false })).toHaveLength(4);
 });
 
 // ---------------------------------------------------------------- lado que ninguém usa
@@ -526,6 +643,26 @@ it("o que não vale mais fica de fora, e a tela diz o quê", async () => {
     expect(endereco()).toBe("/conciliacoes/new?de=3&a=1&a=2&b=");
 });
 
+it("a base excluída não leva junto a que ainda existe", async () => {
+    servidor.rodadas = [rodada({ status: "FAILED", basesExcluidas: { a: [77], b: [] } })];
+    await abrir("?de=3");
+    expect(opcao(contabil(), /^10\/2025/)).toBeChecked();
+    expect(screen.getByText("Uma base contábil não existe mais e ficou de fora.")).toBeInTheDocument();
+});
+
+it("muitas bases excluídas ocupam uma linha, e os nomes estão ao alcance", async () => {
+    const sumiram = Array.from({ length: 11 }, (_, i) => ({ id: 70 + i, nome: `Razão antigo ${i + 1}`, periodo: "09/2025", periodoChave: "2025-09" }));
+    servidor.rodadas = [rodada({ bases: { a: [doJob(RAZAO_10), ...sumiram], b: [doJob(LIVRO_10)] }, basesExcluidas: { a: sumiram.map((b) => b.id), b: [] } })];
+    const { usuario } = await abrir("?de=3");
+    expect(screen.getAllByText(/fic(ou|aram) de fora/)).toHaveLength(1);
+    const aviso = screen.getByText(/^11 bases contábeis não existem mais e ficaram de fora: Razão antigo 1, 09\/2025; .*Razão antigo 11, 09\/2025\.$/);
+    expect(aviso).toBeInTheDocument();
+    const ver = screen.getByRole("button", { name: "Ver todas" });
+    expect(ver).toHaveAttribute("aria-expanded", "false");
+    await usuario.click(ver);
+    expect(screen.getByRole("button", { name: "Recolher" })).toHaveAttribute("aria-expanded", "true");
+});
+
 it.each(["99", "abc"])("a conciliação a repetir não existe (%s): a tela abre como nova e avisa", async (de) => {
     await abrir(`?de=${de}`);
     expect(screen.getByText("A conciliação que você quis repetir não existe mais.")).toBeInTheDocument();
@@ -534,17 +671,22 @@ it.each(["99", "abc"])("a conciliação a repetir não existe (%s): a tela abre 
 
 // ---------------------------------------------------------------- recusas
 
-const falta = (lado: "a" | "b", coluna: string, usos: string, daBase: string) => ({
-    lado,
-    coluna,
-    base: daBase,
-    mensagem: `A coluna "${coluna}" (${usos}) não existe na base "${daBase}".`,
-});
+const falta = (daBase: Base, coluna: string, regras: EtapaConciliacao[]) => {
+    const rotulo = `${daBase.nome}, ${daBase.periodo}`;
+    return {
+        lado: daBase.tipo === "CONTABIL" ? "a" : "b",
+        coluna,
+        base: rotulo,
+        baseId: daBase.id,
+        regras,
+        mensagem: `A coluna "${coluna}" (para alguma coisa) não existe na base "${rotulo}".`,
+    };
+};
 const recusar = (...faltas: Array<ReturnType<typeof falta>>) =>
     vi.mocked(createConciliacao).mockRejectedValueOnce(recusa(400, { error: faltas.map((f) => f.mensagem).join("\n"), faltas }));
 
 it("coluna que falta aparece junto da base, do lado certo, com o caminho para a regra", async () => {
-    recusar(falta("b", "Nota Fiscal", "Chave_01", "Livro de Entradas, 11/2025"));
+    recusar(falta(LIVRO_11, "Nota Fiscal", ["conciliacao"]));
     const { usuario } = await abrir("?a=2&b=5&b=4");
     await usuario.click(botao());
     const recado = await within(fiscal()).findByText(/A coluna "Nota Fiscal"/);
@@ -566,29 +708,51 @@ it("coluna que falta aparece junto da base, do lado certo, com o caminho para a 
     expect(screen.queryByText(/Nota Fiscal/)).not.toBeInTheDocument();
 });
 
-it("cada coluna que falta leva à sua regra, e sai quando essa regra muda", async () => {
+it("coluna de mais de uma regra tem um caminho para cada uma, e sai quando nenhuma delas é a mesma", async () => {
     servidor.estorno = [regra(20, "Por documento", 1), regra(21, "Por valor", 1)];
+    servidor.conciliacao = [regra(10, "Razão x Livro"), regra(11, "Razão x Saídas")];
     servidor.rodadas = [rodada()];
-    recusar(
-        falta("a", "Documento", "estorno", "Razão 223, 11/2025"),
-        falta("a", "Nota", "Chave_01", "Razão 223, 11/2025"),
-        falta("b", "Situação", "cancelamento", "Livro que ninguém marcou"),
-    );
+    recusar(falta(RAZAO_11, "Documento", ["conciliacao", "estorno"]), falta(LIVRO_11, "Situação", ["cancelamento"]));
     const { usuario } = await abrir("?a=2&b=5");
     await usuario.click(etapa("Separar notas canceladas"));
     await usuario.click(etapa("Separar notas canceladas"));
     await usuario.click(botao());
     await within(contabil()).findByText(/A coluna "Documento"/);
-    const destinos = screen.getAllByRole("link", { name: "Corrigir as regras" }).map((l) => l.getAttribute("href"));
-    expect(destinos.sort()).toEqual(["/configs/cancelamento/30", "/configs/conciliacao/10", "/configs/estorno/20"]);
-    // Base que a tela não reconhece: o recado aparece mesmo assim, no lado dela.
-    expect(within(fiscal()).getByText(/A coluna "Situação"/)).toBeInTheDocument();
+    const caminhos = (lado: HTMLElement) =>
+        within(lado).getAllByRole("link", { name: /Corrigir/ }).map((l) => [l.textContent, l.getAttribute("href")]);
+    expect(caminhos(contabil())).toEqual([
+        ["Corrigir a regra de conciliação", "/configs/conciliacao/10"],
+        ["Corrigir a regra de estorno", "/configs/estorno/20"],
+    ]);
+    expect(caminhos(fiscal())).toEqual([["Corrigir as regras", "/configs/cancelamento/30"]]);
 
+    // A de conciliação continua pedindo a coluna.
     await escolher(usuario, "Regra de estorno", "Por valor");
+    expect(caminhos(contabil())).toEqual([["Corrigir as regras", "/configs/conciliacao/10"]]);
+    await escolher(usuario, "Regra de conciliação", "Razão x Saídas");
     expect(screen.queryByText(/A coluna "Documento"/)).not.toBeInTheDocument();
-    expect(within(contabil()).getByText(/A coluna "Nota"/)).toBeInTheDocument();
     await usuario.click(etapa("Separar notas canceladas"));
     expect(screen.queryByText(/A coluna "Situação"/)).not.toBeInTheDocument();
+});
+
+it("com duas bases de mesmo nome e período, o erro fica na que não tem a coluna", async () => {
+    const gemea = base(7, "FISCAL", "Livro de Entradas", "11/2025", 9);
+    servidor.bases = [RAZAO_11, LIVRO_11, gemea];
+    recusar(falta(gemea, "Nota Fiscal", ["conciliacao"]));
+    const { usuario } = await abrir("?a=2&b=5&b=7");
+    await usuario.click(botao());
+    await within(fiscal()).findByText(/A coluna "Nota Fiscal"/);
+    expect(opcao(fiscal(), /9 linhas/)).toHaveAccessibleDescription(/A coluna "Nota Fiscal"/);
+    expect(opcao(fiscal(), /1.024 linhas/)).not.toHaveAccessibleDescription(/Nota Fiscal/);
+    expect(opcao(fiscal(), /9 linhas/)).toHaveFocus();
+});
+
+it("falta de uma base que não está mais na lista aparece no lado dela", async () => {
+    recusar(falta(base(99, "FISCAL", "Livro que sumiu", "11/2025", 1), "Situação", ["cancelamento"]));
+    const { usuario } = await abrir("?a=2&b=5");
+    await usuario.click(botao());
+    expect(await within(fiscal()).findByText(/A coluna "Situação"/)).toBeInTheDocument();
+    expect(within(fiscal()).getByRole("link", { name: "Corrigir as regras" })).toHaveFocus();
 });
 
 it("outra recusa aparece em cima do rodapé, com o motivo, e nada do que foi preenchido se perde", async () => {

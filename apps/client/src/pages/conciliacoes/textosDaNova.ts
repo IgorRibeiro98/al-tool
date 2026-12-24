@@ -1,6 +1,7 @@
 import { inteiro } from "@/lib/formato";
-import type { FaltaDeColuna } from "@/services/conciliacaoService";
+import { emLista, rotuloPeriodos } from "@/lib/periodo";
 import { LADOS, type Lado } from "../resultado/filtros";
+import { nomeDaBase } from "./basesDaNova";
 import { usaLado, type Escolha } from "./escolhaInicial";
 
 /** O que cada etapa faz, na ordem da tela. `verbo` continua as frases "Vai" e "Só". */
@@ -20,6 +21,14 @@ const verboDe = (etapa: EtapaConciliacao) => PASSOS.find((p) => p.id === etapa)!
 /** Por que o lado está apagado: "Só marcar estornos não usa a base fiscal." */
 export function motivoDoLado(etapas: EtapaConciliacao[], lado: Lado): string | null {
     return usaLado(etapas, lado) ? null : `Só ${verboDe(etapas[0])} não usa a ${DO_LADO[lado].base}.`;
+}
+
+/** Com mais de uma marcada de um lado, quais são: numa lista comprida, nem todas estão à vista. */
+export function basesJuntas(bases: Base[]): string {
+    const periodos = new Set(bases.map((b) => b.periodoChave));
+    const distintos = periodos.size === bases.length && !bases.some((b) => !b.periodoChave);
+    const quais = distintos ? rotuloPeriodos(bases.map((b) => b.periodoChave!)) : emLista([...new Set(bases.map(nomeDaBase))]);
+    return `${bases.length} bases marcadas entram juntas, como uma só: ${quais}.`;
 }
 
 /** Onde a tela mostra cada um: nos lados, nas etapas ou na regra da etapa. */
@@ -47,7 +56,7 @@ export function oQueVaiAcontecer(etapas: EtapaConciliacao[], quantas: Record<Lad
     const regras = PASSOS.filter((p) => problemas[p.id]).map((p) => `de ${p.regra}`);
     const faltas = [
         lados.length > 0 && `Falta marcar a base ${lados.map((l) => DO_LADO[l].uma).join(" e a ")}.`,
-        regras.length > 0 && `Falta escolher a regra ${emLista(regras)}.`,
+        regras.length > 0 && `Falta escolher a regra ${emLista(regras.map((r, i) => (i === 0 ? r : `a ${r}`)))}.`,
     ].filter(Boolean);
     if (faltas.length > 0) return faltas.join(" ");
 
@@ -67,18 +76,4 @@ export function oQueVaiAcontecer(etapas: EtapaConciliacao[], quantas: Record<Lad
         ([etapa, lado]) => `${verboDe(etapa)} ${sabeTodas ? `em ${linhas(quantas[lado]!, lado)}` : `nas linhas ${DO_LADO[lado].varias}`}`,
     );
     return `Vai ${partes.join(" e ")}.`;
-}
-
-/** "de conciliação", "a de conciliação e a de estorno" sem repetir o primeiro artigo. */
-const emLista = (itens: string[]) => itens.map((item, i) => (i === 0 ? item : `${i === itens.length - 1 ? " e " : ", "}a ${item}`)).join("");
-
-/**
- * Qual regra pede a coluna que falta. A API diz os usos entre parênteses, na frase: "(Chave_01, estorno)". Coluna que
- * também é da conciliação se corrige primeiro nela.
- */
-export function regraDaFalta({ lado, mensagem }: FaltaDeColuna, etapas: EtapaConciliacao[]): EtapaConciliacao {
-    const isolada = lado === "a" ? "estorno" : "cancelamento";
-    if (!etapas.includes("conciliacao")) return isolada;
-    const usos = /\(([^()]*)\) não existe na base "/.exec(mensagem)?.[1].split(", ") ?? [];
-    return usos.length > 0 && usos.every((uso) => uso === isolada) ? isolada : "conciliacao";
 }

@@ -9,7 +9,7 @@ import { achada, detalheDaBase, impedimento, nomeDaBase, TIPO_DO_LADO } from "./
 import { ColunasQueFaltam } from "./ColunasQueFaltam";
 import type { Falta } from "./faltas";
 import { Problema } from "./Problema";
-import { DO_LADO } from "./textosDaNova";
+import { basesJuntas, DO_LADO } from "./textosDaNova";
 import { useImportar } from "./useImportar";
 
 /** Com mais que isto, procurar é mais rápido que rolar. */
@@ -21,7 +21,7 @@ type LadoDaNovaProps = {
     titulo: string;
     /** As do lado, na ordem em que aparecem. */
     bases: Base[];
-    marcadas: number[];
+    marcadas: Base[];
     aoMarcar: (id: number, marcada: boolean) => void;
     /** Por que nenhuma etapa usa este lado; nulo se alguma usa. */
     semUso: string | null;
@@ -42,9 +42,11 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
         [vistas?.[vistas.length - 1], vistas?.[0]].forEach((item) => item?.scrollIntoView({ block: "nearest" }));
     }, []);
 
-    const naTela = bases.filter((b) => marcadas.includes(b.id) || achada(b, busca));
+    const estaMarcada = (id: number) => marcadas.some((b) => b.id === id);
+    const naTela = bases.filter((b) => estaMarcada(b.id) || achada(b, busca));
     const nadaAchado = busca.trim() !== "" && !bases.some((b) => achada(b, busca));
-    const soltas = faltas.filter((f) => f.baseId == null);
+    const soltas = faltas.filter((f) => !estaMarcada(f.baseId));
+    const juntas = !semUso && marcadas.length > 1;
     const aviso = semUso ? `${id}-uso` : problema ? `${id}-problema` : undefined;
 
     return (
@@ -74,7 +76,8 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                     </div>
                 )}
                 {/* `relative`: os campos escondidos do Radix são absolutos, e fora daqui esticariam a página. */}
-                <div className="relative min-h-0 flex-1 overflow-y-auto px-4 py-3">
+                {/* `scroll-pb`: a base que recebe o foco não pode parar atrás da frase presa embaixo. */}
+                <div className={cn("relative min-h-0 flex-1 overflow-y-auto px-4 py-3", juntas && "scroll-pb-28")}>
                     {soltas.length > 0 && (
                         <div data-problema="">
                             <ColunasQueFaltam faltas={soltas} className="px-2.5 pb-2" />
@@ -89,7 +92,7 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                         {bases.length === 0 && <p className="px-2.5 pb-3 pt-1">Nenhuma {qual} ainda.</p>}
                         <ul ref={lista} className="space-y-0.5">
                             {naTela.map((b) => {
-                                const marcada = marcadas.includes(b.id);
+                                const marcada = estaMarcada(b.id);
                                 const dela = faltas.filter((f) => f.baseId === b.id);
                                 const motivo = impedimento(b);
                                 const explicacao = `${id}-${b.id}`;
@@ -121,8 +124,13 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                                 Nenhuma{marcadas.length > 0 && " outra"} base com “{busca.trim()}”.
                             </p>
                         )}
-                        {!semUso && marcadas.length > 1 && (
-                            <p className="p-2.5 leading-5 text-muted-foreground">{marcadas.length} bases marcadas entram juntas, como uma só.</p>
+                        {juntas && (
+                            // Presa embaixo enquanto a lista rola: as marcadas podem estar longe umas das outras. `-bottom-3`
+                            // cobre a folga da coluna, por onde a lista apareceria debaixo da frase.
+                            <p className="sticky -bottom-3 bg-background p-2.5 leading-5 text-muted-foreground">
+                                {/* Nomes compridos são cortados aqui; inteiros, eles estão na lista. */}
+                                <span className="line-clamp-3 [overflow-wrap:anywhere]">{basesJuntas(marcadas)}</span>
+                            </p>
                         )}
                         <div className={semUso ? "mt-2 opacity-60" : "mt-2"}>
                             <AreaTracejada

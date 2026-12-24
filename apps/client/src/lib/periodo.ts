@@ -4,7 +4,8 @@ export function rotuloPeriodo(chave: string): string {
     return `${mes}/${ano}`;
 }
 
-const emLista = (itens: string[]) =>
+/** "a, b e c" */
+export const emLista = (itens: string[]) =>
     itens.length < 2 ? itens.join("") : `${itens.slice(0, -1).join(", ")} e ${itens[itens.length - 1]}`;
 
 const mesesDesdeOZero = (chave: string) => Number(chave.slice(0, 4)) * 12 + Number(chave.slice(5));

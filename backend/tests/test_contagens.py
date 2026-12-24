@@ -225,6 +225,35 @@ def test_detalhe_de_quem_nao_rodou_diz_as_bases_que_usaria(c) -> None:  # type: 
     assert detalhe() == _sem_linhas(_item(c, job)["bases"])
 
 
+def test_detalhe_separa_as_bases_que_existem_das_excluidas(c) -> None:  # type: ignore[no-untyped-def]
+    """Rodar de novo aproveita as que sobraram. A lista continua sem mostrar um lado pela metade."""
+    a, b = _bases(c)
+    outra = c.base("CONTABIL", [["Nota", "Valor"], [9, 1]], nome="Razão", periodo="10/2025")
+    _, cfg = _pendente(c, a, b)
+    job = c.concil.create_job({"configConciliacaoId": cfg, "basesContabeis": [outra, a]})["id"]
+
+    def detalhe() -> dict[str, Any]:
+        return c.concil.get_with_metrics(job)["job"]
+
+    assert detalhe()["basesExcluidas"] == {"a": [], "b": []}
+
+    c.bases.delete_base(outra)
+    assert [x["id"] for x in detalhe()["bases"]["a"]] == [a]
+    assert [x["id"] for x in detalhe()["bases"]["b"]] == [b]
+    assert detalhe()["basesExcluidas"] == {"a": [outra], "b": []}
+    assert _item(c, job)["bases"]["a"] == []
+    assert "basesExcluidas" not in _item(c, job)
+
+
+def test_detalhe_de_quem_rodou_guarda_o_nome_da_base_excluida(c) -> None:  # type: ignore[no-untyped-def]
+    a, b = _bases(c)
+    job = _conciliar(c, a, b)
+    c.bases.delete_base(a)
+    detalhe = c.concil.get_with_metrics(job)["job"]
+    assert [(x["id"], x["nome"]) for x in detalhe["bases"]["a"]] == [(a, "Razão")]
+    assert detalhe["basesExcluidas"] == {"a": [a], "b": []}
+
+
 def test_pendente_com_base_excluida_fica_com_o_lado_vazio(c) -> None:  # type: ignore[no-untyped-def]
     a, b = _bases(c)
     job, _ = _pendente(c, a, b)

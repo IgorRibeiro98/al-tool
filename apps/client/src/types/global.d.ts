@@ -146,6 +146,8 @@ declare global {
         etapas: EtapaConciliacao[];
         // bases de cada lado; antes de rodar, as que ele usaria
         bases?: { a: BaseDoJob[]; b: BaseDoJob[] };
+        // só nos detalhes: os ids das que não existem mais; as de quem já rodou continuam em `bases`
+        basesExcluidas?: { a: number[]; b: number[] };
         // contagens gravadas quando a rodada termina; nulo antes disso
         resumo?: import('@/hooks/useNotas').NotasContadas | null;
         // quantos avisos, sem os informativos (só na lista)

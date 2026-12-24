@@ -59,7 +59,7 @@ def test_api_recusa_antes_de_criar_o_job(c: Cenario) -> None:
     r = cliente.post("/api/conciliacoes", json={"configConciliacaoId": cfg["id"], "baseFiscalId": outra})
     assert r.status_code == 400
     assert r.json()["faltas"] == [{
-        "lado": "b", "coluna": "Nota", "base": "FISCAL 3",
+        "lado": "b", "coluna": "Nota", "base": "FISCAL 3", "baseId": outra, "regras": ["conciliacao"],
         "mensagem": 'A coluna "Nota" (Chave_01) não existe na base "FISCAL 3".'}]
     assert c.concil.list_jobs()["total"] == 0
 
@@ -78,6 +78,36 @@ def test_faltas_dos_dois_lados_dizem_a_base_pelo_periodo(c: Cenario) -> None:
     assert str(e.value) == (
         'A coluna "Nota" (Chave_01) não existe na base "Razão, 11/2025".\n'
         'A coluna "Valor" (valor) não existe na base "Livro".')
+
+
+def test_falta_diz_quais_regras_pedem_a_coluna_e_de_qual_base(c: Cenario) -> None:
+    """A tela leva à regra a corrigir e marca a base certa, mesmo com duas de mesmo nome e período."""
+    cab = ["Nota", "Valor", "Status"]
+    a, b = c.base("CONTABIL", [cab, [1, 10, "x"]]), c.base("FISCAL", [cab, [1, 10, "x"]])
+    boa, ruim = (c.base("CONTABIL", [x, [1, 10, "x"]], nome="Razão", periodo="11/2025")
+                 for x in (cab, ["NF", "Total", "Status"]))
+    outra = c.base("FISCAL", [["Nota", "Valor"], [1, 10]])
+    est = c.configs.create_estorno(
+        nome="e", base_id=a, coluna_a="nota", coluna_b="nota", coluna_soma="valor")["id"]
+    can = c.configs.create_cancelamento(
+        nome="c", base_id=b, coluna_indicador="status", valor_cancelado="x", valor_nao_cancelado="y")["id"]
+    cfg = _config(c, a, b, chaves_fiscal={"CHAVE_1": ["nota", "status"]},
+                  chaves_contabil={"CHAVE_1": ["nota", "nota"]})["id"]
+
+    def faltas(etapas: list[str], **corpo: Any) -> list[tuple[Any, ...]]:
+        with pytest.raises(ColunasAusentes) as e:
+            c.concil.create_job({"etapas": etapas, "configConciliacaoId": cfg, "configEstornoId": est,
+                                 "configCancelamentoId": can, **corpo})
+        return [(f["baseId"], f["coluna"], f["regras"]) for f in e.value.faltas]
+
+    todas = ["estorno", "cancelamento", "conciliacao"]
+    assert faltas(todas, basesContabeis=[boa, ruim], basesFiscais=[outra]) == [
+        (ruim, "Nota", ["conciliacao", "estorno"]), (ruim, "Valor", ["conciliacao", "estorno"]),
+        (outra, "Status", ["conciliacao", "cancelamento"])]
+    # Sem comparar as bases, o valor é o da regra de estorno.
+    assert faltas(["estorno"], basesContabeis=[ruim]) == [
+        (ruim, "Valor", ["estorno"]), (ruim, "Nota", ["estorno"])]
+    assert faltas(["cancelamento"], basesFiscais=[outra]) == [(outra, "Status", ["cancelamento"])]
 
 
 def test_titulo_da_coluna_vem_da_base_da_regra(c: Cenario) -> None:

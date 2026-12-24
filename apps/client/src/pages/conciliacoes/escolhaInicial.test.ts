@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
-import { escolhaInicial, ficouDeFora, type Regras } from "./escolhaInicial";
+import { detalheDaBase, emOrdemDeEnvio } from "./basesDaNova";
+import { escolhaInicial, sugestaoDeNome, vigente, type Regras } from "./escolhaInicial";
+import { ficouDeFora } from "./ficouDeFora";
 
 const base = (id: number, tipo: BaseType, periodo: string | null, campos: Partial<Base> = {}): Base => {
     const [mes, ano] = periodo?.split("/") ?? [];
@@ -128,8 +130,10 @@ it("as bases do endereço valem mais que as da repetida, até quando não sobrou
     expect(escolher("de=3&a=2&b=", { de: job() })).toMatchObject({ a: [2], b: [], estorno: 20 });
 });
 
-const fora = (de: JobConciliacao, p: Partial<Parameters<typeof ficouDeFora>[0]> = {}) =>
-    ficouDeFora({ url: new URLSearchParams("de=3"), bases: BASES, regras: regras(), de, ...p });
+const fora = (de?: JobConciliacao, p: Partial<Parameters<typeof ficouDeFora>[0]> = {}) =>
+    ficouDeFora({ url: new URLSearchParams("de=3"), bases: BASES, regras: regras(), de, ...p }).map(
+        ({ frase, nomes }) => `${[frase, nomes.join("; ")].filter(Boolean).join(": ")}.`,
+    );
 
 it("nada a dizer quando tudo ainda existe", () => {
     expect(fora(job())).toEqual([]);
@@ -159,10 +163,115 @@ it("diz o nome da inativa, e o da que entrou no lugar por ser a única", () => {
     ]);
 });
 
-it("base que não pode mais ser usada, e lado de que não se sabe a base", () => {
+it("base que não pode mais ser usada fica de fora; lado que já veio vazio não é uma base excluída", () => {
     const bases = [base(1, "CONTABIL", "10/2025", { tabela_sqlite: null }), ...BASES.slice(1)];
     expect(fora(job(), { bases })).toEqual(["A base Razão, 10/2025 não foi lida e ficou de fora."]);
-    expect(fora(job({ bases: { a: [], b: [de(4)] } }))).toEqual(["A base contábil dela não foi encontrada. Marque de novo."]);
+    expect(fora(job({ bases: { a: [], b: [de(4)] } }))).toEqual([]);
     // Já escolhidas de novo: o aviso não serve mais.
     expect(fora(job(), { bases, url: new URLSearchParams("de=3&a=2&b=4") })).toEqual([]);
+});
+
+it("a excluída não leva junto as que ainda existem", () => {
+    const antiga = job({ bases: { a: [de(1)], b: [de(4)] }, basesExcluidas: { a: [77], b: [] } });
+    expect(escolher("de=3", { de: antiga }).a).toEqual([1]);
+    // De quem não rodou, a API só sabe o número da excluída.
+    expect(fora(antiga)).toEqual(["Uma base contábil não existe mais e ficou de fora."]);
+    expect(fora(job({ ...antiga, basesExcluidas: { a: [], b: [77, 78] } }))).toEqual(["2 bases fiscais não existem mais e ficaram de fora."]);
+});
+
+it("várias do mesmo lado cabem numa frase, com os nomes", () => {
+    const sumiu = (id: number, periodo: string): BaseDoJob => ({ id, nome: "Razão antigo", periodo, periodoChave: null });
+    const antiga = job({
+        bases: { a: [de(1), sumiu(77, "08/2025"), sumiu(78, "09/2025")], b: [de(4), de(5)] },
+        basesExcluidas: { a: [77, 78], b: [] },
+    });
+    const bases = BASES.map((b) => (b.tipo === "FISCAL" ? { ...b, tabela_sqlite: null } : b));
+    expect(fora(antiga, { bases })).toEqual([
+        "2 bases contábeis não existem mais e ficaram de fora: Razão antigo, 08/2025; Razão antigo, 09/2025.",
+        "2 bases fiscais não foram lidas e ficaram de fora: Livro, 10/2025; Livro, 11/2025.",
+    ]);
+});
+
+// ---------------------------------------------------------------- voltar para a tela
+
+type Guardada = NonNullable<Parameters<typeof escolhaInicial>[0]["guardada"]>;
+const guardada = (campos: Partial<Guardada> = {}): Guardada => ({
+    nome: "Meu nome",
+    decisoes: {
+        conciliacao: { marcada: true, id: 11 },
+        estorno: { marcada: false, id: 20 },
+        cancelamento: { marcada: true, id: 30 },
+        mapeamento: { marcada: true, id: null },
+    },
+    bases: { a: [de(1)], b: [de(4)] },
+    ...campos,
+});
+const DUAS = { conciliacao: [regra(10, "Razão x Livro"), regra(11, "Razão x Saídas")] };
+
+it("quem volta encontra o que tinha escolhido, e não o que a tela escolheria", () => {
+    const escolha = escolher("a=1&b=4", { regras: regras(DUAS), ultima: job(), guardada: guardada() });
+    expect(escolha).toMatchObject({ nome: "Meu nome", a: [1], b: [4], conciliacao: 11, estorno: 20, cancelamento: 30 });
+    expect(escolha.mapeamento).toBeUndefined();
+    expect([...escolha.etapas].sort()).toEqual(["cancelamento", "conciliacao"]);
+    // Vale também sobre a conciliação que o endereço manda repetir, e o nome que seguia as bases continua seguindo.
+    expect(escolher("de=3", { regras: regras(DUAS), de: job(), guardada: guardada({ nome: null }) })).toMatchObject({
+        nome: "",
+        conciliacao: 11,
+        etapas: ["cancelamento", "conciliacao"],
+    });
+});
+
+it("o tipo que não tinha regra não foi decidido: a criada agora vem escolhida, ou a da repetida volta", () => {
+    const { conciliacao } = guardada().decisoes;
+    const semEstorno = guardada({ decisoes: { conciliacao } });
+    expect(escolher("", { regras: regras(DUAS), guardada: semEstorno })).toMatchObject({ conciliacao: 11, estorno: 20, mapeamento: 40 });
+    expect(escolher("", { regras: regras(DUAS), guardada: semEstorno }).etapas).toContain("estorno");
+    // Reativada no meio do caminho.
+    expect(escolher("de=3", { regras: regras({ ...DUAS, ...VARIAS }), de: job(), guardada: semEstorno }).estorno).toBe(20);
+});
+
+it("o que deixou de valer enquanto a pessoa estava fora também é dito", () => {
+    const p = {
+        url: new URLSearchParams("a=1&a=77&b=4"),
+        regras: regras({ conciliacao: [regra(10, "Razão x Livro")], cancelamento: [regra(30, "Notas canceladas", 0)] }),
+        guardada: guardada({ bases: { a: [de(1), { id: 77, nome: "Razão antigo", periodo: "09/2025", periodoChave: "2025-09" }], b: [de(4)] } }),
+    };
+    expect(fora(undefined, p)).toEqual([
+        "A base Razão antigo, 09/2025 não existe mais e ficou de fora.",
+        "A regra de conciliação foi excluída e ficou de fora. Entrou Razão x Livro, a única ativa.",
+        "A regra Notas canceladas está inativa e ficou de fora.",
+    ]);
+    expect(escolhaInicial({ bases: BASES, ...p })).toMatchObject({ a: [1], conciliacao: 10, etapas: ["conciliacao"] });
+    // Endereço escrito à mão: nada foi escolhido antes, e não há o que dizer.
+    expect(fora(undefined, { url: new URLSearchParams("a=77") })).toEqual([]);
+});
+
+// ---------------------------------------------------------------- com a tela aberta
+
+it("regra que sumiu da lista deixa de valer, e etapa sem regra nenhuma, também", () => {
+    const escolha = { nome: "", etapas: ["estorno", "cancelamento", "conciliacao"] as EtapaConciliacao[], a: [1], b: [4], conciliacao: 10, estorno: 20, cancelamento: 30, mapeamento: 40 };
+    expect(vigente(escolha, regras())).toEqual(escolha);
+    const depois = vigente(escolha, regras({ estorno: [regra(20, "Velha", 0), regra(21, "Nova")], cancelamento: [], mapeamento: [] }));
+    expect(depois).toMatchObject({ etapas: ["estorno", "conciliacao"], a: [1], b: [4], conciliacao: 10 });
+    expect([depois.estorno, depois.cancelamento, depois.mapeamento]).toEqual([undefined, undefined, undefined]);
+});
+
+it("as bases vão da mais antiga para a mais nova, e o nome sugerido segue essa ordem", () => {
+    const bases = [
+        base(9, "CONTABIL", null),
+        base(8, "CONTABIL", "safra 24"),
+        base(7, "CONTABIL", "01/2026"),
+        base(6, "CONTABIL", "12/2025", { nome: "Zeta" }),
+        base(5, "CONTABIL", "12/2025", { nome: "Alfa" }),
+        base(3, "CONTABIL", "12/2025", { nome: "Alfa" }),
+    ];
+    expect(emOrdemDeEnvio(bases).map((b) => b.id)).toEqual([3, 5, 6, 7, 8, 9]);
+    expect(sugestaoDeNome(["estorno"], { a: [bases[3], bases[4]], b: [] })).toBe("Alfa + Zeta 12/2025");
+});
+
+it("a base relida sem sucesso diz que valem os dados de antes", () => {
+    expect(detalheDaBase(base(1, "CONTABIL", "10/2025", { ingest_status: "FAILED" }))).toBe(
+        "10/2025, 10 linhas. A última leitura falhou. Valem os dados de antes.",
+    );
+    expect(detalheDaBase(base(1, "CONTABIL", "10/2025", { ingest_status: "FAILED", tabela_sqlite: null }))).toBe("10/2025, 10 linhas");
 });
