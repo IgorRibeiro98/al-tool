@@ -16,7 +16,6 @@ from typing import Any, Sequence
 import duckdb
 
 from ..domain.avisos import ALERTA, INFO, MAX_EXEMPLOS, Aviso, numero
-from .db import transacao
 from .sql_chaves import chave_sql
 from .sql_valores import usa_ponto_milhar
 
@@ -245,17 +244,16 @@ def aplicar_no_destino(
     """Grava as colunas atribuídas na própria base de destino, criando as que faltam.
 
     `result` já traz o valor final de cada célula (modo de escrita aplicado); as linhas sem
-    correspondência não são tocadas.
+    correspondência não são tocadas. Chame numa transação: quem lê não pode ver a coluna vazia.
     """
     if not columns:
         return
     existing = _columns(con, table_destino)
     sets = ", ".join(f'"{c}" = r."{c}"' for c in columns)
-    with transacao(con):  # quem lê não pode ver a coluna ainda vazia
-        for c in columns:
-            if c not in existing:
-                con.execute(f'ALTER TABLE "{table_destino}" ADD COLUMN "{c}" VARCHAR')
-        con.execute(
-            f'UPDATE "{table_destino}" SET {sets} FROM "{result}" r '
-            f'WHERE "{table_destino}".rowid = r.dest_row_id'
-        )
+    for c in columns:
+        if c not in existing:
+            con.execute(f'ALTER TABLE "{table_destino}" ADD COLUMN "{c}" VARCHAR')
+    con.execute(
+        f'UPDATE "{table_destino}" SET {sets} FROM "{result}" r '
+        f'WHERE "{table_destino}".rowid = r.dest_row_id'
+    )

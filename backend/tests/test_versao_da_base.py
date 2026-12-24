@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from altool.api.app import create_app
 from altool.services.atribuicoes import AtribuicaoService
-from altool.services.jobs import process_pending_once
+from altool.services.jobs import process_pending_once, recuperar_interrompidos
 from altool.services.keys import KeysService
 
 CAB = ["Nota", "Valor", "ICMS"]
@@ -104,6 +104,14 @@ def test_muda_com_as_colunas_e_com_a_tabela(c: Cenario, mudanca: str, monkeypatc
     assert _versao(c, b) > antes
 
 
+def test_abrir_o_app_muda_a_versao(c: Cenario) -> None:
+    """Ele pode ter sido fechado depois de mudar a tabela e antes de anotar a versão."""
+    a = c.base("CONTABIL", [CAB, [1, 10, 2]])
+    antes = _versao(c, a)
+    recuperar_interrompidos(c.store)
+    assert _versao(c, a) == antes + 1
+
+
 def test_nome_e_periodo_nao_mudam_a_versao(c: Cenario) -> None:
     a = c.base("CONTABIL", [CAB, [1, 10, 2]])
     antes = _versao(c, a)
@@ -114,9 +122,10 @@ def test_nome_e_periodo_nao_mudam_a_versao(c: Cenario) -> None:
 def test_a_marca_de_dinheiro_soma_um_e_diz_a_versao(c: Cenario) -> None:
     """Se somou só um, nada mais mudou, e a tela não busca as linhas de novo."""
     a = c.base("CONTABIL", [CAB, [1, 10, 2]])
+    api = _api(c)
     antes = _versao(c, a)
-    r = _api(c).patch(f"/api/bases/{a}/columns/{_coluna(c, a, 'valor')['id']}",
-                      json={"is_monetary": 1}).json()
+    r = api.patch(f"/api/bases/{a}/columns/{_coluna(c, a, 'valor')['id']}",
+                  json={"is_monetary": 1}).json()
     assert (r["data"]["is_monetary"], r["data"]["versao"]) == (1, antes + 1)
     assert _versao(c, a) == antes + 1
 

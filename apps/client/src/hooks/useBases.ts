@@ -11,6 +11,7 @@ type BasesQueryOptions = {
     refetchInterval?: UseQueryOptions<Base[]>['refetchInterval'];
     enabled?: boolean;
     refetchOnMount?: 'always';
+    // Mesmo que a lista tenha acabado de chegar.
     refetchOnWindowFocus?: 'always';
 };
 
@@ -25,7 +26,8 @@ export function useBasesQuery(options?: BasesQueryOptions) {
         refetchInterval: options?.refetchInterval ?? false,
         enabled: options?.enabled ?? true,
         refetchOnMount: options?.refetchOnMount,
-        refetchOnWindowFocus: options?.refetchOnWindowFocus,
+        // Ao contrário do resto do app: é assim que uma janela descobre o que outra mudou nas bases.
+        refetchOnWindowFocus: options?.refetchOnWindowFocus ?? true,
         retry,
     });
 }

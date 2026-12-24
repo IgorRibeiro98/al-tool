@@ -17,7 +17,6 @@ from typing import Any
 import duckdb
 
 from ..engine.data_store import DuckDBStore
-from ..engine.db import transacao
 from ..engine.sql_valores import ilegivel_sql, usa_ponto_milhar, valor_sql, vazio_sql
 from ..metadata.store import MetadataStore
 from . import versoes
@@ -40,6 +39,11 @@ def _tabela(store: MetadataStore, base_id: int) -> str:
     return str(row["tabela_sqlite"])
 
 
+def _tipo(store: MetadataStore, base_id: int) -> str:
+    row = store.query_one("SELECT tipo FROM bases WHERE id=?", (base_id,))
+    return str(row["tipo"]) if row else "FISCAL"
+
+
 def _listadas(store: MetadataStore, base_id: int) -> dict[str, dict[str, Any]]:
     return {str(r["sqlite_name"]): dict(r) for r in store.query_all(
         "SELECT * FROM base_columns WHERE base_id=? ORDER BY col_index", (base_id,))}
@@ -53,37 +57,69 @@ def _expressao(ref: str, op: str, *, troca_sinal: bool, ponto_milhar: bool) -> s
             f"CASE WHEN {ilegivel_sql(ref, ponto_milhar=ponto_milhar)} THEN {ref} END)")
 
 
-def _gravar(
-    store: MetadataStore, con: duckdb.DuckDBPyConnection, base_id: int, nome: str, expr: str,
-    *, derivada: str | None,
-) -> str:
-    """Grava `expr` na coluna `nome`, ou em `nome_2`… se o nome é de outra coisa.
+def _expressoes(
+    con: duckdb.DuckDBPyConnection, tabela: str, coluna: str, tipo: str
+) -> dict[str, str]:
+    """{"ABS": sql, "INVERTER": sql} a partir do que `coluna` tem agora em `tabela`."""
+    pm = usa_ponto_milhar(con, tabela, coluna)
+    return {op: _expressao(f'"{coluna}"', op, troca_sinal=tipo != "CONTABIL", ponto_milhar=pm)
+            for op in (ABS, INVERTER)}
 
-    Só altera uma coluna existente se ela é do mesmo dono (`derivada`); e, se uma conciliação já
-    usa a tabela, altera uma cópia.
+
+def _colunas_da_tabela(con: duckdb.DuckDBPyConnection, tabela: str) -> set[str]:
+    return {d[0] for d in con.execute(f'SELECT * FROM "{tabela}" LIMIT 0').description}
+
+
+def _difere(con: duckdb.DuckDBPyConnection, tabela: str, coluna: str, expr: str) -> bool:
+    return con.execute(
+        f'SELECT 1 FROM "{tabela}" WHERE '
+        f"CASE WHEN \"{coluna}\" = '-0.0' THEN '0.0' ELSE \"{coluna}\" END "
+        f"IS DISTINCT FROM {expr} LIMIT 1").fetchone() is not None
+
+
+def _alvo(
+    con: duckdb.DuckDBPyConnection, tabela: str, listadas: dict[str, dict[str, Any]],
+    nome: str, expr: str, *, derivada: str | None,
+) -> tuple[str, bool]:
+    """A coluna para guardar `expr`, e se falta gravar: `nome`, ou `nome_2`… se ele é de outra coisa.
+
+    Só serve uma coluna existente se já tem esses valores, ou se é do mesmo dono (`derivada`).
     """
-    tabela, listadas = _tabela(store, base_id), _listadas(store, base_id)
-    existentes = {d[0] for d in con.execute(f'SELECT * FROM "{tabela}" LIMIT 0').description}
+    existentes = _colunas_da_tabela(con, tabela)
     n, alvo = 1, nome
     while alvo in existentes:
         col = listadas.get(alvo)
         if col is None or col["derivada"] or col["excel_name"] == alvo:  # não veio da planilha
-            difere = con.execute(
-                f'SELECT 1 FROM "{tabela}" WHERE '
-                f"CASE WHEN \"{alvo}\" = '-0.0' THEN '0.0' ELSE \"{alvo}\" END "
-                f"IS DISTINCT FROM {expr} LIMIT 1").fetchone()
-            if not difere:
-                return alvo
+            if not _difere(con, tabela, alvo, expr):
+                return alvo, False
             if col is not None and col["derivada"] == derivada:
-                tabela = versoes.tabela_para_alterar(store, con, base_id)
-                con.execute(f'UPDATE "{tabela}" SET "{alvo}" = {expr}')
-                return alvo
+                return alvo, True
         n += 1
         alvo = f"{nome}_{n}"
-    with transacao(con):  # quem lê não pode ver a coluna ainda vazia
-        con.execute(f'ALTER TABLE "{tabela}" ADD COLUMN "{alvo}" VARCHAR')
-        con.execute(f'UPDATE "{tabela}" SET "{alvo}" = {expr}')
-    return alvo
+    return alvo, True
+
+
+def _gravar(con: duckdb.DuckDBPyConnection, tabela: str, valores: dict[str, str]) -> None:
+    """Grava {coluna: sql} em `tabela`, criando antes as que faltam."""
+    if not valores:
+        return
+    existentes = _colunas_da_tabela(con, tabela)
+    for nome in valores:
+        if nome not in existentes:
+            con.execute(f'ALTER TABLE "{tabela}" ADD COLUMN "{nome}" VARCHAR')
+    sets = ", ".join(f'"{nome}" = {expr}' for nome, expr in valores.items())
+    con.execute(f'UPDATE "{tabela}" SET {sets}')
+
+
+def _gravar_na_base(
+    store: MetadataStore, con: duckdb.DuckDBPyConnection, base_id: int, tabela: str,
+    valores: dict[str, str],
+) -> str:
+    """Grava {coluna: sql} na base, tudo de uma vez. Devolve a tabela para `versoes.mudou`."""
+    sobrescreve = not _colunas_da_tabela(con, tabela).isdisjoint(valores)
+    with versoes.alterar(store, con, base_id, sobrescreve=sobrescreve) as tabela:
+        _gravar(con, tabela, valores)
+    return tabela
 
 
 def _listar(
@@ -108,17 +144,19 @@ def criar_manual(
 
     Devolve o nome da cópia e se ela já estava na lista da base.
     """
-    listadas = _listadas(store, base_id)
-    if coluna not in listadas:
-        raise ValueError(f"coluna inexistente na base: {coluna}")
+    nome = f"{op.lower()}_{coluna}"
     with data.use() as con:
-        pm = usa_ponto_milhar(con, _tabela(store, base_id), coluna)
-        nome = _gravar(store, con, base_id, f"{op.lower()}_{coluna}",
-                       _expressao(f'"{coluna}"', op, troca_sinal=True, ponto_milhar=pm),
-                       derivada=None)
-    with store.tx() as tx:
-        _listar(tx, base_id, nome, nome, None)
-        versoes.mudou(tx, base_id)
+        listadas = _listadas(store, base_id)
+        if coluna not in listadas:
+            raise ValueError(f"coluna inexistente na base: {coluna}")
+        tabela = _tabela(store, base_id)
+        expr = _expressao(f'"{coluna}"', op, troca_sinal=True,
+                          ponto_milhar=usa_ponto_milhar(con, tabela, coluna))
+        nome, falta = _alvo(con, tabela, listadas, nome, expr, derivada=None)
+        tabela = _gravar_na_base(store, con, base_id, tabela, {nome: expr} if falta else {})
+        with store.tx() as tx:
+            _listar(tx, base_id, nome, nome, None)
+            versoes.mudou(tx, base_id, tabela)
     return nome, nome in listadas
 
 
@@ -133,41 +171,46 @@ def _fonte(coluna: str, listadas: dict[str, dict[str, Any]]) -> str:
 
 def definir(store: MetadataStore, data: DuckDBStore, base_id: int, coluna: str) -> None:
     """Define a coluna de valor da base e cria `ABS` e `Inverter` a partir dela."""
-    listadas = _listadas(store, base_id)
-    coluna = _fonte(coluna, listadas)
-    if coluna not in listadas:
-        raise ValueError(f"coluna inexistente na base: {coluna}")
-    base = store.query_one("SELECT tipo FROM bases WHERE id=?", (base_id,))
-    tipo = str(base["tipo"]) if base else "FISCAL"
-    nomes = {ABS: f"abs_{coluna}", INVERTER: _PREFIXO_INVERTER.get(tipo, "inverter_") + coluna}
-
     with data.use() as con:
-        pm = usa_ponto_milhar(con, _tabela(store, base_id), coluna)
-        for op, nome in nomes.items():
-            nomes[op] = _gravar(
-                store, con, base_id, nome,
-                _expressao(f'"{coluna}"', op, troca_sinal=tipo != "CONTABIL", ponto_milhar=pm),
-                derivada=op)
-    with store.tx() as tx:  # uma só: a lista nunca aparece com a marca nova e as colunas de antes
-        # As da escolha anterior saem da lista, mas continuam na tabela.
-        tx.execute("DELETE FROM base_columns WHERE base_id=? AND derivada IS NOT NULL "
-                   "AND sqlite_name NOT IN (?, ?)", (base_id, *nomes.values()))
-        tx.execute("UPDATE base_columns SET is_monetary=1 WHERE base_id=? AND sqlite_name=?",
-                   (base_id, coluna))
-        tx.execute("UPDATE bases SET coluna_valor=?, updated_at=datetime('now') WHERE id=?",
-                   (coluna, base_id))
-        # O aviso pede para escolher, e isso acabou de ser feito.
-        tx.execute("DELETE FROM avisos WHERE escopo='base' AND escopo_id=? "
-                   "AND codigo='COLUNA_VALOR_AUSENTE'", (base_id,))
-        usados = {str(x["excel_name"] or "").strip().casefold()
-                  for x in _listadas(store, base_id).values()
-                  if x["sqlite_name"] not in nomes.values()}
-        for op, nome in nomes.items():
-            titulo = _TITULOS[op]
-            if titulo.casefold() in usados:
-                titulo += " (AL-Tool)"
-            _listar(tx, base_id, nome, titulo, op)
-        versoes.mudou(tx, base_id)
+        listadas = _listadas(store, base_id)
+        coluna = _fonte(coluna, listadas)
+        if coluna not in listadas:
+            raise ValueError(f"coluna inexistente na base: {coluna}")
+        tabela, tipo = _tabela(store, base_id), _tipo(store, base_id)
+        expressoes = _expressoes(con, tabela, coluna, tipo)
+        nomes = {ABS: f"abs_{coluna}", INVERTER: _PREFIXO_INVERTER.get(tipo, "inverter_") + coluna}
+        faltam: dict[str, str] = {}
+        for op, expr in expressoes.items():
+            nomes[op], falta = _alvo(con, tabela, listadas, nomes[op], expr, derivada=op)
+            if falta:
+                faltam[nomes[op]] = expr
+        tabela = _gravar_na_base(store, con, base_id, tabela, faltam)
+        with store.tx() as tx:  # uma só: a lista nunca aparece com a marca nova e as colunas de antes
+            _escolher(store, tx, base_id, coluna, nomes)
+            versoes.mudou(tx, base_id, tabela)
+
+
+def _escolher(
+    store: MetadataStore, tx: sqlite3.Connection, base_id: int, coluna: str, nomes: dict[str, str]
+) -> None:
+    """Anota a coluna de valor e põe na lista as derivadas dela (`nomes`)."""
+    # As da escolha anterior saem da lista, mas continuam na tabela.
+    tx.execute("DELETE FROM base_columns WHERE base_id=? AND derivada IS NOT NULL "
+               "AND sqlite_name NOT IN (?, ?)", (base_id, *nomes.values()))
+    tx.execute("UPDATE base_columns SET is_monetary=1 WHERE base_id=? AND sqlite_name=?",
+               (base_id, coluna))
+    tx.execute("UPDATE bases SET coluna_valor=?, updated_at=datetime('now') WHERE id=?",
+               (coluna, base_id))
+    # O aviso pede para escolher, e isso acabou de ser feito.
+    tx.execute("DELETE FROM avisos WHERE escopo='base' AND escopo_id=? "
+               "AND codigo='COLUNA_VALOR_AUSENTE'", (base_id,))
+    usados = {str(x["excel_name"] or "").strip().casefold()
+              for x in _listadas(store, base_id).values() if x["sqlite_name"] not in nomes.values()}
+    for op, nome in nomes.items():
+        titulo = _TITULOS[op]
+        if titulo.casefold() in usados:
+            titulo += " (AL-Tool)"
+        _listar(tx, base_id, nome, titulo, op)
 
 
 def atual(store: MetadataStore, base_id: int) -> str | None:
@@ -192,18 +235,26 @@ def previstas(store: MetadataStore, base_id: int, coluna: str | None) -> set[str
     fonte = _fonte(coluna, listadas)
     if fonte not in listadas:
         return set()
-    base = store.query_one("SELECT tipo FROM bases WHERE id=?", (base_id,))
-    prefixo = _PREFIXO_INVERTER.get(str(base["tipo"]) if base else "", "inverter_")
+    prefixo = _PREFIXO_INVERTER.get(_tipo(store, base_id), "inverter_")
     return {f"abs_{fonte}", f"{prefixo}{fonte}"}
 
 
 def recalcular(
-    store: MetadataStore, data: DuckDBStore, base_id: int, alteradas: list[str]
+    store: MetadataStore, con: duckdb.DuckDBPyConnection, base_id: int, tabela: str,
+    alteradas: list[str],
 ) -> None:
-    """Depois de uma atribuição: refaz `ABS` e `Inverter` se a coluna de valor mudou."""
+    """Refaz `ABS` e `Inverter` se a coluna de valor, ou uma delas, está entre as `alteradas`.
+
+    Chame dentro do mesmo `versoes.alterar` que gravou as alteradas em `tabela`.
+    """
     coluna = atual(store, base_id)
-    if coluna and coluna in alteradas:
-        definir(store, data, base_id, coluna)
+    derivadas = {x["derivada"]: nome for nome, x in _listadas(store, base_id).items()
+                 if x["derivada"]}
+    if not coluna or not {coluna, *derivadas.values()} & set(alteradas):
+        return
+    expressoes = _expressoes(con, tabela, coluna, _tipo(store, base_id))
+    _gravar(con, tabela, {nome: expressoes[op] for op, nome in derivadas.items()
+                          if _difere(con, tabela, nome, expressoes[op])})
 
 
 def sugerir(store: MetadataStore, data: DuckDBStore, base_id: int) -> list[str]:

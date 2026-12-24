@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { basesQueryKey, useBasesQuery } from "@/hooks/useBases";
 import { podeExistir, retry } from "@/hooks/useNotas";
+import { podeMudar } from "@/lib/bases";
 import { getBase } from "@/services/baseService";
 
 /**
@@ -10,7 +11,7 @@ import { getBase } from "@/services/baseService";
  */
 export function useUmaBase(id: number) {
     // `always`: outra janela pode ter mudado ou excluído a base há um segundo.
-    const { data: bases, dataUpdatedAt: listaEm } = useBasesQuery({ refetchOnWindowFocus: "always" });
+    const { data: bases, dataUpdatedAt: listaEm, refetch: atualizarLista } = useBasesQuery({ refetchOnWindowFocus: "always" });
     const { data, dataUpdatedAt, error, refetch } = useQuery<Base>({
         queryKey: [...basesQueryKey, id],
         queryFn: async () => (await getBase(id)).data,
@@ -25,6 +26,12 @@ export function useUmaBase(id: number) {
     useEffect(() => {
         if (sumiu) void refetch();
     }, [sumiu, listaEm, refetch]);
+
+    // Quem acompanha o que pode mudar a base só olha a lista, e a guardada pode ser de antes de isso começar.
+    const listaNaoSabe = !!data?.pode_mudar && !!naLista && !podeMudar(naLista);
+    useEffect(() => {
+        if (listaNaoSabe) void atualizarLista();
+    }, [listaNaoSabe, dataUpdatedAt, atualizarLista]);
 
     return { base: listaMaisNova && naLista ? naLista : data, erro: error, tentarDeNovo: refetch };
 }

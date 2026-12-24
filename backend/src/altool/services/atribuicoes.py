@@ -135,13 +135,7 @@ class AtribuicaoService:
                              run_id, type(e).__name__)
                 total_destino = None
             if run["update_original_base"]:
-                destino_table = versoes.tabela_para_alterar(self._store, con, int(destino_id))
-                aplicar_no_destino(con, selected, table_destino=destino_table, result=result_table)
-        if run["update_original_base"]:
-            self._register_columns(int(destino_id), selected)
-            colunas_valor.recalcular(self._store, self._data, int(destino_id), selected)
-            with self._store.tx() as con:
-                versoes.mudou(con, int(destino_id))
+                self._gravar_na_base(con, int(destino_id), selected, result_table)
         self._avisos.registrar("atribuicao", run_id, feito.avisos)
         with self._store.tx() as con:
             con.execute(
@@ -278,17 +272,22 @@ class AtribuicaoService:
         return 200, {"success": True}
 
     # ------------------------------------------------------------------ helpers
-    def _register_columns(self, base_id: int, columns: list[str]) -> None:
-        """Lista em base_columns as colunas que a atribuição criou na base (fiel à v1)."""
-        with self._store.tx() as con:
+    def _gravar_na_base(self, con: Any, base_id: int, columns: list[str], result: str) -> None:
+        """Leva o resultado para a base de destino. As colunas, e a ABS e a Inverter que dependem
+        delas, aparecem todas de uma vez; as que a base não tinha entram na lista (fiel à v1)."""
+        with versoes.alterar(self._store, con, base_id) as tabela:
+            aplicar_no_destino(con, columns, table_destino=tabela, result=result)
+            colunas_valor.recalcular(self._store, con, base_id, tabela, columns)
+        with self._store.tx() as tx:
             for col in columns:
-                con.execute(
+                tx.execute(
                     "INSERT INTO base_columns (base_id, col_index, excel_name, sqlite_name, "
                     "is_monetary) SELECT ?, (SELECT coalesce(max(col_index), -1) + 1 FROM "
                     "base_columns WHERE base_id = ?), ?, ?, 0 WHERE NOT EXISTS "
                     "(SELECT 1 FROM base_columns WHERE base_id = ? AND sqlite_name = ?)",
                     (base_id, base_id, col, col, base_id, col),
                 )
+            versoes.mudou(tx, base_id, tabela)
 
     def _monetarias(self, base_id: object) -> set[str]:
         return {str(r["sqlite_name"]) for r in self._store.query_all(

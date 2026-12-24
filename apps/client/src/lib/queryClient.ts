@@ -8,7 +8,7 @@ export const novoQueryClient = () =>
         defaultOptions: {
             queries: {
                 networkMode,
-                // Sem refetch em foco: quem pergunta de tempos em tempos diz isso em `refetchInterval`.
+                // Voltar para a janela não busca nada de novo, a não ser a lista de bases (`useBasesQuery`).
                 refetchOnWindowFocus: false,
                 retry: 1,
                 staleTime: 5_000,

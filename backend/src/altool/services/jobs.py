@@ -86,6 +86,8 @@ def recuperar_interrompidos(store: MetadataStore) -> int:
             con.execute(
                 f"UPDATE {dono} SET export_status='FAILED', export_progress=NULL "
                 "WHERE export_status NOT IN ('PENDING', 'READY', 'DONE', 'FAILED')")
+        # Ele pode ter sido fechado depois de mudar a tabela de uma base e antes de anotar a versão.
+        con.execute("UPDATE bases SET versao = versao + 1")
     return n
 
 

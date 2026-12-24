@@ -500,6 +500,27 @@ it("com uma conciliação ou atribuição em curso, a tela percebe sozinha o que
     expect(fetchBases).toHaveBeenCalledTimes(perguntas);
 });
 
+it("se só a base diz que algo pode mudá-la, a lista guardada se atualiza, e a tela acompanha até o fim", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { usuario } = montar(["/conciliacoes"]);
+    await waitFor(() => expect(fetchBases).toHaveBeenCalledTimes(1));
+    // Outra janela começa uma atribuição, e a lista daqui ainda vale por alguns segundos.
+    mudar(1, { pode_mudar: true });
+    await usuario.click(screen.getByRole("button", { name: "Abrir a base" }));
+    await planilha();
+    expect(celulas("ABS")).toEqual(["1.234,50", "sem valor"]);
+    await waitFor(() => expect(fetchBases).toHaveBeenCalledTimes(2));
+
+    trocarColunaDeValor(1, "icms");
+    mudar(1, { pode_mudar: false });
+    await passar(2500);
+    await waitFor(() => expect(celulas("ABS")).toEqual(["17,50", "9,87"]));
+    expect(naLista("ICMS")).toHaveTextContent(/^ICMS.*valor$/);
+    const perguntas = vi.mocked(fetchBases).mock.calls.length;
+    await passar(10_000);
+    expect(fetchBases).toHaveBeenCalledTimes(perguntas);
+});
+
 it("trocar a coluna de valor busca cada coisa uma vez", async () => {
     const { usuario } = await abrir();
     await screen.findByText("Nenhum problema nos dados.");
