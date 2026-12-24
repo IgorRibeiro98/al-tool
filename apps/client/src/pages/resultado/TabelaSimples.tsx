@@ -21,7 +21,7 @@ import type { TabelaProps } from "./TabelaNotas";
 const FIO = "shadow-[inset_0_-1px_0_hsl(var(--border))]";
 
 /** Rodada que não comparou as bases: sem espinha, uma base por vez. */
-export function TabelaSimples({ pagina, pedido, atual, colunas: dosLados, aoAndar, vazio, ...grade }: TabelaProps) {
+export function TabelaSimples({ pagina, pedido, atual, colunas: dosLados, aoIr, vazio, ...grade }: TabelaProps) {
     const { data: notas, total } = pagina;
     const lado = pedido.lado ?? "a";
     const colunas = dosLados[lado];
@@ -74,7 +74,7 @@ export function TabelaSimples({ pagina, pedido, atual, colunas: dosLados, aoAnda
             rodape={(linha) => (
                 <Linha {...linha} colunas={template} className="border-t border-foreground">
                     <div role="gridcell" aria-colspan={vao} style={{ gridColumn: `span ${vao}` }}>
-                        <Paginacao pagina={pagina} atual={atual} vazio={vazio.texto} aoAndar={aoAndar} />
+                        <Paginacao pagina={pagina} atual={atual} vazio={vazio.texto} aoIr={aoIr} />
                     </div>
                     {comValor && <CelulaDeValor>{total > 0 && valor(pagina.somas[lado])}</CelulaDeValor>}
                     <div role="gridcell" className="truncate px-2 py-1.5 leading-5 text-muted-foreground">

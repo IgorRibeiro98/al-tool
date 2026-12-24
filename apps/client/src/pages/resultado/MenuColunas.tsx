@@ -72,7 +72,10 @@ export function MenuColunas({ lados, todas, marcadas, semEspaco, aoTrocar }: Men
                     ))}
                 </div>
                 {falta && (
-                    <p className="px-2 pt-2 text-[13px] text-muted-foreground">As “sem espaço” voltam à tabela quando couberem.</p>
+                    // `w-0`: quem dá a largura do menu são os grupos, e a frase quebra dentro dela.
+                    <p className="w-0 min-w-full px-2 pt-2 text-[13px] text-muted-foreground">
+                        As “sem espaço” voltam à tabela quando couberem.
+                    </p>
                 )}
             </DropdownMenuContent>
         </DropdownMenu>

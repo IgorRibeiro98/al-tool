@@ -88,6 +88,20 @@ export function Grade(props: GradeProps) {
         return () => document.removeEventListener("keydown", aoTeclar);
     }, [quantas, indice, aoSelecionar]);
 
+    // O mouse põe o foco na parte que rola, e é na grade que o leitor de tela procura a nota selecionada. A troca
+    // espera o botão subir, onde quer que seja: com ele apertado, mudar o foco cancela a seleção de texto.
+    useEffect(() => {
+        const aoSoltar = () => {
+            if (document.activeElement === rolagem.current) grade.current!.focus({ preventScroll: true });
+        };
+        document.addEventListener("mouseup", aoSoltar);
+        document.addEventListener("dragend", aoSoltar); // arrastar texto já selecionado acaba sem `mouseup`
+        return () => {
+            document.removeEventListener("mouseup", aoSoltar);
+            document.removeEventListener("dragend", aoSoltar);
+        };
+    }, []);
+
     const idDaLinha = (i: number) => `${id}-${i}`;
     // Sem nota nenhuma, a linha que diz isso conta no lugar delas.
     const ultimaLinha = titulos + Math.max(1, total) + 1;
@@ -110,8 +124,6 @@ export function Grade(props: GradeProps) {
                 ref={rolagem}
                 role="rowgroup"
                 tabIndex={-1} // o Chromium põe no Tab tudo o que rola; aqui quem rola são as teclas da grade
-                // O clique numa linha para aqui; é na grade que o leitor de tela procura a nota selecionada.
-                onFocus={(e) => e.target === e.currentTarget && grade.current!.focus({ preventScroll: true })}
                 data-antigo={antigo}
                 className={cn(
                     "flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-color:hsl(var(--linha))_transparent]",

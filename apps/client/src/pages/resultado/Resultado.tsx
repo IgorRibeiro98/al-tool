@@ -171,22 +171,16 @@ function Conciliacao({ id }: { id: number }) {
             (f) => f.pedido.situacao === pedido.situacao && f.pedido.grupo === pedido.grupo,
         );
         const mesmaLista = listaDe(pedido) === listaDe(notas.pedido);
-        const atual = mesmaLista ? endereco.pagina : pagina.page;
         const comuns = {
             pagina,
             pedido,
             lista,
             indice,
-            atual,
+            atual: mesmaLista ? endereco.pagina : null,
             colunas: naTela,
             aoSelecionar: (i: number) => setSelecao({ lista, id: pagina.data[i].id }),
             atualizando: notas.atualizando,
-            aoAndar: (passo: 1 | -1) => {
-                // O fim que se conhece é o da lista na tela: em outra, ainda não chegada, o passo pode cair fora dela.
-                if (!mesmaLista) return;
-                const p = Math.min(pagina.totalPages, Math.max(1, atual + passo));
-                if (p !== atual) mudar({ p: p === 1 ? null : String(p) });
-            },
+            aoIr: (p: number) => mudar({ p: p === 1 ? null : String(p) }),
             vazio: {
                 texto: [
                     comparou ? "Nenhuma nota" : "Nenhuma linha",

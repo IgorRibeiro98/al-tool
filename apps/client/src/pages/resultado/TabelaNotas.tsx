@@ -18,20 +18,18 @@ import {
     somaDaDiferenca,
     vaoDoTexto,
 } from "./medidas";
-import { Paginacao } from "./Paginacao";
+import { Paginacao, type PaginacaoProps } from "./Paginacao";
 
 /** O que as duas tabelas do resultado recebem. */
-export type TabelaProps = Pick<GradeProps, "lista" | "indice" | "aoSelecionar" | "atualizando"> & {
-    pagina: PaginaDeNotas;
-    /** O pedido que trouxe a página. Tudo o que descreve as linhas sai dele, e não do endereço. */
-    pedido: FiltroNotas;
-    /** A página para onde já se foi, mesmo que ela não tenha chegado. */
-    atual: number;
-    /** As que cabem inteiras, na ordem da tabela. */
-    colunas: Record<Lado, Coluna[]>;
-    vazio: Vazio;
-    aoAndar: (passo: 1 | -1) => void;
-};
+export type TabelaProps = Pick<GradeProps, "lista" | "indice" | "aoSelecionar" | "atualizando"> &
+    Pick<PaginacaoProps, "atual" | "aoIr"> & {
+        pagina: PaginaDeNotas;
+        /** O pedido que trouxe a página. Tudo o que descreve as linhas sai dele, e não do endereço. */
+        pedido: FiltroNotas;
+        /** As que cabem inteiras, na ordem da tabela. */
+        colunas: Record<Lado, Coluna[]>;
+        vazio: Vazio;
+    };
 
 const NOME_DA_SITUACAO = Object.fromEntries(SITUACOES.map((s) => [s.id, s.nome]));
 
@@ -44,7 +42,7 @@ export function TabelaNotas({
     bases,
     porDiferenca,
     aoOrdenar,
-    aoAndar,
+    aoIr,
     vazio,
     ...grade
 }: TabelaProps & { bases: Record<Lado, ReactNode>; porDiferenca: boolean; aoOrdenar: () => void }) {
@@ -202,7 +200,7 @@ export function TabelaNotas({
                     esquerda={montar(
                         "a",
                         <div {...juntas("a")}>
-                            <Paginacao pagina={pagina} atual={atual} vazio={vazio.texto} aoAndar={aoAndar} />
+                            <Paginacao pagina={pagina} atual={atual} vazio={vazio.texto} aoIr={aoIr} />
                         </div>,
                         <CelulaDeValor>{total > 0 && valor(somas.a)}</CelulaDeValor>,
                     )}

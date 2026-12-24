@@ -387,9 +387,12 @@ it("cliques rápidos em Próxima contam na mesma lista, e não na que ainda não
     servidor.notas = [...varias(170, 1, {}), nota(300, { situacao: "nav", linhasA: 0 })];
     const usuario = abrir("/conciliacoes/3?s=conc");
     await tabela();
+    const anterior = () => screen.getByRole("button", { name: "Página anterior" });
     const proxima = () => screen.getByRole("button", { name: "Próxima página" });
     let soltar = segurar();
     await usuario.click(proxima());
+    expect(anterior()).not.toHaveAttribute("aria-disabled");
+    expect(proxima()).not.toHaveAttribute("aria-disabled");
     await usuario.click(proxima());
     expect(endereco).toBe("/conciliacoes/3?s=conc&p=3");
     await soltar();
@@ -397,11 +400,26 @@ it("cliques rápidos em Próxima contam na mesma lista, e não na que ainda não
 
     soltar = segurar();
     await usuario.click(filtro("Não avaliado 1"));
+    // Os botões dizem que não atendem: a página que abririam seria a de uma lista que ainda não se conhece.
+    expect(anterior()).toHaveAttribute("aria-disabled", "true");
+    expect(proxima()).toHaveAttribute("aria-disabled", "true");
     await usuario.click(proxima());
     expect(endereco).toBe("/conciliacoes/3?s=nav");
     await soltar();
     await waitFor(() => expect(rodape()).toHaveTextContent("1 a 1 de 1"));
     expect(proxima()).toHaveFocus();
+});
+
+it("lista vazia não tem página para onde ir, mesmo com um número alto no endereço", async () => {
+    servidor.notas = varias(3, 1, { situacao: "dif", diferenca: 5 });
+    const usuario = abrir("/conciliacoes/3?q=zzz&p=9");
+    await tabela();
+    for (const nome of ["Página anterior", "Próxima página"]) {
+        const botao = screen.getByRole("button", { name: nome });
+        expect(botao).toHaveAttribute("aria-disabled", "true");
+        await usuario.click(botao);
+        expect(endereco).toBe("/conciliacoes/3?q=zzz&p=9");
+    }
 });
 
 // ---------------------------------------------------------------- enquanto a resposta não chega
@@ -542,6 +560,28 @@ it("clicar numa linha a seleciona, e as setas seguem dali; outro filtro volta à
     await usuario.click(filtro("Todas 7"));
     await waitFor(() => expect(linhas()).toHaveLength(7));
     expect(selecionada()).toBe(0);
+});
+
+it("o foco só passa para a tabela ao soltar o mouse, mesmo fora dela: antes disso, cancelaria a seleção de texto", async () => {
+    servidor.notas = varias(3, 1, { situacao: "dif", diferenca: 5 });
+    const usuario = abrir();
+    const grade = await tabela();
+    await usuario.pointer({ keys: "[MouseLeft>]", target: within(linhas()[1]).getByText("N2") });
+    expect(grade).not.toHaveFocus();
+    await usuario.pointer({ keys: "[/MouseLeft]", target: screen.getByRole("heading", { level: 1 }) });
+    expect(grade).toHaveFocus();
+    expect(grade).toHaveAttribute("aria-activedescendant", linhas()[0].id);
+
+    // Arrastar o que já está selecionado acaba sem o evento de soltar o botão.
+    await usuario.pointer({ keys: "[MouseLeft>]", target: within(linhas()[1]).getByText("N2") });
+    expect(grade).not.toHaveFocus();
+    fireEvent.dragEnd(within(linhas()[1]).getByText("N2"));
+    expect(grade).toHaveFocus();
+    await usuario.pointer("[/MouseLeft]");
+
+    // Quem apertou em outro lugar continua com o foco lá.
+    await usuario.click(busca());
+    expect(busca()).toHaveFocus();
 });
 
 it("as teclas da página não valem com um menu aberto", async () => {
