@@ -9,13 +9,28 @@ export function quantasCabem(largura: number): number {
 }
 
 /**
- * As colunas de um lado da tabela, na ordem de `todas`. A escolha pode ter colunas de outra base: elas são
+ * As marcadas de um lado, na ordem em que foram escolhidas. A escolha pode ter colunas de outra base: elas são
  * ignoradas e, se não sobra nenhuma, valem as `padrao`. Escolha vazia é de quem desmarcou todas.
  */
-export function colunasVisiveis(todas: Coluna[], escolhidas: string[] | null, cabem: number): Coluna[] {
-    const existem = todas.filter((c) => escolhidas?.includes(c.nome));
+export function colunasMarcadas(todas: Coluna[], escolhidas: string[] | null): string[] {
+    const existem = escolhidas?.filter((nome) => todas.some((c) => c.nome === nome)) ?? [];
     const vale = existem.length > 0 || escolhidas?.length === 0;
-    return (vale ? existem : todas.filter((c) => c.padrao)).slice(0, cabem);
+    return vale ? existem : todas.filter((c) => c.padrao).map((c) => c.nome);
+}
+
+/** As colunas de um lado da tabela, na ordem de `todas`. Quando não cabem todas, saem as últimas escolhidas. */
+export function colunasVisiveis(todas: Coluna[], escolhidas: string[] | null, cabem: number): Coluna[] {
+    const ficam = colunasMarcadas(todas, escolhidas).slice(0, cabem);
+    return todas.filter((c) => ficam.includes(c.nome));
+}
+
+/** A escolha depois de marcar ou desmarcar `nome`. As que não estão à vista continuam nela. */
+export function trocarColuna(todas: Coluna[], escolhidas: string[] | null, nome: string): string[] {
+    const marcadas = colunasMarcadas(todas, escolhidas);
+    const novas = marcadas.includes(nome) ? marcadas.filter((n) => n !== nome) : [...marcadas, nome];
+    // Só as de outra base seriam o mesmo que nenhuma escolha, e as de saída voltariam.
+    if (novas.length === 0) return [];
+    return [...(escolhidas ?? []).filter((n) => !todas.some((c) => c.nome === n)), ...novas];
 }
 
 /** Marca como `padrao` as primeiras colunas da base até dar `ate`, menos as de valor, que a tabela já tem. */

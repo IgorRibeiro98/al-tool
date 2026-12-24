@@ -1,15 +1,21 @@
 import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { livreParaAtalho } from "@/lib/teclado";
 import { cn } from "@/lib/utils";
+import { PODE_SER_ANTIGO } from "./celulas";
 
 /** O que a linha de dados recebe da grade. */
-export type Selecao = { id: string; "aria-selected": boolean; onClick: () => void; className: string };
+export type Selecao = { id: string; "aria-rowindex": number; "aria-selected": boolean; onClick: () => void; className: string };
 
 export type GradeProps = {
     rotulo: string;
     /** Muda quando as linhas passam a ser outras: a rolagem volta ao topo. */
     lista: string;
     quantas: number;
+    /** Quantas notas a lista tem em todas as páginas, e quantas vêm antes da primeira desta. */
+    total: number;
+    antes: number;
+    /** Quantas linhas o cabeçalho tem. Elas dizem o próprio `aria-rowindex`. */
+    titulos: number;
     indice: number;
     aoSelecionar: (indice: number) => void;
     /** As linhas na tela ainda são as do pedido anterior. */
@@ -20,7 +26,7 @@ export type GradeProps = {
     vazio: ReactNode;
     /** Preenche até o rodapé quando sobram poucas linhas. */
     fundo?: ReactNode;
-    rodape: ReactNode;
+    rodape: (linha: { "aria-rowindex": number }) => ReactNode;
 };
 
 const ALTURA_DA_LINHA = 32;
@@ -41,7 +47,8 @@ const FOLGA = "[scrollbar-gutter:stable] [scrollbar-width:thin]";
  * na grade, e quem o mostra é a linha selecionada.
  */
 export function Grade(props: GradeProps) {
-    const { rotulo, lista, quantas, indice, aoSelecionar, atualizando, cabecalho, linha, vazio, fundo, rodape } = props;
+    const { rotulo, lista, quantas, total, antes, titulos, indice, aoSelecionar } = props;
+    const { atualizando, cabecalho, linha, vazio, fundo, rodape } = props;
     const grade = useRef<HTMLDivElement>(null);
     const rolagem = useRef<HTMLDivElement>(null);
     const id = useId();
@@ -82,12 +89,16 @@ export function Grade(props: GradeProps) {
     }, [quantas, indice, aoSelecionar]);
 
     const idDaLinha = (i: number) => `${id}-${i}`;
+    // Sem nota nenhuma, a linha que diz isso conta no lugar delas.
+    const ultimaLinha = titulos + Math.max(1, total) + 1;
+    const antigo = atualizando || undefined;
     return (
         <div
             ref={grade}
             role="grid"
             aria-label={rotulo}
-            aria-busy={atualizando || undefined}
+            aria-busy={antigo}
+            aria-rowcount={ultimaLinha}
             aria-activedescendant={quantas > 0 ? idDaLinha(indice) : undefined}
             tabIndex={quantas > 0 ? 0 : -1}
             className="group/grade -mr-2.5 flex min-h-0 flex-1 flex-col outline-none"
@@ -99,17 +110,20 @@ export function Grade(props: GradeProps) {
                 ref={rolagem}
                 role="rowgroup"
                 tabIndex={-1} // o Chromium põe no Tab tudo o que rola; aqui quem rola são as teclas da grade
+                // O clique numa linha para aqui; é na grade que o leitor de tela procura a nota selecionada.
+                onFocus={(e) => e.target === e.currentTarget && grade.current!.focus({ preventScroll: true })}
+                data-antigo={antigo}
                 className={cn(
                     "flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-color:hsl(var(--linha))_transparent]",
                     FOLGA,
-                    // Só apaga se demorar: na resposta rápida, a tabela não pisca.
-                    atualizando && "opacity-60 transition-opacity delay-300 motion-reduce:opacity-100",
+                    PODE_SER_ANTIGO,
                 )}
             >
                 {quantas === 0 && vazio}
                 {Array.from({ length: quantas }, (_, i) =>
                     linha(i, {
                         id: idDaLinha(i),
+                        "aria-rowindex": titulos + antes + i + 1,
                         "aria-selected": i === indice,
                         onClick: () => aoSelecionar(i),
                         className: LINHA,
@@ -117,8 +131,8 @@ export function Grade(props: GradeProps) {
                 )}
                 {fundo}
             </div>
-            <div role="rowgroup" className={cn("shrink-0 overflow-hidden", FOLGA)}>
-                {rodape}
+            <div role="rowgroup" data-antigo={antigo} className={cn("shrink-0 overflow-hidden", FOLGA, PODE_SER_ANTIGO)}>
+                {rodape({ "aria-rowindex": ultimaLinha })}
             </div>
         </div>
     );

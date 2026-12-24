@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { shouldPollJob } from "@/lib/conciliacaoStatus";
 import { getConciliacao } from "@/services/conciliacaoService";
 import { fetchNotas, type FiltroNotas, type PaginaDeNotas } from "@/services/notasService";
@@ -35,6 +35,7 @@ export function useRodada(id: number) {
  * cabeçalho nunca mostra uma coluna que as linhas ainda não têm.
  */
 export function useNotas(id: number, ativa: boolean, montar: (inicio: PaginaDeNotas) => FiltroNotas) {
+    const cache = useQueryClient();
     const inicio = useQuery({
         queryKey: ["conciliacoes", id, "notas", "inicio"],
         queryFn: () => fetchNotas(id, { page: 1 }),
@@ -42,15 +43,27 @@ export function useNotas(id: number, ativa: boolean, montar: (inicio: PaginaDeNo
         retry,
     });
     const pedido = inicio.data && montar(inicio.data);
+    const chave = (p?: FiltroNotas) => ["conciliacoes", id, "notas", p];
     const lista = useQuery({
-        queryKey: ["conciliacoes", id, "notas", pedido],
-        queryFn: async () => ({ pedido: pedido!, pagina: await fetchNotas(id, pedido!) }),
+        queryKey: chave(pedido),
+        queryFn: async () => {
+            const pagina = await fetchNotas(id, pedido!);
+            if (pagina.totalPages === 0 || pagina.page <= pagina.totalPages) return { pedido: pedido!, pagina };
+            // Além do fim (endereço antigo): vale a última. A página vazia não sai daqui, porque a tela diria que
+            // não há nota nenhuma. O cache é para quando o endereço for corrigido.
+            const ultima = { ...pedido!, page: pagina.totalPages };
+            const dados = { pedido: ultima, pagina: await fetchNotas(id, ultima) };
+            cache.setQueryData(chave(ultima), dados);
+            return dados;
+        },
         enabled: ativa && !!pedido,
         placeholderData: keepPreviousData,
         retry,
     });
     return {
         inicio: inicio.data,
+        /** O que o endereço pede agora. `dados` pode ainda ser do pedido anterior. */
+        pedido,
         dados: lista.data,
         erro: inicio.error ?? lista.error,
         atualizando: lista.isPlaceholderData,

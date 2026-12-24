@@ -16,9 +16,26 @@ type LadosDoT = {
     colunas?: string;
 };
 
-export function RazoneteCabecalho({ esquerda, centro, direita, colunas = COLUNAS, className }: LadosDoT & { className?: string }) {
+type AtributosDaLinha = Omit<ComponentPropsWithoutRef<"div">, "role" | "style" | "children">;
+
+type RazoneteCabecalhoProps = LadosDoT &
+    AtributosDaLinha & {
+        /** Quantas colunas cada parte cobre, quando as linhas são divididas: sem isso, o leitor de tela troca os lados. */
+        vaos?: readonly [number, number, number];
+    };
+
+export function RazoneteCabecalho({
+    esquerda,
+    centro,
+    direita,
+    colunas = COLUNAS,
+    vaos,
+    className,
+    ...props
+}: RazoneteCabecalhoProps) {
     return (
         <div
+            {...props}
             role="row"
             className={cn(
                 "grid items-end border-b-[3px] border-foreground text-sm [&>*]:min-w-0 [&>*]:px-4 [&>*]:pb-1.5",
@@ -26,13 +43,13 @@ export function RazoneteCabecalho({ esquerda, centro, direita, colunas = COLUNAS
             )}
             style={{ gridTemplateColumns: colunas }}
         >
-            <div role="columnheader" className="titulo text-[17px]">
+            <div role="columnheader" aria-colspan={vaos?.[0]} className="titulo text-[17px]">
                 {esquerda}
             </div>
-            <div role="columnheader" className="text-center text-muted-foreground">
+            <div role="columnheader" aria-colspan={vaos?.[1]} className="text-center text-muted-foreground">
                 {centro}
             </div>
-            <div role="columnheader" className="titulo text-[17px]">
+            <div role="columnheader" aria-colspan={vaos?.[2]} className="titulo text-[17px]">
                 {direita}
             </div>
         </div>
@@ -40,7 +57,7 @@ export function RazoneteCabecalho({ esquerda, centro, direita, colunas = COLUNAS
 }
 
 type RazoneteLinhaProps = LadosDoT &
-    Omit<ComponentPropsWithoutRef<"div">, "role" | "style" | "children"> & {
+    AtributosDaLinha & {
         /** Cada parte já traz as suas células, com papel e espaço interno: para telas com várias colunas por lado. */
         dividida?: boolean;
     };

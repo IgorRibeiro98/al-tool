@@ -9,22 +9,22 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import type { Coluna } from "@/services/notasService";
-import type { Lado } from "./filtros";
-
-const NOMES = { a: "Contábil", b: "Fiscal" } as const;
+import { NOMES_DOS_LADOS, type Lado } from "./filtros";
 
 type MenuColunasProps = {
     /** Um lado, em rodada que não comparou as bases, ou os dois. */
     lados: Lado[];
     todas: Record<Lado, Coluna[]>;
-    /** As que estão na tabela agora, por nome. */
-    visiveis: Record<Lado, string[]>;
-    cabem: number;
-    aoMudar: (lado: Lado, nomes: string[]) => void;
+    /** A escolha inteira, por nome. */
+    marcadas: Record<Lado, string[]>;
+    /** Das marcadas, as que não couberam na tabela. */
+    semEspaco: Record<Lado, string[]>;
+    aoTrocar: (lado: Lado, nome: string) => void;
 };
 
-/** Marcada é a coluna que está na tabela. Com o lado cheio, uma nova só entra no lugar de outra. */
-export function MenuColunas({ lados, todas, visiveis, cabem, aoMudar }: MenuColunasProps) {
+/** Marcada é a coluna escolhida. A que não coube continua marcada, diz isso, e volta quando houver espaço. */
+export function MenuColunas({ lados, todas, marcadas, semEspaco, aoTrocar }: MenuColunasProps) {
+    const falta = lados.some((lado) => semEspaco[lado].length > 0);
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -42,42 +42,38 @@ export function MenuColunas({ lados, todas, visiveis, cabem, aoMudar }: MenuColu
                     {lados.map((lado, i) => (
                         <DropdownMenuGroup
                             key={lado}
-                            aria-label={NOMES[lado]}
+                            aria-label={NOMES_DOS_LADOS[lado]}
                             className={cn("w-52", i > 0 ? "border-l-2 border-foreground pl-2" : lados.length > 1 && "pr-2")}
                         >
                             <div className={cn("titulo border-b-[3px] border-foreground px-2 pb-1 text-[17px] leading-6", i > 0 && "-ml-2 pl-4")}>
-                                {NOMES[lado]}
+                                {NOMES_DOS_LADOS[lado]}
                             </div>
                             <div className="pt-1">
-                                {todas[lado].map(({ nome, titulo }) => {
-                                    const marcada = visiveis[lado].includes(nome);
-                                    return (
-                                        <DropdownMenuCheckboxItem
-                                            key={nome}
-                                            checked={marcada}
-                                            disabled={!marcada && visiveis[lado].length >= cabem}
-                                            onSelect={(e) => e.preventDefault()} // continua aberto, para marcar várias
-                                            onCheckedChange={() =>
-                                                aoMudar(
-                                                    lado,
-                                                    marcada ? visiveis[lado].filter((n) => n !== nome) : [...visiveis[lado], nome],
-                                                )
-                                            }
-                                        >
-                                            <span className="truncate" title={titulo}>
-                                                {titulo}
+                                {todas[lado].map(({ nome, titulo }) => (
+                                    <DropdownMenuCheckboxItem
+                                        key={nome}
+                                        className="group/item"
+                                        checked={marcadas[lado].includes(nome)}
+                                        onSelect={(e) => e.preventDefault()} // continua aberto, para marcar várias
+                                        onCheckedChange={() => aoTrocar(lado, nome)}
+                                    >
+                                        <span className="truncate" title={titulo}>
+                                            {titulo}
+                                        </span>
+                                        {semEspaco[lado].includes(nome) && (
+                                            <span className="ml-auto shrink-0 whitespace-pre pl-2 text-[13px] text-muted-foreground group-data-[highlighted]/item:text-foreground">
+                                                {" sem espaço"}
                                             </span>
-                                        </DropdownMenuCheckboxItem>
-                                    );
-                                })}
+                                        )}
+                                    </DropdownMenuCheckboxItem>
+                                ))}
                             </div>
                         </DropdownMenuGroup>
                     ))}
                 </div>
-                <p className="px-2 pt-2 text-[13px] text-muted-foreground">
-                    Nesta janela cabem {cabem}
-                    {lados.length > 1 && " de cada lado"}.
-                </p>
+                {falta && (
+                    <p className="px-2 pt-2 text-[13px] text-muted-foreground">As “sem espaço” voltam à tabela quando couberem.</p>
+                )}
             </DropdownMenuContent>
         </DropdownMenu>
     );

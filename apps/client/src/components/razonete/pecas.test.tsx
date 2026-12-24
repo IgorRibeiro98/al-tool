@@ -332,6 +332,12 @@ it("o T é uma tabela para leitor de tela", () => {
     expect(within(linha).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Razão 223", "12/2025", "Livro de Entradas"]);
 });
 
+it("o cabeçalho do T diz quantas colunas cada parte cobre", () => {
+    render(<RazoneteCabecalho esquerda="Contábil" direita="Fiscal" vaos={[3, 1, 4]} aria-rowindex={1} />);
+    expect(screen.getAllByRole("columnheader").map((c) => c.getAttribute("aria-colspan"))).toEqual(["3", "1", "4"]);
+    expect(screen.getByRole("row")).toHaveAttribute("aria-rowindex", "1");
+});
+
 it("o cabeçalho da página traz o título e as ações", () => {
     render(
         <CabecalhoPagina titulo="Conciliações" apoio="A base contábil de 12/2025 ainda não tem par fiscal.">

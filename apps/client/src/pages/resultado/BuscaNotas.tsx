@@ -1,5 +1,5 @@
 import { ChevronDown, Search, X } from "lucide-react";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -26,19 +26,29 @@ type BuscaNotasProps = {
 export function BuscaNotas({ refCampo, busca, aoBuscar, opcoes, onde, aoMudarOnde }: BuscaNotasProps) {
     const [texto, setTexto] = useState(busca);
     const [anterior, setAnterior] = useState(busca);
+    /** O que este campo mandou buscar e o endereço ainda não mostrou. */
+    const [enviada, setEnviada] = useState<string | null>(null);
     if (busca !== anterior) {
         setAnterior(busca);
-        // Se mudou por fora (Voltar, limpar), o campo acompanha. Se foi o que se digitou aqui, fica como está,
-        // para não comer o espaço de quem ainda vai escrever a próxima palavra.
-        if (busca !== texto.trim()) setTexto(busca);
+        setEnviada(null);
+        // Se mudou por fora (Voltar, limpar), o campo acompanha. Se é o que saiu daqui, fica como está: quem digita
+        // já pode ter escrito mais, e copiar o endereço apagaria isso.
+        if (busca !== enviada) setTexto(busca);
     }
 
+    const enviar = useCallback(
+        (novo: string) => {
+            setEnviada(novo);
+            aoBuscar(novo);
+        },
+        [aoBuscar],
+    );
     useEffect(() => {
         const novo = texto.trim();
         if (novo === busca) return;
-        const espera = setTimeout(() => aoBuscar(novo), ESPERA_MS);
+        const espera = setTimeout(() => enviar(novo), ESPERA_MS);
         return () => clearTimeout(espera);
-    }, [texto, busca, aoBuscar]);
+    }, [texto, busca, enviar]);
 
     useEffect(() => {
         const aoTeclar = (e: KeyboardEvent) => {
@@ -70,7 +80,7 @@ export function BuscaNotas({ refCampo, busca, aoBuscar, opcoes, onde, aoMudarOnd
                 value={texto}
                 onChange={(e) => setTexto(e.target.value)}
                 onKeyDown={(e) => {
-                    if (e.key === "Enter" && texto.trim() !== busca) aoBuscar(texto.trim());
+                    if (e.key === "Enter" && texto.trim() !== busca) enviar(texto.trim());
                 }}
                 className="peer h-full min-w-0 flex-1 bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
             />
@@ -80,7 +90,7 @@ export function BuscaNotas({ refCampo, busca, aoBuscar, opcoes, onde, aoMudarOnd
                     aria-label="Limpar busca"
                     onClick={() => {
                         setTexto("");
-                        aoBuscar("");
+                        if (busca) enviar("");
                         refCampo.current?.focus();
                     }}
                     className="flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground -outline-offset-2 hover:bg-muted hover:text-foreground"
@@ -91,7 +101,7 @@ export function BuscaNotas({ refCampo, busca, aoBuscar, opcoes, onde, aoMudarOnd
                 <kbd
                     aria-hidden="true"
                     title="Tecla de atalho"
-                    className="mr-2 shrink-0 rounded border border-linha px-1.5 font-sans text-xs leading-4 text-muted-foreground peer-focus:hidden"
+                    className="mr-2 shrink-0 rounded border border-linha px-1.5 font-sans text-[13px] leading-4 text-muted-foreground peer-focus:hidden"
                 >
                     /
                 </kbd>

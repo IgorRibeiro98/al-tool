@@ -2,30 +2,45 @@ import type { ReactNode } from "react";
 import { MarcaSituacao } from "@/components/razonete/Situacao";
 import { RazoneteCabecalho, RazoneteLinha } from "@/components/razonete/Razonete";
 import { diferenca, inteiro, valor } from "@/lib/formato";
-import { SITUACOES } from "@/lib/situacao";
+import { semLado, SITUACOES } from "@/lib/situacao";
 import { cn } from "@/lib/utils";
-import type { FiltroNotas, Nota, PaginaDeNotas } from "@/services/notasService";
-import { APOIO, CelulaDeTexto, CelulaDeValor, CelulaVazia, Titulo } from "./celulas";
-import type { Lado } from "./filtros";
+import type { Coluna, FiltroNotas, Nota, PaginaDeNotas } from "@/services/notasService";
+import { APOIO, CelulaDeTexto, CelulaDeValor, CelulaVazia, Titulo, type Vazio } from "./celulas";
+import { LADOS, NOMES_DOS_LADOS, type Lado } from "./filtros";
 import { Grade, type GradeProps } from "./Grade";
-import { colunasPedidas, larguraDeNumero, largurasDasColunas, letrasDosNumeros } from "./medidas";
+import {
+    ESPINHA_MINIMA,
+    larguraDeNumero,
+    largurasDasColunas,
+    letrasDaEspinha,
+    letrasDoValor,
+    linhasDoLado,
+    somaDaDiferenca,
+    vaoDoTexto,
+} from "./medidas";
 import { Paginacao } from "./Paginacao";
 
 /** O que as duas tabelas do resultado recebem. */
-export type TabelaProps = Pick<GradeProps, "lista" | "indice" | "aoSelecionar" | "atualizando" | "vazio"> & {
+export type TabelaProps = Pick<GradeProps, "lista" | "indice" | "aoSelecionar" | "atualizando"> & {
     pagina: PaginaDeNotas;
-    /** O pedido que trouxe a página: diz quais colunas as linhas têm. */
+    /** O pedido que trouxe a página. Tudo o que descreve as linhas sai dele, e não do endereço. */
     pedido: FiltroNotas;
+    /** A página para onde já se foi, mesmo que ela não tenha chegado. */
+    atual: number;
+    /** As que cabem inteiras, na ordem da tabela. */
+    colunas: Record<Lado, Coluna[]>;
+    vazio: Vazio;
     aoAndar: (passo: 1 | -1) => void;
 };
 
-const NOME_DO_LADO = { a: "contábil", b: "fiscal" } as const;
 const NOME_DA_SITUACAO = Object.fromEntries(SITUACOES.map((s) => [s.id, s.nome]));
 
 /** O T: uma nota por linha, contábil à esquerda, fiscal à direita e a diferença na espinha. */
 export function TabelaNotas({
     pagina,
     pedido,
+    atual,
+    colunas,
     bases,
     porDiferenca,
     aoOrdenar,
@@ -36,49 +51,36 @@ export function TabelaNotas({
     const { data: notas, somas, total } = pagina;
     // Só há o que ordenar, e o que somar, onde houve comparação.
     const semComparacao = pedido.situacao === "nao" || pedido.situacao === "nav";
-    const somaDaDiferenca = pedido.situacao === "dif" && total > 0 ? diferenca(somas.diferenca) : "";
-
-    const doValor = larguraDeNumero(
-        letrasDosNumeros([valor(somas.a), valor(somas.b), ...notas.flatMap((n) => [valor(n.valorA), valor(n.valorB)])]),
-    );
-    const daEspinha = larguraDeNumero(
-        letrasDosNumeros([somaDaDiferenca, ...notas.map((n) => (n.diferenca === null ? "" : diferenca(n.diferenca)))]),
-    );
+    const doValor = larguraDeNumero(letrasDoValor(pagina));
     // Os dois lados com a mesma largura: a espinha fica no meio, e não muda de lugar com o conteúdo.
-    const colunas = `minmax(0,1fr) max(124px,${daEspinha}) minmax(0,1fr)`;
+    const partes = `minmax(0,1fr) max(${ESPINHA_MINIMA}px,${larguraDeNumero(letrasDaEspinha(pagina, pedido))}) minmax(0,1fr)`;
 
-    const lados = {
-        a: { nome: "a" as const, colunas: colunasPedidas(pagina.colunas.a, pedido.colunasA), linhas: notas.map((n) => n.a) },
-        b: { nome: "b" as const, colunas: colunasPedidas(pagina.colunas.b, pedido.colunasB), linhas: notas.map((n) => n.b) },
-    };
+    const [larguraA, larguraB] = LADOS.map((l) => largurasDasColunas(colunas[l], linhasDoLado(notas, l), [doValor]));
+    const larguras = { a: [...larguraA, doValor].join(" "), b: [doValor, ...larguraB].join(" ") };
+    const vaos = { a: vaoDoTexto(colunas.a), b: vaoDoTexto(colunas.b) };
     /** Um lado de uma linha: o valor fica sempre encostado na espinha. */
-    const montar = (lado: Lado, celulas: ReactNode, celulaDoValor: ReactNode, className?: string) => {
-        const larguras = largurasDasColunas(lados[lado].colunas, lados[lado].linhas, [doValor]);
-        const ordem = lado === "a" ? [...larguras, doValor] : [doValor, ...larguras];
-        return (
-            <div
-                className={cn("grid h-full [&>*]:min-w-0", lado === "a" && "justify-end", className)}
-                style={{ gridTemplateColumns: ordem.join(" ") }}
-            >
-                {lado === "b" && celulaDoValor}
-                {celulas}
-                {lado === "a" && celulaDoValor}
-            </div>
-        );
-    };
-    const largura = (lado: Lado) => ({ gridColumn: `span ${Math.max(1, lados[lado].colunas.length)}` });
+    const montar = (lado: Lado, celulas: ReactNode, celulaDoValor: ReactNode, className?: string) => (
+        <div
+            className={cn("grid h-full [&>*]:min-w-0", className)}
+            style={{ gridTemplateColumns: larguras[lado] }}
+        >
+            {lado === "b" && celulaDoValor}
+            {celulas}
+            {lado === "a" && celulaDoValor}
+        </div>
+    );
+    /** Uma célula só, no lugar das de texto. */
+    const juntas = (lado: Lado) => ({ role: "gridcell", "aria-colspan": vaos[lado], style: { gridColumn: `span ${vaos[lado]}` } });
 
     const titulos = (lado: Lado) =>
         montar(
             lado,
-            lados[lado].colunas.length > 0 ? (
-                lados[lado].colunas.map((c) => (
-                    <Titulo key={c.nome} texto={c.titulo} lado={NOME_DO_LADO[lado]} numero={c.monetaria} />
-                ))
+            colunas[lado].length > 0 ? (
+                colunas[lado].map((c) => <Titulo key={c.nome} texto={c.titulo} lado={lado} numero={c.monetaria} />)
             ) : (
-                <span />
+                <div role="columnheader" />
             ),
-            <Titulo texto={lado === "b" && pagina.sinalInvertido ? "Valor (sinal invertido)" : "Valor"} lado={NOME_DO_LADO[lado]} numero />,
+            <Titulo texto={lado === "b" && pagina.sinalInvertido ? "Valor (sinal invertido)" : "Valor"} lado={lado} numero />,
             "items-end",
         );
 
@@ -89,19 +91,19 @@ export function TabelaNotas({
                 <div className="h-full px-2 py-1">
                     <div
                         role="gridcell"
-                        aria-colspan={lados[lado].colunas.length + 1}
+                        aria-colspan={vaos[lado] + 1}
                         className={cn(
                             "flex h-full items-center justify-center rounded border border-dashed border-linha text-[13px] leading-none",
                             APOIO,
                         )}
                     >
-                        {lado === "a" ? "só existe na fiscal" : "só existe na contábil"}
+                        {semLado(nota.grupo, lado === "a" ? "b" : "a")}
                     </div>
                 </div>
             );
         }
         // Sem nenhuma coluna à vista, ainda é preciso dizer que o valor é uma soma.
-        const mostradas = lados[lado].colunas.length > 0 ? lados[lado].colunas : [undefined];
+        const mostradas = colunas[lado].length > 0 ? colunas[lado] : [undefined];
         return montar(
             lado,
             mostradas.map((c, i) => (
@@ -122,28 +124,34 @@ export function TabelaNotas({
             {...grade}
             rotulo="Notas"
             quantas={notas.length}
+            total={total}
+            antes={(pagina.page - 1) * pagina.pageSize}
+            titulos={2}
             cabecalho={
                 <>
                     <RazoneteCabecalho
-                        colunas={colunas}
+                        aria-rowindex={1}
+                        colunas={partes}
+                        vaos={[vaos.a + 1, 1, vaos.b + 1]}
                         className="[&>*]:px-2"
-                        esquerda={<NomeDoLado nome="Contábil" bases={bases.a} />}
+                        esquerda={<NomeDoLado nome={NOMES_DOS_LADOS.a} bases={bases.a} />}
                         direita={
                             <div className="text-right">
-                                <NomeDoLado nome="Fiscal" bases={bases.b} />
+                                <NomeDoLado nome={NOMES_DOS_LADOS.b} bases={bases.b} />
                             </div>
                         }
                     />
                     <RazoneteLinha
                         dividida
-                        colunas={colunas}
+                        aria-rowindex={2}
+                        colunas={partes}
                         className="min-h-7"
                         esquerda={titulos("a")}
                         centro={
                             <div
                                 role="columnheader"
                                 aria-label="Diferença"
-                                aria-sort={!semComparacao && porDiferenca ? "descending" : undefined}
+                                aria-sort={!semComparacao && pedido.ordem === "diferenca" ? "descending" : undefined}
                                 className="flex h-full items-end justify-center px-1 text-[13px] leading-5"
                             >
                                 {semComparacao ? (
@@ -164,7 +172,7 @@ export function TabelaNotas({
                         key={nota.id}
                         {...selecao}
                         dividida
-                        colunas={colunas}
+                        colunas={partes}
                         esquerda={ladoDaNota(nota, "a")}
                         centro={<Espinha nota={nota} />}
                         direita={ladoDaNota(nota, "b")}
@@ -174,42 +182,44 @@ export function TabelaNotas({
             vazio={
                 <RazoneteLinha
                     dividida
-                    colunas={colunas}
+                    aria-rowindex={3}
+                    colunas={partes}
                     className="[&>*]:shadow-none"
-                    esquerda={<CelulaVazia>{vazio}</CelulaVazia>}
+                    esquerda={<CelulaVazia {...vazio} colunas={vaos.a + vaos.b + 3} />}
                 />
             }
             fundo={
-                <div aria-hidden="true" className="grid flex-1" style={{ gridTemplateColumns: colunas }}>
+                <div aria-hidden="true" className="grid flex-1" style={{ gridTemplateColumns: partes }}>
                     <div className="col-start-2 border-x-2 border-foreground" />
                 </div>
             }
-            rodape={
+            rodape={(linha) => (
                 <RazoneteLinha
+                    {...linha}
                     dividida
-                    colunas={colunas}
+                    colunas={partes}
                     className="border-t border-foreground [&>*]:shadow-none"
                     esquerda={montar(
                         "a",
-                        <div role="gridcell" style={largura("a")}>
-                            <Paginacao pagina={pagina} aoAndar={aoAndar} />
+                        <div {...juntas("a")}>
+                            <Paginacao pagina={pagina} atual={atual} vazio={vazio.texto} aoAndar={aoAndar} />
                         </div>,
                         <CelulaDeValor>{total > 0 && valor(somas.a)}</CelulaDeValor>,
                     )}
                     centro={
                         <div role="gridcell" className="whitespace-nowrap px-2 py-1.5 text-center font-semibold leading-5">
-                            {somaDaDiferenca}
+                            {somaDaDiferenca(pagina, pedido)}
                         </div>
                     }
                     direita={montar(
                         "b",
-                        <div role="gridcell" className="truncate px-2 py-1.5 leading-5 text-muted-foreground" style={largura("b")}>
+                        <div {...juntas("b")} className="truncate px-2 py-1.5 leading-5 text-muted-foreground">
                             {total > 0 && (total === 1 ? "soma de 1 nota" : `soma das ${inteiro(total)} notas`)}
                         </div>,
                         <CelulaDeValor>{total > 0 && valor(somas.b)}</CelulaDeValor>,
                     )}
                 />
-            }
+            )}
         />
     );
 }

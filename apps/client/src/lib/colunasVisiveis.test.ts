@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from "vitest";
-import { colunasVisiveis, completarPadrao, gravarEscolha, lerEscolha, quantasCabem } from "./colunasVisiveis";
+import { colunasVisiveis, completarPadrao, gravarEscolha, lerEscolha, quantasCabem, trocarColuna } from "./colunasVisiveis";
 
 const coluna = (nome: string, padrao = false) => ({ nome, titulo: nome, monetaria: false, padrao });
 const TODAS = [coluna("nota", true), coluna("data", true), coluna("fornecedor"), coluna("documento"), coluna("cfop")];
@@ -18,6 +18,23 @@ it("a escolha ganha das de saída e fica na ordem da lista", () => {
 it("corta no que cabe, com ou sem escolha", () => {
     expect(nomes(TODAS, null, 1)).toEqual(["nota"]);
     expect(nomes(TODAS, ["nota", "data", "fornecedor", "documento"], 3)).toEqual(["nota", "data", "fornecedor"]);
+});
+
+it("quando não cabem todas, saem as últimas escolhidas, e não as últimas da base", () => {
+    expect(nomes(TODAS, ["cfop", "documento", "nota", "data"], 3)).toEqual(["nota", "documento", "cfop"]);
+    expect(nomes(TODAS, ["cfop", "nota"], 1)).toEqual(["cfop"]);
+});
+
+it.each([
+    ["marcar põe no fim", ["nota", "cfop"], "data", ["nota", "cfop", "data"]],
+    ["desmarcar tira só ela", ["nota", "cfop", "data"], "cfop", ["nota", "data"]],
+    ["sem escolha, parte das de saída", null, "cfop", ["nota", "data", "cfop"]],
+    ["desmarcar a última deixa nenhuma", ["nota"], "nota", []],
+    ["as de outra base continuam guardadas", ["de_outra", "nota"], "cfop", ["de_outra", "nota", "cfop"]],
+    ["com só as de outra base, parte das de saída", ["de_outra"], "data", ["de_outra", "nota"]],
+    ["sem nenhuma desta base, as de outra não trazem as de saída de volta", ["de_outra", "nota"], "nota", []],
+] as const)("%s", (_, escolhidas, nome, depois) => {
+    expect(trocarColuna(TODAS, escolhidas && [...escolhidas], nome)).toEqual(depois);
 });
 
 it("ignora coluna que a base não tem; se não sobra nenhuma, valem as de saída", () => {

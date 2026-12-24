@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -121,15 +121,31 @@ beforeEach(() => {
     vi.mocked(getConciliacao).mockImplementation(async () => ({ data: { job: servidor.job, metrics: null } }) as never);
     vi.mocked(fetchNotas).mockImplementation(async (_, f) => responder(f));
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+    vi.useRealTimers();
+    window.innerWidth = 1024;
+});
+
+/** As próximas respostas de `/notas` só chegam depois de chamar o que isto devolve. */
+function segurar() {
+    let soltar: () => void;
+    const espera = new Promise<void>((ok) => (soltar = ok));
+    vi.mocked(fetchNotas).mockImplementation(async (_, f) => {
+        await espera;
+        return responder(f);
+    });
+    return () => act(async () => soltar());
+}
 
 let endereco = "";
 let voltar: () => void;
+let avancar: () => void;
 function Endereco() {
     const { pathname, search } = useLocation();
     const navegar = useNavigate();
     endereco = pathname + search;
     voltar = () => navegar(-1);
+    avancar = () => navegar(1);
     return null;
 }
 
@@ -158,6 +174,8 @@ const filtro = (nome: RegExp | string) => screen.getByRole("button", { name: nom
 const busca = () => screen.getByRole("searchbox", { name: "Buscar nota" });
 const ultimoPedido = () => vi.mocked(fetchNotas).mock.lastCall![1];
 const rodape = () => within(screen.getByRole("grid")).getAllByRole("row").at(-1)!;
+/** O que está marcado como do pedido anterior. */
+const antigos = () => [...document.querySelectorAll("[data-antigo]")];
 
 // ---------------------------------------------------------------- abrir
 
@@ -227,9 +245,21 @@ it("endereço com valores que não existem abre como se não os tivesse", async 
 
 it("página que não existe mais leva à última", async () => {
     servidor.notas = varias(120, 1, {});
+    vi.mocked(fetchNotas).mockImplementation(async (_, f) => {
+        await new Promise((ok) => setTimeout(ok, 30));
+        return responder(f);
+    });
     abrir("/conciliacoes/3?s=conc&p=9");
+    const vistos = new Set<string>();
+    const observador = new MutationObserver(() => {
+        const texto = document.body.textContent!;
+        for (const falso of ["Nenhuma nota", "401 a 120"]) if (texto.includes(falso)) vistos.add(falso);
+    });
+    observador.observe(document.body, { childList: true, subtree: true, characterData: true });
     await waitFor(() => expect(endereco).toBe("/conciliacoes/3?s=conc&p=3"));
     await waitFor(() => expect(linhas()).toHaveLength(20));
+    observador.disconnect();
+    expect([...vistos]).toEqual([]);
 });
 
 // ---------------------------------------------------------------- linhas
@@ -248,14 +278,20 @@ it("o lado que não existe diz onde a nota está; valor ilegível não é lado q
         nota(1, { situacao: "nao", linhasA: 0 }),
         nota(2, { situacao: "nao", linhasB: 0 }),
         nota(3, { situacao: "nav", grupo: "Valor ilegível", linhasB: 0, valorA: null }),
+        nota(4, { situacao: "conc", grupo: "Conciliado_Estorno", linhasB: 0 }),
+        nota(5, { situacao: "nav", linhasA: 0 }),
     ];
     abrir("/conciliacoes/3?s=todas");
     await tabela();
-    const [soFiscal, soContabil, ilegivel] = linhas();
+    const [soFiscal, soContabil, ilegivel, estornada, cancelada] = linhas();
     expect(within(soFiscal).getByText("só existe na fiscal")).toBeInTheDocument();
     expect(within(soContabil).getByText("só existe na contábil")).toBeInTheDocument();
     expect(within(ilegivel).getByText("N3")).toBeInTheDocument();
-    expect(within(ilegivel).queryByText("só existe na fiscal")).not.toBeInTheDocument();
+    // Quem ficou fora da comparação pode existir do outro lado: a tela diz por que ficou, e não que é só dali.
+    expect(within(ilegivel).getByText("valor ilegível")).toBeInTheDocument();
+    expect(within(estornada).getByText("estornada")).toBeInTheDocument();
+    expect(within(cancelada).getByText("cancelada")).toBeInTheDocument();
+    expect(screen.getAllByText(/^só existe/)).toHaveLength(2);
 });
 
 it("a espinha tem número só onde houve comparação", async () => {
@@ -292,6 +328,34 @@ it("os títulos dizem o lado, e o sinal invertido aparece no valor fiscal", asyn
     expect(screen.getByText("Valor (sinal invertido)")).toBeInTheDocument();
 });
 
+it("o leitor de tela sabe a coluna de cada célula e o lugar da nota na lista", async () => {
+    servidor.notas = [...varias(143, 1, { situacao: "dif", valorA: 105, diferenca: 5 })];
+    localStorage.setItem("colunas:7", JSON.stringify({ a: ["nota", "data"], b: ["nf"] }));
+    abrir("/conciliacoes/3?p=2");
+    const grade = await tabela();
+    const vaos = (linha: Element) =>
+        [...linha.querySelectorAll("[role=columnheader], [role=gridcell]")].map((c) => Number(c.getAttribute("aria-colspan") ?? 1));
+    const todas = within(grade).getAllByRole("row");
+    expect(vaos(todas[0])).toEqual([3, 1, 2]);
+    for (const linha of todas) expect(vaos(linha).reduce((a, b) => a + b)).toBe(6);
+    expect(grade).toHaveAttribute("aria-rowcount", "146"); // dois cabeçalhos, 143 notas e o rodapé
+    const indices = todas.map((l) => Number(l.getAttribute("aria-rowindex")));
+    expect(indices.slice(0, 3)).toEqual([1, 2, 53]);
+    expect(indices.at(-2)).toBe(102);
+    expect(indices.at(-1)).toBe(146);
+});
+
+it("sem nenhuma coluna marcada, toda linha continua com as mesmas colunas", async () => {
+    servidor.notas = [nota(1, { situacao: "nao", linhasB: 0 }), nota(2, { situacao: "nao", linhasA: 0 })];
+    localStorage.setItem("colunas:7", JSON.stringify({ a: [], b: [] }));
+    abrir();
+    const grade = await tabela();
+    for (const linha of within(grade).getAllByRole("row")) {
+        const celulas = [...linha.querySelectorAll("[role=columnheader], [role=gridcell]")];
+        expect(celulas.reduce((n, c) => n + Number(c.getAttribute("aria-colspan") ?? 1), 0)).toBe(5);
+    }
+});
+
 it("o rodapé soma todas as notas do filtro, e a diferença só em Com diferença", async () => {
     servidor.notas = [...varias(143, 1, { situacao: "dif", valorA: 105, diferenca: 5 }), nota(200)];
     const usuario = abrir();
@@ -317,6 +381,86 @@ it("as páginas andam sem perder o foco, e param na última", async () => {
     expect(proxima).toHaveAttribute("aria-disabled", "true");
     await usuario.click(proxima);
     expect(endereco).toBe("/conciliacoes/3?p=2");
+});
+
+it("cliques rápidos em Próxima contam na mesma lista, e não na que ainda não chegou", async () => {
+    servidor.notas = [...varias(170, 1, {}), nota(300, { situacao: "nav", linhasA: 0 })];
+    const usuario = abrir("/conciliacoes/3?s=conc");
+    await tabela();
+    const proxima = () => screen.getByRole("button", { name: "Próxima página" });
+    let soltar = segurar();
+    await usuario.click(proxima());
+    await usuario.click(proxima());
+    expect(endereco).toBe("/conciliacoes/3?s=conc&p=3");
+    await soltar();
+    await waitFor(() => expect(rodape()).toHaveTextContent("101 a 150 de 170"));
+
+    soltar = segurar();
+    await usuario.click(filtro("Não avaliado 1"));
+    await usuario.click(proxima());
+    expect(endereco).toBe("/conciliacoes/3?s=nav");
+    await soltar();
+    await waitFor(() => expect(rodape()).toHaveTextContent("1 a 1 de 1"));
+    expect(proxima()).toHaveFocus();
+});
+
+// ---------------------------------------------------------------- enquanto a resposta não chega
+
+it("ao trocar de filtro, linhas e somas ficam marcadas como antigas até as novas chegarem", async () => {
+    servidor.notas = [...varias(2, 1, { situacao: "dif", valorA: 105, diferenca: 5 }), nota(9)];
+    const usuario = abrir();
+    const grade = await tabela();
+    expect(antigos()).toEqual([]);
+    const soltar = segurar();
+    await usuario.click(filtro("Conciliado 1"));
+    expect(filtro("Conciliado 1")).toHaveAttribute("aria-pressed", "true"); // o clique responde na hora
+    expect(grade).toHaveAttribute("aria-busy", "true");
+    expect(antigos().some((e) => e.contains(linhas()[0]))).toBe(true);
+    expect(antigos().some((e) => e.contains(rodape()))).toBe(true);
+    expect(rodape()).toHaveTextContent("+10,00");
+    await soltar();
+    await waitFor(() => expect(linhas()).toHaveLength(1));
+    expect(antigos()).toEqual([]);
+    expect(grade).not.toHaveAttribute("aria-busy");
+});
+
+it("a coluna só se diz ordenada quando as linhas já estão na ordem", async () => {
+    servidor.notas = [nota(1, { situacao: "dif", diferenca: 5 }), nota(2, { situacao: "dif", diferenca: -90 })];
+    const usuario = abrir();
+    await tabela();
+    const soltar = segurar();
+    await usuario.click(screen.getByRole("button", { name: "Diferença" }));
+    const cabecalho = screen.getByRole("columnheader", { name: "Diferença" });
+    expect(cabecalho).not.toHaveAttribute("aria-sort");
+    await soltar();
+    await waitFor(() => expect(cabecalho).toHaveAttribute("aria-sort", "descending"));
+    expect(linhas()[0]).toHaveTextContent("N2");
+});
+
+it("ao trocar de base, o nome dela só muda junto com as linhas", async () => {
+    servidor.job = conciliacao({ etapas: ["estorno", "cancelamento"], config_conciliacao_id: null });
+    servidor.notas = [isolada(1, "Conciliado_Estorno"), isolada(2, "NF Cancelada", "b")];
+    const usuario = abrir();
+    await tabela();
+    const soltar = segurar();
+    await usuario.click(filtro("Fiscal"));
+    expect(filtro("Fiscal")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Razão 223, 10/2025")).toBeInTheDocument();
+    expect(screen.queryByText("Livro de Entradas, 10/2025")).not.toBeInTheDocument();
+    await soltar();
+    expect(await screen.findByText("Livro de Entradas, 10/2025")).toBeInTheDocument();
+});
+
+it("durante uma busca, as contagens também são da busca anterior e ficam marcadas", async () => {
+    servidor.notas = varias(3, 1, { situacao: "dif", diferenca: 5 });
+    const usuario = abrir();
+    await tabela();
+    const soltar = segurar();
+    await usuario.type(busca(), "N1");
+    await waitFor(() => expect(antigos().some((e) => filtro("Com diferença 3").contains(e))).toBe(true));
+    await soltar();
+    await waitFor(() => expect(filtro("Com diferença 1")).toBeInTheDocument());
+    expect(antigos()).toEqual([]);
 });
 
 it("trocar de filtro volta à página 1, e Voltar desfaz", async () => {
@@ -385,6 +529,7 @@ it("clicar numa linha a seleciona, e as setas seguem dali; outro filtro volta à
     await tabela();
     await usuario.click(linhas()[2]);
     expect(selecionada()).toBe(2);
+    expect(screen.getByRole("grid")).toHaveFocus();
     await usuario.keyboard("{ArrowUp}");
     expect(selecionada()).toBe(1);
     await usuario.click(filtro("Conciliado 3"));
@@ -450,11 +595,45 @@ it("a busca espera 300 ms, vai à página 1, mantém o foco e muda as contagens"
     expect(fetchNotas).toHaveBeenCalledTimes(antes + 1); // nem vira uma busca nova
 });
 
+it("a tecla que chega junto com o envio da busca não se perde", async () => {
+    servidor.notas = varias(3, 1, { situacao: "dif", diferenca: 5 });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    abrir();
+    await tabela();
+    fireEvent.change(busca(), { target: { value: "20" } });
+    act(() => {
+        vi.advanceTimersByTime(300); // envia "20"
+        fireEvent.change(busca(), { target: { value: "207" } }); // antes de o endereço novo chegar à tela
+    });
+    expect(busca()).toHaveValue("207");
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    expect(busca()).toHaveValue("207");
+    expect(endereco).toBe("/conciliacoes/3?q=207");
+});
+
+it("Voltar e Avançar levam o campo de busca junto", async () => {
+    servidor.notas = varias(30, 1, { situacao: "dif", diferenca: 5 });
+    const usuario = abrir();
+    await tabela();
+    await usuario.type(busca(), "N2");
+    await waitFor(() => expect(endereco).toBe("/conciliacoes/3?q=N2"));
+    await usuario.click(await screen.findByRole("button", { name: /^Todas/ }));
+    await usuario.type(busca(), "0");
+    await waitFor(() => expect(endereco).toBe("/conciliacoes/3?q=N20&s=todas"));
+    act(() => voltar());
+    expect(busca()).toHaveValue("N2");
+    act(() => avancar());
+    expect(busca()).toHaveValue("N20");
+});
+
 it("busca sem resultado diz isso em uma linha e deixa limpar", async () => {
     servidor.notas = varias(3, 1, { situacao: "dif", diferenca: 5 });
     const usuario = abrir("/conciliacoes/3?q=zzz");
     const grade = await tabela();
-    expect(within(grade).getByText("Nenhuma nota com “zzz” em Com diferença.")).toBeInTheDocument();
+    const aviso = "Nenhuma nota com “zzz” em Com diferença.";
+    expect(within(grade).getAllByRole("gridcell")[0]).toHaveTextContent(aviso);
+    // A região que avisa o leitor de tela já estava na página: é o texto dela que muda.
+    expect(rodape().querySelector("[aria-live]")).toHaveTextContent(aviso);
     expect(busca()).toHaveValue("zzz");
     await usuario.click(within(grade).getByRole("button", { name: "Limpar busca" }));
     await waitFor(() => expect(linhas()).toHaveLength(3));
@@ -466,7 +645,7 @@ it("busca sem resultado diz isso em uma linha e deixa limpar", async () => {
 it("filtro sem notas diz isso sem falar em busca", async () => {
     abrir("/conciliacoes/3?s=nav");
     const grade = await tabela();
-    expect(within(grade).getByText("Nenhuma nota em Não avaliado.")).toBeInTheDocument();
+    expect(within(grade).getAllByRole("gridcell")[0]).toHaveTextContent("Nenhuma nota em Não avaliado.");
     expect(screen.queryByRole("button", { name: "Limpar busca" })).not.toBeInTheDocument();
 });
 
@@ -505,10 +684,54 @@ it("o menu Colunas muda a tabela, fica aberto e guarda a escolha da regra", asyn
     await waitFor(() => expect(screen.getByText("Papelaria Central")).toBeInTheDocument());
     expect(JSON.parse(localStorage.getItem("colunas:7")!)).toEqual({ a: ["nota", "fornecedor"], b: ["nf"] });
 
-    await usuario.click(within(contabil).getByRole("menuitemcheckbox", { name: "Data" }));
-    // Em 1024px cabem três: a quarta só entra no lugar de outra.
-    expect(within(contabil).getByRole("menuitemcheckbox", { name: "Documento" })).toHaveAttribute("aria-disabled", "true");
-    expect(within(contabil).getByRole("menuitemcheckbox", { name: "Nota" })).not.toHaveAttribute("aria-disabled");
+    // Em 1024px cabem três: a quarta fica marcada, e o menu diz que ela está sem espaço.
+    const item = (nome: string) => within(contabil).getByRole("menuitemcheckbox", { name: nome });
+    await usuario.click(item("Data"));
+    expect(within(menu).queryByText(/sem espaço/)).not.toBeInTheDocument();
+    await usuario.click(item("Documento"));
+    expect(item("Documento sem espaço")).toBeChecked();
+    expect(within(menu).getByText("As “sem espaço” voltam à tabela quando couberem.")).toBeInTheDocument();
+    expect(screen.queryByText("D1")).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem("colunas:7")!).a).toEqual(["nota", "fornecedor", "data", "doc"]);
+
+    // Abrir lugar traz a que esperava.
+    await usuario.click(item("Fornecedor"));
+    expect(await screen.findByText("D1")).toBeInTheDocument();
+    expect(item("Documento")).toBeChecked();
+});
+
+it("em janela menor, desmarcar uma coluna não apaga as que não cabem", async () => {
+    localStorage.setItem("colunas:7", JSON.stringify({ a: ["nota", "data", "doc", "fornecedor", "valor"], b: ["nf"] }));
+    const usuario = abrir();
+    await tabela();
+    expect(ultimoPedido().colunasA).toEqual(["nota", "data", "doc"]);
+    await usuario.click(screen.getByRole("button", { name: "Colunas" }));
+    await usuario.click(await screen.findByRole("menuitemcheckbox", { name: "Data" }));
+    expect(JSON.parse(localStorage.getItem("colunas:7")!)).toEqual({ a: ["nota", "doc", "fornecedor", "valor"], b: ["nf"] });
+});
+
+it("coluna de valor que não cabe inteira sai da tabela, continua marcada e volta quando há espaço", async () => {
+    const [NOTA] = COLUNAS.a;
+    servidor.colunas = { ...COLUNAS, a: [NOTA, ...["Valor", "ABS", "Inverter"].map((t) => coluna(t.toLowerCase(), t, false, true))] };
+    const milhoes = { nota: "N1", valor: 35557630, abs: 35557630, inverter: -35557630 };
+    servidor.notas = [nota(1, { situacao: "dif", valorA: 35557630, valorB: 35557630, a: milhoes })];
+    localStorage.setItem("colunas:7", JSON.stringify({ a: ["valor", "abs", "inverter"], b: [] }));
+    const usuario = abrir();
+    await tabela();
+    const titulos = () =>
+        screen
+            .getAllByRole("columnheader", { hidden: true })
+            .map((c) => c.getAttribute("aria-label"))
+            .filter((t) => t?.endsWith("contábil"));
+    expect(titulos()).toEqual(["Valor, contábil", "ABS, contábil", "Valor, contábil"]);
+    await usuario.click(screen.getByRole("button", { name: "Colunas" }));
+    expect(await screen.findByRole("menuitemcheckbox", { name: "Inverter sem espaço" })).toBeChecked();
+
+    window.innerWidth = 1920;
+    act(() => void window.dispatchEvent(new Event("resize")));
+    expect(titulos()).toEqual(["Valor, contábil", "ABS, contábil", "Inverter, contábil", "Valor, contábil"]);
+    expect(screen.queryByText(/sem espaço/)).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem("colunas:7")!).a).toEqual(["valor", "abs", "inverter"]);
 });
 
 it("coluna guardada que a base não tem não é pedida", async () => {
@@ -576,10 +799,31 @@ it("se uma busca falhar, os filtros e o campo continuam, e dá para tentar de no
     expect(await screen.findByRole("alert")).toHaveTextContent("sem memória");
     expect(busca()).toHaveValue("N1");
     expect(busca()).toHaveFocus();
-    expect(filtro("Com diferença 3")).toBeInTheDocument();
+    // As contagens de antes são de outra busca: sem a resposta, não há número nem proporção a mostrar.
+    expect(within(screen.getByRole("group", { name: "Situação" })).getAllByRole("button").map((b) => b.textContent!.trim())).toEqual([
+        "Com diferença",
+        "Não encontrado",
+        "Não avaliado",
+        "Conciliado",
+        "Todas",
+    ]);
+    expect(screen.queryByRole("img", { name: /com diferença/ })).not.toBeInTheDocument();
     await usuario.click(screen.getByRole("button", { name: "Tentar de novo" }));
     await tabela();
-    expect(linhas()).toHaveLength(1);
+    await waitFor(() => expect(linhas()).toHaveLength(1));
+    expect(filtro("Com diferença 1")).toBeInTheDocument();
+    expect(document.body).not.toHaveFocus();
+});
+
+it("se uma página falhar sem busca, as contagens continuam certas e o foco vai para Tentar de novo", async () => {
+    servidor.notas = varias(70, 1, { situacao: "dif", diferenca: 5 });
+    const usuario = abrir();
+    await tabela();
+    vi.mocked(fetchNotas).mockRejectedValueOnce({ response: { status: 500, data: { error: "sem memória" } } });
+    await usuario.click(screen.getByRole("button", { name: "Próxima página" }));
+    await screen.findByRole("alert");
+    expect(filtro("Com diferença 70")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Tentar de novo" })).toHaveFocus();
 });
 
 it.each([
@@ -665,6 +909,9 @@ it("rodada só de estorno usa a tabela simples, com os grupos que existem", asyn
     expect(screen.queryByRole("columnheader", { name: "Diferença" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Fiscal" })).not.toBeInTheDocument();
     expect(rodape()).toHaveTextContent("soma das 2 linhas");
+    const grade = screen.getByRole("grid");
+    expect(grade).toHaveAttribute("aria-rowcount", "4");
+    expect(within(grade).getAllByRole("row").map((l) => l.getAttribute("aria-rowindex"))).toEqual(["1", "2", "3", "4"]);
 
     await usuario.click(filtro("Sem marca 1"));
     await waitFor(() => expect(linhas()).toHaveLength(1));

@@ -1,19 +1,26 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import type { Coluna } from "@/services/notasService";
+import { NOMES_DOS_LADOS, type Lado } from "./filtros";
 import { textoDe } from "./medidas";
 
 /** Texto cinza dentro de uma linha: sobre o fundo dela marcada, ou sob o mouse, ele ficaria abaixo de 4,5:1. */
 export const APOIO = "text-muted-foreground group-hover/linha:text-foreground group-aria-selected/linha:text-foreground";
 
+/**
+ * Com `data-antigo`, o que está na tela ainda é do pedido anterior. A transição só amacia a entrada da marca: o que
+ * chega já chega inteiro. Quem pede menos movimento vê a mesma marca, sem a transição (`index.css`).
+ */
+export const PODE_SER_ANTIGO = "data-[antigo]:opacity-60 data-[antigo]:transition-opacity data-[antigo]:duration-[120ms]";
+
 /** Título de coluna. `lado` só é lido em voz alta: na tela, quem diz o lado é a posição. */
-export function Titulo({ texto, lado, numero = false }: { texto: string; lado: string; numero?: boolean }) {
+export function Titulo({ texto, lado, numero = false }: { texto: string; lado: Lado; numero?: boolean }) {
     return (
         <div
             role="columnheader"
-            aria-label={`${texto}, ${lado}`}
+            aria-label={`${texto}, ${NOMES_DOS_LADOS[lado].toLowerCase()}`}
             title={texto}
-            className={cn("px-2 py-1 text-[13px] leading-5 text-muted-foreground", numero ? "text-right" : "truncate")}
+            className={cn("px-2 py-1 text-[13px] leading-5 text-muted-foreground", numero ? "text-right [overflow-wrap:anywhere]" : "truncate")}
         >
             {texto}
         </div>
@@ -37,10 +44,22 @@ export function CelulaDeTexto({ coluna, valor, mais = 0 }: { coluna?: Coluna; va
     );
 }
 
-export function CelulaVazia({ children }: { children: ReactNode }) {
+/** No lugar das linhas. Sem `aoLimpar`, não há busca a limpar. */
+export type Vazio = { texto: string; aoLimpar?: () => void };
+
+export function CelulaVazia({ texto, aoLimpar, colunas }: Vazio & { colunas: number }) {
     return (
-        <div role="gridcell" className="flex flex-wrap items-center gap-x-3 px-2 py-5 leading-5">
-            {children}
+        <div role="gridcell" aria-colspan={colunas} className="flex flex-wrap items-center gap-x-3 px-2 py-5 leading-5">
+            <span>{texto}</span>
+            {aoLimpar && (
+                <button
+                    type="button"
+                    onClick={aoLimpar}
+                    className="min-h-7 rounded font-semibold underline decoration-linha underline-offset-4 hover:decoration-foreground"
+                >
+                    Limpar busca
+                </button>
+            )}
         </div>
     );
 }

@@ -4,28 +4,39 @@ import { NaBarra } from "@/components/BarraSuperior";
 import { CarregandoPagina } from "@/components/Layout";
 import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
 import { mensagemDoErro, naoExiste, podeExistir, useNotas, useRodada } from "@/hooks/useNotas";
-import { colunasVisiveis, completarPadrao, gravarEscolha, lerEscolha, quantasCabem, type EscolhaDeColunas } from "@/lib/colunasVisiveis";
+import {
+    colunasMarcadas,
+    completarPadrao,
+    gravarEscolha,
+    lerEscolha,
+    quantasCabem,
+    trocarColuna,
+    type EscolhaDeColunas,
+} from "@/lib/colunasVisiveis";
 import { shouldPollJob } from "@/lib/conciliacaoStatus";
 import { usaBaseContabil, usaBaseFiscal } from "@/lib/etapas";
 import { data } from "@/lib/formato";
 import { cn } from "@/lib/utils";
 import type { FiltroNotas, PaginaDeNotas } from "@/services/notasService";
 import { BuscaNotas } from "./BuscaNotas";
-import { escolherFiltro, filtrosDaComparacao, filtrosDosGrupos, type Lado } from "./filtros";
+import { escolherFiltro, filtrosDaComparacao, filtrosDosGrupos, LADOS, NOMES_DOS_LADOS, type Lado } from "./filtros";
 import { FiltrosSituacao } from "./FiltrosSituacao";
+import { colunasNaTela } from "./medidas";
 import { MenuColunas } from "./MenuColunas";
 import { Falha, NaoAbriu, NaoExiste, NaoRodou, Rodando } from "./SemResultado";
 import { NomeDoLado, TabelaNotas } from "./TabelaNotas";
 import { TabelaSimples } from "./TabelaSimples";
 import { useEndereco } from "./useEndereco";
 
-const LADOS: Lado[] = ["a", "b"];
-const NOMES = { a: "Contábil", b: "Fiscal" } as const;
-
 function assinarLargura(avisar: () => void) {
     window.addEventListener("resize", avisar);
     return () => window.removeEventListener("resize", avisar);
 }
+
+/** O que faz de duas páginas a mesma lista: filtro, lado, busca e ordem. */
+const listaDe = (pedido?: FiltroNotas) =>
+    JSON.stringify({ ...pedido, page: undefined, colunasA: undefined, colunasB: undefined });
+const buscaDe = (pedido?: FiltroNotas) => JSON.stringify([pedido?.search, pedido?.searchColumn]);
 
 /** "Razão 223, 10/2025 e 11/2025"; bases de nomes diferentes: "2 bases juntas", com os nomes no `title`. */
 function BasesDoLado({ bases = [] }: { bases?: BaseDoJob[] }) {
@@ -62,15 +73,19 @@ function Conciliacao({ id }: { id: number }) {
     const regraId = job?.config_conciliacao_id ?? null;
     const [mudanca, setMudanca] = useState<EscolhaDeColunas | null>(null);
     const escolha = useMemo(() => mudanca ?? lerEscolha(regraId), [mudanca, regraId]);
-    const porLado = useSyncExternalStore(assinarLargura, () => quantasCabem(window.innerWidth));
-    const cabem = comparou ? porLado : porLado * 2;
+    const largura = useSyncExternalStore(assinarLargura, () => window.innerWidth);
+    const cabem = quantasCabem(largura) * (comparou ? 1 : 2);
     // Sem comparação, as de saída são só as que a etapa usou, e o indicador de cancelada não diz qual é a nota.
     const colunasDe = (inicio: PaginaDeNotas, l: Lado) => (comparou ? inicio.colunas[l] : completarPadrao(inicio.colunas[l], 4));
-    const visiveisEm = (inicio: PaginaDeNotas, l: Lado) =>
-        comparou || l === lado ? colunasVisiveis(colunasDe(inicio, l), escolha?.[l] ?? null, cabem).map((c) => c.nome) : [];
+    const marcadasEm = (inicio: PaginaDeNotas, l: Lado) => colunasMarcadas(colunasDe(inicio, l), escolha?.[l] ?? null);
+    /** Na ordem da escolha: é ela que diz quem sai quando não cabem todas. */
+    const pedidasEm = (inicio: PaginaDeNotas, l: Lado) => (comparou || l === lado ? marcadasEm(inicio, l).slice(0, cabem) : []);
 
-    const filtrosDe = (inicio: PaginaDeNotas, resumo = inicio.resumo) =>
-        comparou ? filtrosDaComparacao(resumo.situacao) : filtrosDosGrupos(inicio.resumo.grupo[lado], resumo.grupo[lado], lado);
+    const filtrosDe = (inicio: PaginaDeNotas, l: Lado, resumo: PaginaDeNotas["resumo"] | null) =>
+        comparou
+            ? filtrosDaComparacao(resumo && resumo.situacao)
+            : filtrosDosGrupos(inicio.resumo.grupo[l], resumo && resumo.grupo[l], l);
+    const filtroDe = (inicio: PaginaDeNotas) => escolherFiltro(filtrosDe(inicio, lado, inicio.resumo), endereco.filtro);
     const ondeBuscar = (opcoes: PaginaDeNotas["searchColumns"]) => (opcoes.find((o) => o.id === endereco.onde) ?? opcoes[0])?.id;
 
     const notas = useNotas(
@@ -78,11 +93,11 @@ function Conciliacao({ id }: { id: number }) {
         job?.status === "DONE",
         (inicio): FiltroNotas => ({
             page: endereco.pagina,
-            ...escolherFiltro(filtrosDe(inicio), endereco.filtro).pedido,
+            ...filtroDe(inicio).pedido,
             ...(endereco.busca && { search: endereco.busca, searchColumn: ondeBuscar(inicio.searchColumns) }),
             ...(comparou && endereco.porDiferenca && { ordem: "diferenca" }),
-            colunasA: visiveisEm(inicio, "a"),
-            colunasB: visiveisEm(inicio, "b"),
+            colunasA: pedidasEm(inicio, "a"),
+            colunasB: pedidasEm(inicio, "b"),
         }),
     );
 
@@ -93,11 +108,10 @@ function Conciliacao({ id }: { id: number }) {
         if (rodando) setAcompanhou(true);
     }, [rodando]);
 
-    // Página que não existe (endereço antigo): vai para a última.
-    const ultima = notas.dados?.pagina.totalPages ?? 0;
-    const passouDoFim = !notas.atualizando && ultima > 0 && endereco.pagina > ultima;
+    // Página além do fim (endereço antigo): chegou a última, e o endereço acompanha.
+    const chegou = notas.atualizando ? undefined : notas.dados?.pedido.page;
     useEffect(() => {
-        if (passouDoFim) mudar({ p: String(ultima) }, true);
+        if (chegou && chegou !== endereco.pagina) mudar({ p: chegou === 1 ? null : String(chegou) }, true);
     });
 
     /** A nota marcada vale para a lista em que foi marcada; em outro filtro, busca ou página, é a primeira. */
@@ -120,18 +134,28 @@ function Conciliacao({ id }: { id: number }) {
     if (job.status === "FAILED") return <NaoRodou titulo={titulo} apoio={apoio} job={job} />;
 
     const { inicio, dados } = notas;
-    const espera = !inicio || passouDoFim || (!dados && !notas.erro);
+    const espera = !inicio || (!dados && !notas.erro);
     if (rodando || (acompanhou && espera && !notas.erro)) return <Rodando titulo={titulo} apoio={apoio} job={job} />;
     if (!inicio && notas.erro) return <NaoAbriu mensagem={mensagemDoErro(notas.erro)} aoTentar={() => void notas.tentarDeNovo()} />;
     if (espera) return <CarregandoPagina />;
 
-    const filtros = filtrosDe(inicio, dados?.pagina.resumo);
-    const filtro = escolherFiltro(filtrosDe(inicio), endereco.filtro);
-    const visiveis = { a: visiveisEm(inicio, "a"), b: visiveisEm(inicio, "b") };
+    // O que a pessoa acabou de clicar (filtro, lado, ordem) responde na hora, pelo endereço. O que descreve as linhas
+    // sai do pedido que as trouxe. Se o pedido falhou, `inicio` só responde por quem não está buscando nada.
+    const resumo = dados?.pagina.resumo ?? (endereco.busca ? null : inicio.resumo);
+    const ladoDaTabela = dados?.pedido.lado ?? lado;
 
-    const aoEscolherColunas = (l: Lado, nomes: string[]) => {
-        const deSaida = (x: Lado) => colunasDe(inicio, x).filter((c) => c.padrao).map((c) => c.nome);
-        const nova = { a: escolha?.a ?? deSaida("a"), b: escolha?.b ?? deSaida("b"), [l]: nomes };
+    const naTela = dados ? colunasNaTela(dados.pagina, dados.pedido, largura) : { a: [], b: [] };
+    const marcadas = { a: marcadasEm(inicio, "a"), b: marcadasEm(inicio, "b") };
+    const semEspaco = (l: Lado) => {
+        const vieram = (l === "a" ? dados?.pedido.colunasA : dados?.pedido.colunasB) ?? [];
+        return marcadas[l].filter((n, i) => i >= cabem || (vieram.includes(n) && !naTela[l].some((c) => c.nome === n)));
+    };
+    const aoTrocarColuna = (l: Lado, nome: string) => {
+        const nova = {
+            a: escolha?.a ?? marcadas.a,
+            b: escolha?.b ?? marcadas.b,
+            [l]: trocarColuna(colunasDe(inicio, l), escolha?.[l] ?? null, nome),
+        };
         setMudanca(nova);
         gravarEscolha(regraId, nova);
     };
@@ -143,37 +167,37 @@ function Conciliacao({ id }: { id: number }) {
     const tabela = () => {
         if (!dados) return <Falha mensagem={mensagemDoErro(notas.erro)} aoTentar={() => void notas.tentarDeNovo()} />;
         const { pagina, pedido } = dados;
-        // Do pedido, e não do endereço: enquanto o próximo filtro carrega, o aviso ainda é sobre o anterior.
-        const daTabela = filtros.find((f) => f.pedido.situacao === pedido.situacao && f.pedido.grupo === pedido.grupo);
+        const daTabela = filtrosDe(inicio, ladoDaTabela, pagina.resumo).find(
+            (f) => f.pedido.situacao === pedido.situacao && f.pedido.grupo === pedido.grupo,
+        );
+        const mesmaLista = listaDe(pedido) === listaDe(notas.pedido);
+        const atual = mesmaLista ? endereco.pagina : pagina.page;
         const comuns = {
             pagina,
             pedido,
             lista,
             indice,
+            atual,
+            colunas: naTela,
             aoSelecionar: (i: number) => setSelecao({ lista, id: pagina.data[i].id }),
             atualizando: notas.atualizando,
             aoAndar: (passo: 1 | -1) => {
-                const p = Math.min(pagina.totalPages, Math.max(1, endereco.pagina + passo));
-                mudar({ p: p === 1 ? null : String(p) });
+                // O fim que se conhece é o da lista na tela: em outra, ainda não chegada, o passo pode cair fora dela.
+                if (!mesmaLista) return;
+                const p = Math.min(pagina.totalPages, Math.max(1, atual + passo));
+                if (p !== atual) mudar({ p: p === 1 ? null : String(p) });
             },
-            vazio: (
-                <>
-                    <span>
-                        {comparou ? "Nenhuma nota" : "Nenhuma linha"}
-                        {pedido.search && ` com “${pedido.search}”`}
-                        {daTabela && daTabela.id !== "todas" && ` em ${daTabela.nome}`}.
-                    </span>
-                    {pedido.search && (
-                        <button
-                            type="button"
-                            onClick={limparBusca}
-                            className="min-h-7 rounded font-semibold underline decoration-linha underline-offset-4 hover:decoration-foreground"
-                        >
-                            Limpar busca
-                        </button>
-                    )}
-                </>
-            ),
+            vazio: {
+                texto: [
+                    comparou ? "Nenhuma nota" : "Nenhuma linha",
+                    pedido.search && ` com “${pedido.search}”`,
+                    daTabela && daTabela.id !== "todas" && ` em ${daTabela.nome}`,
+                    ".",
+                ]
+                    .filter(Boolean)
+                    .join(""),
+                aoLimpar: pedido.search ? limparBusca : undefined,
+            },
         };
         if (!comparou) return <TabelaSimples {...comuns} />;
         return (
@@ -201,17 +225,18 @@ function Conciliacao({ id }: { id: number }) {
             <CabecalhoPagina titulo={titulo} apoio={apoio} />
             <div className="mx-5 flex min-h-0 flex-1 flex-col gap-3">
                 <FiltrosSituacao
-                    filtros={filtros}
-                    atual={filtro.id}
+                    filtros={filtrosDe(inicio, lado, resumo)}
+                    atual={filtroDe(inicio).id}
                     aoEscolher={(s) => mudar({ s, p: null })}
-                    contagem={comparou ? (dados?.pagina ?? inicio).resumo.situacao : undefined}
+                    contagem={comparou ? resumo && resumo.situacao : undefined}
+                    antigas={!!dados && buscaDe(dados.pedido) !== buscaDe(notas.pedido)}
                 >
                     <MenuColunas
                         lados={comparou ? LADOS : [lado]}
                         todas={inicio.colunas}
-                        visiveis={visiveis}
-                        cabem={cabem}
-                        aoMudar={aoEscolherColunas}
+                        marcadas={marcadas}
+                        semEspaco={{ a: semEspaco("a"), b: semEspaco("b") }}
+                        aoTrocar={aoTrocarColuna}
                     />
                 </FiltrosSituacao>
                 <div className="flex min-h-0 flex-1 flex-col">
@@ -219,6 +244,7 @@ function Conciliacao({ id }: { id: number }) {
                         <CabecalhoDaBase
                             usadas={usadas}
                             lado={lado}
+                            daTabela={ladoDaTabela}
                             bases={job.bases}
                             aoTrocar={(l) => mudar({ l: l === usadas[0] ? null : l, s: null, p: null })}
                         />
@@ -234,18 +260,22 @@ function Conciliacao({ id }: { id: number }) {
 function CabecalhoDaBase({
     usadas,
     lado,
+    daTabela,
     bases,
     aoTrocar,
 }: {
     usadas: Lado[];
+    /** O escolhido, que responde na hora. */
     lado: Lado;
+    /** O das linhas na tela: enquanto as novas não chegam, o título é dele. */
+    daTabela: Lado;
     bases: JobConciliacao["bases"];
     aoTrocar: (lado: Lado) => void;
 }) {
     if (usadas.length < 2) {
         return (
             <div className="border-b-[3px] border-foreground px-2 pb-1.5">
-                <NomeDoLado nome={NOMES[lado]} bases={<BasesDoLado bases={bases?.[lado]} />} />
+                <NomeDoLado nome={NOMES_DOS_LADOS[daTabela]} bases={<BasesDoLado bases={bases?.[daTabela]} />} />
             </div>
         );
     }
@@ -260,15 +290,17 @@ function CabecalhoDaBase({
                         onClick={() => aoTrocar(l)}
                         className={cn(
                             "titulo h-8 rounded-t-md px-3 text-[17px] transition-colors",
-                            l === lado ? "bg-foreground text-background" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                            l === daTabela
+                                ? "bg-foreground text-background"
+                                : "text-muted-foreground hover:bg-muted hover:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground",
                         )}
                     >
-                        {NOMES[l]}
+                        {NOMES_DOS_LADOS[l]}
                     </button>
                 ))}
             </div>
             <span className="truncate pb-1.5 text-[13px] leading-5 text-muted-foreground">
-                <BasesDoLado bases={bases?.[lado]} />
+                <BasesDoLado bases={bases?.[daTabela]} />
             </span>
         </div>
     );

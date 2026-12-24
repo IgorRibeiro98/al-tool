@@ -2,22 +2,25 @@ import { SITUACOES, totalDeNotas, type Contagem, type Situacao } from "@/lib/sit
 import type { FiltroNotas } from "@/services/notasService";
 
 export type Lado = "a" | "b";
+export const LADOS: Lado[] = ["a", "b"];
+export const NOMES_DOS_LADOS = { a: "Contábil", b: "Fiscal" } as const;
 
 export type Filtro = {
     /** O que vai no endereço. */
     id: string;
     nome: string;
-    total: number;
+    /** Nulo quando não se sabe: a busca que daria o número falhou. */
+    total: number | null;
     situacao?: Situacao;
     pedido: Pick<FiltroNotas, "situacao" | "grupo" | "lado">;
 };
 
 const TODAS = { id: "todas", nome: "Todas" };
 
-export function filtrosDaComparacao(contagem: Contagem): Filtro[] {
+export function filtrosDaComparacao(contagem: Contagem | null): Filtro[] {
     return [
-        ...SITUACOES.map(({ id, nome }) => ({ id, nome, total: contagem[id], situacao: id, pedido: { situacao: id } })),
-        { ...TODAS, total: totalDeNotas(contagem), pedido: {} },
+        ...SITUACOES.map(({ id, nome }) => ({ id, nome, total: contagem && contagem[id], situacao: id, pedido: { situacao: id } })),
+        { ...TODAS, total: contagem && totalDeNotas(contagem), pedido: {} },
     ];
 }
 
@@ -33,22 +36,23 @@ const GRUPOS: ReadonlyArray<{ grupo: string; id: string; nome: string; uma: stri
 export const nomeDoGrupo = (grupo: string | null) => GRUPOS.find((g) => g.grupo === (grupo ?? ""))?.uma ?? grupo;
 
 /** `existem` são os grupos do lado sem busca nenhuma, e `achados`, as contagens com a busca de agora. */
-export function filtrosDosGrupos(existem: Record<string, number>, achados: Record<string, number>, lado: Lado): Filtro[] {
+export function filtrosDosGrupos(existem: Record<string, number>, achados: Record<string, number> | null, lado: Lado): Filtro[] {
+    const quantos = (grupo: string) => achados && (achados[grupo] ?? 0);
     const outros = Object.keys(existem).filter((grupo) => !GRUPOS.some((g) => g.grupo === grupo));
     return [
         ...GRUPOS.filter(({ grupo }) => grupo in existem).map(({ grupo, id, nome, situacao }) => ({
             id,
             nome,
-            total: achados[grupo] ?? 0,
+            total: quantos(grupo),
             situacao,
             pedido: { grupo, lado },
         })),
-        ...outros.map((grupo) => ({ id: grupo, nome: grupo, total: achados[grupo] ?? 0, pedido: { grupo, lado } })),
-        { ...TODAS, total: Object.values(achados).reduce((soma, n) => soma + n, 0), pedido: { lado } },
+        ...outros.map((grupo) => ({ id: grupo, nome: grupo, total: quantos(grupo), pedido: { grupo, lado } })),
+        { ...TODAS, total: achados && Object.values(achados).reduce((soma, n) => soma + n, 0), pedido: { lado } },
     ];
 }
 
 /** O filtro do endereço ou, sem ele, o primeiro que tem notas. */
 export function escolherFiltro(filtros: Filtro[], id: string | null): Filtro {
-    return filtros.find((f) => f.id === id) ?? filtros.find((f) => f.total > 0) ?? filtros.at(-1)!;
+    return filtros.find((f) => f.id === id) ?? filtros.find((f) => f.total) ?? filtros.at(-1)!;
 }

@@ -52,3 +52,26 @@ export function motivo(
             return grupo || "Nenhuma etapa desta rodada marcou esta linha.";
     }
 }
+
+/**
+ * O que a tabela põe no lugar do lado que a nota não tem. "Só existe" vale apenas para quem foi procurado do outro
+ * lado: as outras ficaram fora da comparação, e o que se sabe delas é por quê.
+ */
+export function semLado(grupo: string | null, existeEm: "a" | "b"): string {
+    switch (grupo) {
+        case "Não encontrado":
+            return existeEm === "a" ? "só existe na contábil" : "só existe na fiscal";
+        case "Conciliado_Estorno":
+            return "estornada";
+        case "Documentos estornados":
+            return "estorno sem par";
+        case "NF Cancelada":
+            return "cancelada";
+        case "Valor ilegível":
+            return "valor ilegível";
+        case "Sem chave":
+            return "sem o dado da chave";
+        default:
+            return grupo || "sem marca";
+    }
+}
