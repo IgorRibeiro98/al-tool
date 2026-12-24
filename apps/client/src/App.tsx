@@ -5,8 +5,9 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, useLocation, useNavigate, useParams, Navigate } from "react-router-dom";
 import { lazy, Suspense, useEffect } from 'react';
 import { CarregandoPagina, Layout } from "@/components/Layout";
-import { useLicenca } from "@/hooks/useLicenca";
+import { ENDERECO, situacaoDaLicenca, useLicenca } from "@/hooks/useLicenca";
 import { novoQueryClient } from "@/lib/queryClient";
+import { SoSemLicenca } from "@/pages/licenca/SoSemLicenca";
 import { enderecoDaRegra, TIPOS, type Tipo } from "@/pages/regras/tipos";
 import { ThemeProvider } from "next-themes";
 
@@ -22,8 +23,8 @@ const NovaAtribuicao = lazy(() => import("./pages/atribuicoes/NovaAtribuicao"));
 const ResultadoAtribuicao = lazy(() => import("./pages/atribuicoes/ResultadoAtribuicao"));
 const Regras = lazy(() => import("./pages/regras/Regras"));
 const NotFound = lazy(() => import("./pages/NotFound"));
-const LicenseActivate = lazy(() => import("./pages/LicenseActivate"));
-const LicenseBlocked = lazy(() => import("./pages/LicenseBlocked"));
+const Ativar = lazy(() => import("./pages/licenca/Ativar"));
+const Bloqueada = lazy(() => import("./pages/licenca/Bloqueada"));
 
 const queryClient = novoQueryClient();
 
@@ -34,37 +35,17 @@ function EnderecoAntigo({ tipo }: { tipo: Tipo }) {
     return <Navigate replace to={enderecoDaRegra(tipo, id === "new" ? "nova" : id)} state={state} />;
 }
 
+/** Sem licença que valha, leva para a tela dela. Quem traz de volta é `SoSemLicenca`. */
 function LicenseGate(): null {
     const { pathname } = useLocation();
     const navigate = useNavigate();
-
     const { data, isLoading, isError } = useLicenca();
 
     useEffect(() => {
-        if (isLoading) return;
-        if (isError) return; // cannot determine license — allow user to proceed
-
-        const status = data?.status;
-        const isNotActivated = !status || status === 'not_activated';
-        const isBlocked = typeof status === 'string' && ['expired', 'blocked', 'blocked_offline'].includes(status);
-
-        if (pathname.startsWith('/license')) {
-            // Licença válida: sai das páginas de licença e volta para o app
-            if (!isNotActivated && !isBlocked) {
-                navigate('/', { replace: true });
-            }
-            return;
-        }
-
-        if (isNotActivated) {
-            navigate('/license/activate', { replace: true });
-            return;
-        }
-
-        if (isBlocked) {
-            navigate('/license/blocked', { replace: true });
-            return;
-        }
+        // Sem saber a situação, o app fica aberto.
+        if (isLoading || isError || /^\/license(\/|$)/.test(pathname)) return;
+        const situacao = situacaoDaLicenca(data);
+        if (situacao !== "valida") navigate(ENDERECO[situacao], { replace: true });
     }, [isLoading, isError, data, pathname, navigate]);
 
     return null;
@@ -72,33 +53,38 @@ function LicenseGate(): null {
 
 /** À parte do `App` para os testes, que precisam de um cache novo a cada vez. */
 export const Rotas = () => (
-    <Suspense fallback={<CarregandoPagina />}>
-        <Routes>
-            <Route path="/" element={<Layout />}>
-                <Route index element={<Conciliacoes />} />
-                <Route path="conciliacoes" element={<Navigate to="/" replace />} />
-                <Route path="conciliacoes/new" element={<NovaConciliacao />} />
-                <Route path="conciliacoes/:id" element={<Resultado />} />
-                <Route path="bases" element={<Bases />} />
-                <Route path="bases/new" element={<ImportarBases />} />
-                <Route path="bases/:id" element={<UmaBase />} />
-                <Route path="atribuicoes" element={<Atribuicoes />} />
-                <Route path="atribuicoes/new" element={<NovaAtribuicao />} />
-                <Route path="atribuicoes/:id" element={<ResultadoAtribuicao />} />
-                {/* Uma rota só: de uma regra à outra, a lista continua na tela, onde estava. */}
-                <Route path="regras/:tipo?/:id?" element={<Regras />} />
-                {TIPOS.map((tipo) => (
-                    <Route key={tipo.id} path={`configs/${tipo.antigo}/:id?`} element={<EnderecoAntigo tipo={tipo} />} />
-                ))}
-                {/* A chave de um lado e o par tinham cada um a sua tela. */}
-                <Route path="configs/keys" element={<Navigate replace to={enderecoDaRegra("chaves")} />} />
-            </Route>
-            <Route path="license/activate" element={<LicenseActivate />} />
-            <Route path="license/blocked" element={<LicenseBlocked />} />
-            <Route path="license" element={<Navigate to="/license/activate" replace />} />
-            <Route path="*" element={<NotFound />} />
-        </Routes>
-    </Suspense>
+    <>
+        <LicenseGate />
+        <Suspense fallback={<CarregandoPagina />}>
+            <Routes>
+                <Route path="/" element={<Layout />}>
+                    <Route index element={<Conciliacoes />} />
+                    <Route path="conciliacoes" element={<Navigate to="/" replace />} />
+                    <Route path="conciliacoes/new" element={<NovaConciliacao />} />
+                    <Route path="conciliacoes/:id" element={<Resultado />} />
+                    <Route path="bases" element={<Bases />} />
+                    <Route path="bases/new" element={<ImportarBases />} />
+                    <Route path="bases/:id" element={<UmaBase />} />
+                    <Route path="atribuicoes" element={<Atribuicoes />} />
+                    <Route path="atribuicoes/new" element={<NovaAtribuicao />} />
+                    <Route path="atribuicoes/:id" element={<ResultadoAtribuicao />} />
+                    {/* Uma rota só: de uma regra à outra, a lista continua na tela, onde estava. */}
+                    <Route path="regras/:tipo?/:id?" element={<Regras />} />
+                    {TIPOS.map((tipo) => (
+                        <Route key={tipo.id} path={`configs/${tipo.antigo}/:id?`} element={<EnderecoAntigo tipo={tipo} />} />
+                    ))}
+                    {/* A chave de um lado e o par tinham cada um a sua tela. */}
+                    <Route path="configs/keys" element={<Navigate replace to={enderecoDaRegra("chaves")} />} />
+                    <Route path="*" element={<NotFound />} />
+                </Route>
+                <Route element={<SoSemLicenca />}>
+                    <Route path={ENDERECO.ativar} element={<Ativar />} />
+                    <Route path={ENDERECO.bloqueada} element={<Bloqueada />} />
+                    <Route path="/license/*" element={<Navigate to={ENDERECO.ativar} replace />} />
+                </Route>
+            </Routes>
+        </Suspense>
+    </>
 );
 
 const App = () => (
@@ -108,7 +94,6 @@ const App = () => (
                 <AppToaster />
                 <SonnerToaster />
                 <BrowserRouter>
-                    <LicenseGate />
                     <Rotas />
                 </BrowserRouter>
             </TooltipProvider>
