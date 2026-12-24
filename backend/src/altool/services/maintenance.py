@@ -6,6 +6,7 @@ tabelas de resultado (conciliacao_result_*/atribuicao_result_*).
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import stat
@@ -26,6 +27,13 @@ _DATA_TABLES = (
 )
 
 
+_log = logging.getLogger(__name__)
+
+
+def _nao_apagou(caminho: Path, erro: OSError) -> None:
+    _log.warning("Não foi possível apagar %s: %s", caminho, erro)
+
+
 def _atalho(p: Path) -> bool:
     """Link simbólico ou junção do Windows: apaga-se o atalho, nunca o que está do outro lado."""
     return p.is_symlink() or getattr(p.lstat(), "st_reparse_tag", 0) == getattr(
@@ -37,7 +45,7 @@ def apagar_pasta(pasta: Path) -> tuple[int, int]:
     apagados = falhas = 0
     try:
         if _atalho(pasta):
-            pasta.unlink()
+            pasta.unlink(missing_ok=True)
             return 1, 0
         for f in list(pasta.iterdir()):
             if f.is_dir() and not _atalho(f):
@@ -45,13 +53,15 @@ def apagar_pasta(pasta: Path) -> tuple[int, int]:
                 apagados, falhas = apagados + a, falhas + n
                 continue
             try:
-                f.unlink()
+                f.unlink(missing_ok=True)
                 apagados += 1
-            except OSError:
+            except OSError as e:
+                _nao_apagou(f, e)
                 falhas += 1
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):  # não há pasta
         return apagados, falhas
-    except OSError:
+    except OSError as e:
+        _nao_apagou(pasta, e)
         return apagados, falhas + 1
     _remover_se_vazia(pasta)
     return apagados, falhas
@@ -71,10 +81,16 @@ def _clear_exports() -> tuple[int, int]:
     if not d or not Path(d).is_dir():
         return apagados, falhas
     for pasta in Path(d).iterdir():
-        if re.fullmatch(r"[0-9]+", pasta.name) and pasta.is_dir() and not _atalho(pasta):
-            a, n = _clear_dir_em(pasta)
-            apagados, falhas = apagados + a, falhas + n
-            _remover_se_vazia(pasta)
+        try:
+            if re.fullmatch(r"[0-9]+", pasta.name) and pasta.is_dir() and not _atalho(pasta):
+                a, n = _clear_dir_em(pasta)
+                apagados, falhas = apagados + a, falhas + n
+                _remover_se_vazia(pasta)
+        except FileNotFoundError:  # excluída junto com a conciliação
+            pass
+        except OSError as e:
+            _nao_apagou(pasta, e)
+            falhas += 1
     return apagados, falhas
 
 
@@ -92,7 +108,7 @@ def _clear_dir_em(pasta: Path) -> tuple[int, int]:
     for f in pasta.iterdir():
         try:
             if f.is_file():
-                f.unlink()
+                f.unlink(missing_ok=True)
                 apagados += 1
         except OSError:  # aberto em outro programa ou sem permissão
             falhas += 1

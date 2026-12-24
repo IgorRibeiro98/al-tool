@@ -62,9 +62,8 @@ _CAMPOS_DO_JOB = {
 
 
 def _export_dir() -> Path:
-    d = Path(os.environ.get("EXPORT_DIR") or (Path(os.environ.get("DATA_DIR", ".")) / "exports"))
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    # Quem cria é a exportação: excluir não pode depender de a pasta estar ao alcance.
+    return Path(os.environ.get("EXPORT_DIR") or (Path(os.environ.get("DATA_DIR", ".")) / "exports"))
 
 
 class ConciliacaoService:
@@ -428,8 +427,12 @@ class ConciliacaoService:
         """A pasta da conciliação e o ZIP de versão anterior. Devolve quantos arquivos ficaram."""
         pasta = _export_dir() / str(job_id)
         falhas = apagar_pasta(pasta)[1]
-        if gravado and not Path(gravado).resolve().is_relative_to(pasta.resolve()):
-            falhas += self._apagar_gravado(job_id, Path(gravado))
+        try:
+            if gravado and not Path(gravado).resolve().is_relative_to(pasta.resolve()):
+                falhas += self._apagar_gravado(job_id, Path(gravado))
+        except OSError as e:
+            _log.warning("Não foi possível apagar %s: %s", gravado, e)
+            falhas += 1
         return falhas
 
     def _apagar_gravado(self, job_id: int, arquivo: Path, novo: Path | None = None) -> int:
@@ -437,20 +440,20 @@ class ConciliacaoService:
 
         Só dentro de `EXPORT_DIR`, e nunca o que outra conciliação ou atribuição ainda usa.
         """
-        if not arquivo.resolve().is_relative_to(_export_dir().resolve()) or not os.path.isfile(arquivo):
-            return 0
-        em_uso = [r["arquivo_exportado"] for r in self._store.query_all(
-            f"SELECT arquivo_exportado FROM {TABLE} WHERE id != ? AND arquivo_exportado IS NOT NULL "
-            "UNION ALL SELECT arquivo_exportado FROM atribuicao_runs "
-            "WHERE arquivo_exportado IS NOT NULL", (job_id,))]
-        if any(_mesmo_arquivo(arquivo, outro) for outro in [*em_uso, *([novo] if novo else [])]):
-            return 0
         try:
-            arquivo.unlink()
-        except OSError as e:  # aberto em outro programa ou sem permissão
+            if not arquivo.resolve().is_relative_to(_export_dir().resolve()) or not os.path.isfile(arquivo):
+                return 0
+            em_uso = [r["arquivo_exportado"] for r in self._store.query_all(
+                f"SELECT arquivo_exportado FROM {TABLE} WHERE id != ? AND arquivo_exportado IS NOT NULL "
+                "UNION ALL SELECT arquivo_exportado FROM atribuicao_runs "
+                "WHERE arquivo_exportado IS NOT NULL", (job_id,))]
+            if any(_mesmo_arquivo(arquivo, outro) for outro in [*em_uso, *([novo] if novo else [])]):
+                return 0
+            arquivo.unlink(missing_ok=True)
+            return 0
+        except OSError as e:  # aberto em outro programa, sem permissão ou fora de alcance
             _log.warning("Não foi possível apagar %s: %s", arquivo, e)
             return 1
-        return 0
 
     # ------------------------------------------------------------------ helpers
     def _job(self, job_id: int) -> dict[str, Any] | None:

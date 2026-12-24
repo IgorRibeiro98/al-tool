@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import io
+import os
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from cenario import Cenario
 from fastapi.testclient import TestClient
 
 from altool.api.app import create_app
+from altool.domain.avisos import ALERTA, Aviso
 from altool.engine.data_store import DuckDBStore
 from altool.metadata.store import MetadataStore
+from altool.services import versoes
 from altool.services.bases import BasesService
 from altool.services.conciliacoes import ConciliacaoService
 from altool.services.configs import ConfigsService
@@ -656,3 +660,111 @@ def test_limpeza_durante_a_exportacao_nao_a_derruba(c, monkeypatch) -> None:  # 
     monkeypatch.setattr(c.concil, "_set_export", limpar_no_meio)
 
     assert c.exportar(jid).is_file()
+
+
+def _negar(monkeypatch, metodo: str, nome: str, erro: type[OSError] = PermissionError) -> None:
+    """Faz `Path.<metodo>` falhar para esse nome. Vale também como root, ao contrário do chmod."""
+    original = getattr(Path, metodo)
+
+    def falhar(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if self.name == nome:
+            raise erro(13, "simulado", str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, metodo, falhar)
+
+
+@pytest.mark.parametrize("com_zip_antigo", [False, True])
+def test_excluir_com_a_pasta_de_exportacoes_inacessivel(tmp_path, monkeypatch, com_zip_antigo) -> None:  # type: ignore[no-untyped-def]
+    c = Cenario(tmp_path)
+    a = c.base("CONTABIL", [["Nota", "Valor"], [1, 10]])
+    b = c.base("FISCAL", [["Nota", "Valor"], [1, 10]])
+    job = c.conciliar(a, b, chaves=[(["nota"], ["nota"])], valor=("valor", "valor"))
+    c.ingerir(a)  # a versão antiga fica só por causa da conciliação
+    c.concil._avisos.registrar("conciliacao", job, [Aviso("X", ALERTA, "x", 1)])
+    (tmp_path / "arquivo").write_text("x")
+    monkeypatch.setenv("EXPORT_DIR", str(tmp_path / "arquivo" / "exports"))
+    if com_zip_antigo:
+        with c.store.tx() as con:
+            con.execute("UPDATE jobs_conciliacao SET arquivo_exportado=?",
+                        (str(tmp_path / "arquivo" / "exports" / "x.zip"),))
+
+    assert c.concil.delete(job) == {"success": True, "failedFiles": 0}
+
+    assert c.concil.export_status(job) is None
+    assert c.concil._avisos.listar("conciliacao", job) == []
+    with c.data.use() as con:
+        assert set(versoes._tabelas(con, a)) == {f"base_{a}_v2"}
+
+
+def test_zip_antigo_inacessivel_e_contado_na_exclusao(c, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    jid = c.rodar()
+    zip_ = c.antigo(jid, c.exports / "x.zip")
+    _negar(monkeypatch, "resolve", zip_.name)
+
+    assert c.concil.delete(jid) == {"success": True, "failedFiles": 1}
+
+    assert c.concil.export_status(jid) is None and zip_.exists()
+
+
+def test_zip_antigo_inacessivel_nao_derruba_a_exportacao(c, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    jid = c.rodar("novo")
+    zip_ = c.antigo(jid, c.exports / "x.zip")
+    with monkeypatch.context() as m:
+        _negar(m, "resolve", zip_.name)
+        assert c.exportar(jid, ["comparativo"]).name == "novo.zip"
+
+    assert c.concil.export_status(jid)["export_status"] == "READY"
+    assert c.store.query_one("SELECT status FROM export_jobs")["status"] == "DONE"
+    assert zip_.exists()
+
+
+@pytest.mark.parametrize("erro,falhas", [(PermissionError, 1), (FileNotFoundError, 0)])
+def test_pasta_ilegivel_nao_para_a_limpeza(c, monkeypatch, caplog, erro, falhas) -> None:  # type: ignore[no-untyped-def]
+    from altool.services.maintenance import MaintenanceService
+
+    for pasta in ("1", "2"):
+        (c.exports / pasta).mkdir(parents=True)
+        (c.exports / pasta / "x.zip").write_text("x")
+    _negar(monkeypatch, "iterdir", "1", erro)
+
+    r = MaintenanceService(c.store, c.data).cleanup()
+
+    assert (r["deletedExports"], r["failedFiles"]) == (1, falhas)
+    assert not (c.exports / "2").exists() and r["deletedBases"] == 2
+    assert ("simulado" in caplog.text) == bool(falhas)
+
+
+def test_arquivo_que_ja_sumiu_nao_conta_como_falha(c, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Uma limpeza e uma exclusão juntas: o outro lado apagou primeiro."""
+    from altool.services.maintenance import MaintenanceService
+
+    jid, antiga = c.rodar(), c.rodar()
+    c.exportar(jid)
+    c.antigo(antiga, c.exports / "x.zip")
+    (c.exports / "solto").write_text("x")
+    apagar = Path.unlink
+
+    def chegar_tarde(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if os.path.lexists(self):
+            os.remove(self)
+        return apagar(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", chegar_tarde)
+
+    assert c.concil.delete(jid)["failedFiles"] == 0
+    assert c.concil.delete(antiga)["failedFiles"] == 0
+    (c.exports / "7").mkdir()
+    (c.exports / "7" / "x.zip").write_text("x")
+    (c.exports / "solto").write_text("x")
+    assert MaintenanceService(c.store, c.data).cleanup_storage()["failedFiles"] == 0
+
+
+def test_falha_na_pasta_da_conciliacao_vai_para_o_log(c, monkeypatch, caplog) -> None:  # type: ignore[no-untyped-def]
+    jid = c.rodar("preso")
+    zip_ = c.exportar(jid)
+    _travar(monkeypatch, zip_.name)
+
+    c.concil.delete(jid)
+
+    assert str(zip_) in caplog.text and "em uso" in caplog.text
