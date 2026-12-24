@@ -19,6 +19,11 @@ _CHAVE_SUMIU = "Uma das chaves escolhidas não existe mais."
 # Campo do par → (tipo da chave que ele aceita, nome do lado).
 _LADOS = {"contabil_key_id": ("CONTABIL", "contábil"), "fiscal_key_id": ("FISCAL", "fiscal")}
 
+# As chaves das regras que existem: uma versão anterior deixava linhas de regra já excluída, e elas
+# não seguram chave nenhuma.
+_CITADAS = ("configs_conciliacao_keys k JOIN configs_conciliacao c "
+            "ON c.id = k.config_conciliacao_id")
+
 _ROTULOS = {"conciliacao": "configuração", "atribuicao": "atribuição"}
 
 # Quem usa um par: regras de conciliação e atribuições que ainda podem rodar. Tudo que não é DONE
@@ -90,8 +95,8 @@ class KeysService:
             # Quem usa a chave a pôs num lado: com outro tipo, ela ficaria no lado errado.
             if str(tipo).upper() != str(cur["base_tipo"]).upper() and con.execute(
                 "SELECT 1 FROM keys_pairs WHERE contabil_key_id=?1 OR fiscal_key_id=?1 "
-                "UNION ALL SELECT 1 FROM configs_conciliacao_keys "
-                "WHERE contabil_key_id=?1 OR fiscal_key_id=?1", (key_id,)
+                f"UNION ALL SELECT 1 FROM {_CITADAS} "
+                "WHERE k.contabil_key_id=?1 OR k.fiscal_key_id=?1", (key_id,)
             ).fetchone():
                 raise ValueError("Não dá para mudar o tipo de base desta chave, porque um par ou "
                                  "uma regra a usa. Crie outra chave para o outro tipo.")
@@ -226,8 +231,8 @@ class KeysService:
                 con.execute(
                     "DELETE FROM keys_definitions WHERE id = ?1 AND NOT EXISTS "
                     "(SELECT 1 FROM keys_pairs WHERE contabil_key_id=?1 OR fiscal_key_id=?1) "
-                    "AND NOT EXISTS (SELECT 1 FROM configs_conciliacao_keys "
-                    "WHERE contabil_key_id=?1 OR fiscal_key_id=?1)", (lado,))
+                    f"AND NOT EXISTS (SELECT 1 FROM {_CITADAS} "
+                    "WHERE k.contabil_key_id=?1 OR k.fiscal_key_id=?1)", (lado,))
 
 
 def exigir_par(con: sqlite3.Connection, pair_id: object) -> None:

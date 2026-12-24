@@ -12,6 +12,7 @@ from passos import em_cada_passo
 from altool.api.app import create_app
 from altool.engine.data_store import DuckDBStore
 from altool.metadata.store import MetadataStore
+from altool.services.configs import ConfigNotFound
 from altool.services.keys import KeyInUse
 
 
@@ -687,3 +688,84 @@ def test_chave_sem_uso_muda_de_tipo() -> None:
     r = client.put(f"/api/keys/{livre['id']}", json={"base_tipo": "FISCAL"})
     assert r.status_code == 200 and r.json()["base_tipo"] == "FISCAL"
     assert client.put("/api/keys/999", json={"base_tipo": "FISCAL"}).status_code == 404
+
+
+# ------------------------------------------------------------- regra excluída e a ordem
+def test_editar_enquanto_a_regra_e_excluida_nao_deixa_sobra(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    def montar(pasta):  # type: ignore[no-untyped-def]
+        c = Cenario(pasta)
+        client = TestClient(create_app(store=c.store, data=c.data))
+        _ck, _fk, pair = _mk_pair(client)
+        cfg = _regra(client, [{"keys_pair_id": pair["id"]}])
+        configs = client.app.state.configs  # type: ignore[attr-defined]
+        saida: list[Any] = []
+
+        def editar() -> None:
+            try:
+                saida.append(configs.update_conciliacao(cfg, _corpo({"keys_pair_id": pair["id"]})))
+            except ConfigNotFound:
+                saida.append("não existe")
+
+        def conferir(_saida: Any) -> None:
+            assert not c.store.query_all("SELECT 1 FROM configs_conciliacao_keys")
+            [veio] = saida
+            assert veio == "não existe" or veio["id"] == cfg, veio
+
+        return c, editar, lambda: configs.delete_conciliacao(cfg), conferir
+
+    em_cada_passo(tmp_path, monkeypatch, montar)
+
+
+def test_sobra_de_regra_excluida_nao_segura_chave_nem_par() -> None:
+    client = _client()
+    ck, fk, pair = _mk_pair(client)
+    with client.app.state.store.tx() as con:  # type: ignore[attr-defined]
+        con.execute("INSERT INTO configs_conciliacao_keys (config_conciliacao_id, keys_pair_id, "
+                    "contabil_key_id, fiscal_key_id) VALUES (999, ?, ?, ?)",
+                    (pair["id"], ck["id"], fk["id"]))
+    assert _pares(client)[pair["id"]]["usos"] == []
+    livre = client.post("/api/keys", json={"nome": "l", "base_tipo": "CONTABIL",
+                                           "columns": ["a"]}).json()
+    with client.app.state.store.tx() as con:  # type: ignore[attr-defined]
+        con.execute("UPDATE configs_conciliacao_keys SET contabil_key_id=?", (livre["id"],))
+    assert client.put(f"/api/keys/{livre['id']}", json={"base_tipo": "FISCAL"}).status_code == 200
+    assert client.delete(f"/api/keys/{livre['id']}").status_code == 204
+    with client.app.state.store.tx() as con:  # type: ignore[attr-defined]
+        con.execute("UPDATE configs_conciliacao_keys SET contabil_key_id=?", (ck["id"],))
+
+    assert client.delete(f"/api/keys-pairs/{pair['id']}").status_code == 204
+    assert not _existe(client, ck) and not _existe(client, fk)
+
+
+@pytest.mark.parametrize("ordens", [(1.5, 1.2), ("2", "1"), (None, 0)])
+def test_a_ordem_enviada_e_a_que_vale(ordens: tuple[Any, Any]) -> None:
+    client = _client()
+    _ck, _fk, pair = _mk_pair(client)
+    _fk2, par2 = _outro_par(client, pair["contabil_key_id"])
+    chaves = [{"keys_pair_id": p["id"], "ordem": o} for p, o in zip((pair, par2), ordens)]
+    r = client.post("/api/configs/conciliacao", json=_corpo(*chaves))
+    assert r.status_code == 201, r.text
+    primeiro = 1 if ordens[0] is not None else 0
+    assert [k["keys_pair_id"] for k in r.json()["keys"]] == [
+        (pair, par2)[i]["id"] for i in (primeiro, 1 - primeiro)]
+
+
+@pytest.mark.parametrize("ordem", ["", "abc", [1], "nan"])
+def test_ordem_que_nao_e_numero(ordem: Any) -> None:
+    client = _client()
+    _ck, _fk, pair = _mk_pair(client)
+    r = client.post("/api/configs/conciliacao",
+                    json=_corpo({"keys_pair_id": pair["id"], "ordem": ordem}))
+    assert (r.status_code, r.json()) == (400, {"error": "A ordem de uma chave precisa ser um número."})
+    assert _regras(client) == []
+
+
+def test_transacao_dentro_de_outra_so_grava_com_a_de_fora() -> None:
+    store = MetadataStore(":memory:")
+    store.bootstrap()
+    with pytest.raises(RuntimeError), store.tx() as con:
+        con.execute("INSERT INTO base_subtypes (name) VALUES ('a')")
+        with store.tx():
+            pass
+        raise RuntimeError
+    assert store.query_all("SELECT 1 FROM base_subtypes") == []

@@ -308,6 +308,7 @@ class MetadataStore:
     def __init__(self, db_path: str | os.PathLike[str]) -> None:
         self._path = str(db_path)
         self._lock = threading.RLock()
+        self._nivel = 0  # transações abertas uma dentro da outra, na thread que tem a trava
         self._con = sqlite3.connect(self._path, timeout=60.0, check_same_thread=False)
         self._con.row_factory = sqlite3.Row
 
@@ -333,14 +334,23 @@ class MetadataStore:
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:
-        """Transação serializada: commit no fim, rollback em erro."""
+        """Transação serializada: commit no fim, rollback em erro.
+
+        Ninguém grava enquanto ela está aberta: as consultas feitas dentro veem uma versão só. Uma
+        dentro de outra faz parte da de fora, que é quem grava ou desfaz.
+        """
         with self._lock:
+            self._nivel += 1
             try:
                 yield self._con
-                self._con.commit()
+                if self._nivel == 1:
+                    self._con.commit()
             except Exception:
-                self._con.rollback()
+                if self._nivel == 1:
+                    self._con.rollback()
                 raise
+            finally:
+                self._nivel -= 1
 
     def query_one(self, sql: str, params: tuple[object, ...] = ()) -> sqlite3.Row | None:
         with self._lock:

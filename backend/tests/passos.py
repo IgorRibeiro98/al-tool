@@ -37,7 +37,8 @@ class _Espia:
 
 
 def _no_passo(
-    c: Cenario, monkeypatch: Any, n: int, principal: Tarefa, outra: Tarefa, *, pausa: bool
+    c: Cenario, monkeypatch: Any, n: int, principal: Tarefa, outra: Tarefa, *, pausa: bool,
+    ler_com_trava: bool,
 ) -> Any:
     """Roda `principal` e, no passo `n` dela, `outra` em outra thread.
 
@@ -48,7 +49,7 @@ def _no_passo(
     """
     use, tx, alterar = c.data.use, c.store.tx, versoes.alterar
     dona, esperando, pausada, parou = current_thread(), Event(), Event(), Event()
-    estado: dict[str, Any] = {"passo": -1, "travas": 0, "gravando": False, "nome": None, "saida": None}
+    estado: dict[str, Any] = {"passo": -1, "travas": 0, "gravando": 0, "nome": None, "saida": None}
 
     def rodar() -> None:
         try:
@@ -104,17 +105,19 @@ def _no_passo(
     def gravar() -> Iterator[Any]:
         minha = current_thread() is dona
         with tx() as con:
-            estado["gravando"] |= minha
+            estado["gravando"] += minha
             try:
                 yield con
             finally:
-                estado["gravando"] &= not minha
-        olhar("metadados gravados")
+                estado["gravando"] -= minha
+        # Dentro de outra transação nada foi gravado ainda, e `outra` não conseguiria entrar.
+        if not (minha and estado["gravando"]):
+            olhar("metadados gravados")
 
     def consultar(consulta: Callable[..., Any]) -> Callable[..., Any]:
         def feita(*args: Any) -> Any:
             r = consulta(*args)
-            if not estado["travas"] and not estado["gravando"]:
+            if (ler_com_trava or not estado["travas"]) and not estado["gravando"]:
                 olhar("metadados lidos")
             return r
 
@@ -143,15 +146,21 @@ def _ate(aconteceu: Callable[[], bool]) -> None:
 
 
 def em_cada_passo(
-    tmp_path: Path, monkeypatch: Any, montar: Callable[[Path], Montagem], *, pausa: bool = False
+    tmp_path: Path, monkeypatch: Any, montar: Callable[[Path], Montagem], *, pausa: bool = False,
+    ler_com_trava: bool = False,
 ) -> None:
-    """Monta tudo de novo para cada passo da principal, e confere no fim de cada vez."""
+    """Monta tudo de novo para cada passo da principal, e confere no fim de cada vez.
+
+    `ler_com_trava`: cada leitura dos metadados é um passo também com a trava dos dados. Só serve
+    quando `outra` não precisa dessa trava.
+    """
     erros, n = [], 0
     while True:
         pasta = tmp_path / str(n)
         pasta.mkdir()
         c, principal, outra, conferir = montar(pasta)
-        feito = _no_passo(c, monkeypatch, n, principal, outra, pausa=pausa)
+        feito = _no_passo(
+            c, monkeypatch, n, principal, outra, pausa=pausa, ler_com_trava=ler_com_trava)
         if feito is None:
             break
         try:

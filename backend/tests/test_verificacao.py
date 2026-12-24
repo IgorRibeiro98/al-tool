@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from cenario import Cenario
 from fastapi.testclient import TestClient
+from passos import em_cada_passo
 
 from altool.api.app import create_app
 from altool.services.jobs import process_pending_once
@@ -386,6 +387,170 @@ def test_exportacao_antiga_sem_fotografia_nao_muda(c: Cenario) -> None:
         con.execute("INSERT INTO configs_conciliacao_keys (config_conciliacao_id, key_identifier, "
                     "keys_pair_id, ordem) VALUES (?, 'CHAVE_3', ?, -1)", (cfg, _par(c, "nota")))
     assert c.exportar(job) == antes
+
+
+# ------------------------------------------------- exportação antiga e a regra de hoje
+def _feita_antes_da_fotografia(c: Cenario, repetida: bool) -> tuple[int, int]:
+    """(conciliação sem fotografia, a regra dela). Com `repetida`, o app antigo só viu a série."""
+    chaves = [("CHAVE_3", "serie")] if repetida else [("CHAVE_1", "nota"), ("CHAVE_2", "serie")]
+    *_x, cfg = _gravada(c, *chaves)
+    job = c.rodar({"configConciliacaoId": cfg})
+    with c.store.tx() as con:
+        con.execute("UPDATE jobs_conciliacao SET fotografia=NULL")
+        if repetida:
+            con.execute(
+                "INSERT INTO configs_conciliacao_keys (config_conciliacao_id, key_identifier, "
+                "keys_pair_id, ordem) VALUES (?, 'CHAVE_3', ?, -1)", (cfg, _par(c, "nota")))
+    return job, cfg
+
+
+def _mexer(c: Cenario, cfg: int, mexida: str) -> None:
+    regra = c.configs.get_conciliacao(cfg)
+    assert regra
+    chaves = regra["keys"]
+    novas = {
+        "renomear": chaves,
+        "acrescentar": [*chaves, {"key_identifier": "CHAVE_9", "ordem": 9,
+                                  "keys_pair_id": _par(c, "valor")}],
+        "tirar": chaves[:1],
+        "reordenar": [{**k, "ordem": -i} for i, k in enumerate(chaves)],
+        "repetir": [{**k, "key_identifier": "CHAVE_7"} for k in [*chaves, chaves[0]]],
+    }
+    if mexida == "perder":  # como uma versão anterior excluía, sem nada gravado no lugar
+        with c.store.tx() as con:
+            con.execute("DELETE FROM keys_definitions")
+            con.execute("UPDATE configs_conciliacao SET chaves_contabil='{}', chaves_fiscal='{}'")
+        return
+    c.configs.update_conciliacao(cfg, {**regra, "nome": "outro", "keys": novas[mexida]})
+
+
+@pytest.mark.parametrize("repetida", [False, True])
+@pytest.mark.parametrize(
+    "mexida", ["renomear", "acrescentar", "tirar", "reordenar", "repetir", "perder"])
+def test_exportacao_antiga_nao_muda_quando_a_regra_muda(
+    c: Cenario, mexida: str, repetida: bool
+) -> None:
+    job, cfg = _feita_antes_da_fotografia(c, repetida)
+    antes = c.exportar(job)
+    _mexer(c, cfg, mexida)
+    assert c.exportar(job) == antes
+
+
+def test_exportacao_antiga_nao_ganha_coluna_de_chave_que_o_app_nao_viu(c: Cenario) -> None:
+    """O Comparativo põe B sob A pelas chaves: a que o app antigo não via continua de fora."""
+    a = c.base("CONTABIL", [["Nota", "Valor", "Serie"], [1, 10, "x"]])
+    b = c.base("FISCAL", [["Nota", "Valor", "Ramo"], [1, 10, "x"]])
+    nota = _par(c, "nota")
+    serie, ramo = (c.configs._keys.create_key(
+        nome=col, base_tipo=t, base_subtipo="x", columns=[col])["id"]
+        for t, col in (("CONTABIL", "serie"), ("FISCAL", "ramo")))
+    cfg = c.configs.create_conciliacao_from_body({
+        "nome": "antiga", "base_contabil_id": a, "base_fiscal_id": b,
+        "keys": [{"key_identifier": "CHAVE_3", "keys_pair_id": nota}],
+        "coluna_conciliacao_contabil": "valor", "coluna_conciliacao_fiscal": "valor"})["id"]
+    job = c.rodar({"configConciliacaoId": cfg})
+    with c.store.tx() as con:
+        con.execute("UPDATE jobs_conciliacao SET fotografia=NULL")
+    antes = c.exportar(job)
+    with c.store.tx() as con:
+        con.execute(
+            "INSERT INTO configs_conciliacao_keys (config_conciliacao_id, key_identifier, "
+            "contabil_key_id, fiscal_key_id, ordem) VALUES (?, 'CHAVE_3', ?, ?, -1)",
+            (cfg, serie, ramo))
+    assert c.exportar(job) == antes
+
+
+# ------------------------------------------------------ uma leitura, uma versão da regra
+def _com_chave_perdida(pasta: Any) -> tuple[Cenario, int, dict[str, Any], dict[str, Any]]:
+    """(cenário, regra, o que a janela A salva: só o nome, o que a B salva: mais uma chave).
+
+    A regra tem a CHAVE_2 na nota e a CHAVE_3 excluída por uma versão anterior, com a série
+    gravada. A chave nova repete o identificador, como a tela em uso faz, e todos são refeitos.
+    """
+    c = Cenario(pasta)
+    *_x, cfg = _gravada(c, ("CHAVE_2", "nota"), ("CHAVE_3", "serie"))
+    perdida = c.configs.get_conciliacao(cfg)["keys"][1]["keys_pair"]  # type: ignore[index]
+    with c.store.tx() as con:
+        con.execute("DELETE FROM keys_definitions WHERE id IN (?,?)",
+                    (perdida["contabil_key_id"], perdida["fiscal_key_id"]))
+    regra = c.configs.get_conciliacao(cfg)
+    assert regra
+    nova = {"key_identifier": "CHAVE_3", "keys_pair_id": _par(c, "valor"), "ordem": 9}
+    return (c, cfg, {**regra, "nome": "A"},
+            {**regra, "nome": "B", "keys": [*regra["keys"], nova],
+             "limite_diferenca_imaterial": 1.0})
+
+
+V1 = ([("CHAVE_2", ["nota"]), ("CHAVE_3", ["serie"])], 0.0)
+V2 = ([("CHAVE_1", ["nota"]), ("CHAVE_2", ["serie"]), ("CHAVE_3", ["valor"])], 1.0)
+
+
+def _colunas_gravadas(c: Cenario, cfg: int) -> list[list[str]]:
+    """Na ordem de prioridade, as colunas gravadas de cada chave."""
+    ids, a, b = _no_banco(c, cfg)
+    assert json.loads(a) == json.loads(b)
+    return [json.loads(a)[i] for i in ids]
+
+
+def test_duas_edicoes_nao_trocam_as_colunas_de_uma_chave(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    def montar(pasta):  # type: ignore[no-untyped-def]
+        c, cfg, a, b = _com_chave_perdida(pasta)
+
+        def conferir(saida: Any) -> None:
+            assert not isinstance(saida, Exception), repr(saida)
+            gravadas = _colunas_gravadas(c, cfg)
+            # A chave perdida fica com a série dela ou sem nada: nunca com a coluna de outra.
+            assert gravadas[0] == ["nota"] and gravadas[1] in ([], ["serie"]), gravadas
+            assert gravadas[2:] in ([], [["valor"]]), gravadas
+
+        return (c, lambda: c.configs.update_conciliacao(cfg, a),
+                lambda: c.configs.update_conciliacao(cfg, b), conferir)
+
+    em_cada_passo(tmp_path, monkeypatch, montar)
+
+
+def test_quem_abre_a_regra_ve_uma_versao_so(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    def montar(pasta):  # type: ignore[no-untyped-def]
+        c, cfg, _a, b = _com_chave_perdida(pasta)
+        vista: dict[str, Any] = {}
+
+        def abrir() -> None:
+            vista.update(c.configs.get_conciliacao(cfg))  # type: ignore[arg-type]
+
+        def conferir(_saida: Any) -> None:
+            chaves = list(vista["chaves_contabil"].items())
+            assert (chaves, vista["limite_diferenca_imaterial"]) in (V1, V2)
+            assert [k["key_identifier"] for k in vista["keys"]] == [i for i, _ in chaves]
+
+        return c, abrir, lambda: c.configs.update_conciliacao(cfg, b), conferir
+
+    em_cada_passo(tmp_path, monkeypatch, montar)
+
+
+def test_editar_enquanto_a_rodada_comeca(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    def montar(pasta):  # type: ignore[no-untyped-def]
+        c, cfg, _a, b = _com_chave_perdida(pasta)
+        job = c.concil.create_job({"configConciliacaoId": cfg})["id"]
+
+        def rodar() -> None:
+            assert process_pending_once(c.store, "jobs_conciliacao", c.concil.process)
+
+        def conferir(saida: Any) -> None:
+            assert not isinstance(saida, Exception), repr(saida)
+            r = c.store.query_one("SELECT status, erro, fotografia FROM jobs_conciliacao "
+                                  "WHERE id=?", (job,))
+            assert r["status"] != "FAILED", r["erro"]
+            foto = json.loads(r["fotografia"])
+            assert ([(k["id"], k["a"]) for k in foto["chaves"]], foto["limite"]) in (V1, V2)
+
+        return c, rodar, lambda: c.configs.update_conciliacao(cfg, b), conferir
+
+    em_cada_passo(tmp_path, monkeypatch, montar, ler_com_trava=True)
+
+
+def test_identificador_que_so_muda_a_caixa_e_repetido(c: Cenario) -> None:
+    *_x, cfg = _gravada(c, ("CHAVE_1", "nota"), ("chave_1", "serie"))
+    assert _lidas(c, cfg) == [("CHAVE_1", ["nota"]), ("CHAVE_2", ["serie"])]
 
 
 def test_editar_chave_muda_proxima_conciliacao_e_nao_o_job_antigo(c: Cenario) -> None:

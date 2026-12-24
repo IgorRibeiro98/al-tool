@@ -267,7 +267,10 @@ Se falta outra parte da chave, a linha não usa essa chave.
 
 O job grava uma **fotografia** de bases, colunas, chaves e regras. O export lê só dela: mudar a
 base ou a configuração depois não altera uma conciliação já feita. A exceção é o formato
-monetário das colunas, que segue o atual.
+monetário das colunas, que segue o atual. Uma conciliação feita antes da fotografia é exportada com
+a base e a regra de hoje, mas as colunas de chave são as que o resultado dela já tem.
+
+A rodada lê a regra de conciliação uma vez, ao começar: o que for salvo depois vale na próxima.
 
 ### 2.8.1 Conferência da configuração (`services/verificacao.py`)
 

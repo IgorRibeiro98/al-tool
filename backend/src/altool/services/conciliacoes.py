@@ -89,10 +89,11 @@ class ConciliacaoService:
             job[lado] = json.dumps(ids) if len(ids) > 1 else None
             if ids:
                 job[uma] = ids[0]
-        self._conferir_regras(job)
-        if self._fotos.importadas(job):
-            bases = self._fotos.bases(job)
-            self._conferir_colunas(job, self._fotos.montar({**job, "id": 0}, bases), bases)
+        lido = self._fotos.com_regra(job)
+        self._conferir_regras(lido)
+        if self._fotos.importadas(lido):
+            bases = self._fotos.bases(lido)
+            self._conferir_colunas(lido, self._fotos.montar({**lido, "id": 0}, bases), bases)
         with self._store.tx() as con:
             cur = con.execute(
                 f"INSERT INTO {TABLE} (nome, status, {', '.join(job)}, pipeline_stage, "
@@ -105,8 +106,10 @@ class ConciliacaoService:
     def _conferir_regras(self, job: Any) -> None:
         """Uma regra escolhida e excluída depois não pode ser ignorada em silêncio."""
         etapas = fotografia.etapas(job)
+        lida = job.get("regra")
         for regra, obter, nome in (
-            ("conciliacao", self._configs.get_conciliacao, "conciliação"),
+            ("conciliacao", lambda i: lida if "regra" in job else self._configs.get_conciliacao(i),
+             "conciliação"),
             ("estorno", self._configs.get_estorno, "estorno"),
             ("cancelamento", self._configs.get_cancelamento, "cancelamento"),
             ("mapeamento", self._configs.get_mapeamento, "mapeamento"),
@@ -116,9 +119,8 @@ class ConciliacaoService:
                 raise ValueError(f"Escolha a configuração de {nome}.")
             if config_id and obter(int(config_id)) is None:
                 raise ValueError(f"A configuração de {nome} escolhida não existe mais.")
-        if fotografia.CONCILIACAO in etapas:
-            verificacao.conferir_chaves(
-                *self._configs.chaves_atuais(int(job["config_conciliacao_id"])))
+        if lida:
+            verificacao.conferir_chaves(lida["chaves_contabil"], lida["chaves_fiscal"])
 
     def _conferir_colunas(
         self, job: Any, foto: dict[str, Any], bases: dict[str, list[dict[str, Any]]]
@@ -150,6 +152,7 @@ class ConciliacaoService:
     # ------------------------------------------------------------------ process
     def process(self, job: Any) -> None:
         job_id = int(job["id"])
+        job = self._fotos.com_regra(job)
         self._conferir_regras(job)
         result_table = f"conciliacao_result_{job_id}"
         # A trava começa antes de ver quais são as tabelas: outra janela pode trocá-las ou apagá-las.
@@ -453,18 +456,18 @@ class ConciliacaoService:
         job = self._job(job_id)
         if job is None:
             raise ValueError("job de conciliação não encontrado")
-        if job.get("fotografia"):
+        antiga = not job.get("fotografia")
+        if not antiga:
             foto = json.loads(job["fotografia"])
         else:  # job de versão anterior do app: só resta a configuração atual
-            foto = self._fotos.montar(job, como_antes=True)
+            foto = self._fotos.montar(
+                self._fotos.com_regra(job, como_antes=True), sem_fotografia=True)
             self._avisos.registrar("conciliacao", job_id, [Aviso(
                 "JOB_SEM_FOTOGRAFIA", ALERTA,
                 "Conciliação feita em versão anterior do app: o arquivo usa a base e a "
                 "configuração de hoje. Se elas mudaram, rode a conciliação de novo.", 1)])
         meta_a, meta_b = (foto[lado] and self._sheet_meta(foto[lado], foto[valor])
                           for lado, valor in (("base_a", "valor_a"), ("base_b", "valor_b")))
-        key_ids = [k["id"] for k in foto["chaves"]]
-
         table = job.get("result_table_name") or f"conciliacao_result_{job_id}"
         pasta = _export_dir() / str(job_id)
         out_path = pasta / f"{_safe_filename(job.get('nome'), job_id)}.zip"
@@ -475,10 +478,14 @@ class ConciliacaoService:
             if job is None:
                 raise ValueError("job de conciliação não encontrado")
             try:
+                # Sem fotografia, a regra pode ter mudado de chaves desde a rodada: valem as
+                # colunas que o resultado tem.
+                key_ids = (_chaves_do_resultado(con, table) if antiga
+                           else [k["id"] for k in foto["chaves"]])
                 export_zip(
                     con, str(out_path), result_table=table, meta_a=meta_a, meta_b=meta_b,
                     key_ids=key_ids, mapping_pairs=fotografia.pares_ligados(foto),
-                    sheets=_planilhas(foto, sheets),
+                    sheets=_planilhas(foto, key_ids, sheets),
                     inverter=foto["inverter"],
                     progress=lambda code, pct: self._set_export(job_id, code, pct),
                 )
@@ -684,10 +691,18 @@ def _completar_periodo(
         base["periodoChave"] = normalizar_periodo(base["periodo"])
 
 
-def _planilhas(foto: dict[str, Any], pedidas: list[str] | None) -> list[str]:
+def _chaves_do_resultado(con: Any, table: str) -> list[str]:
+    """As colunas de chave de um resultado: as que ficam entre `difference` e `a_values`."""
+    cols = [d[0] for d in con.execute(f'SELECT * FROM "{table}" LIMIT 0').description]
+    return cols[cols.index("difference") + 1:cols.index("a_values")]
+
+
+def _planilhas(
+    foto: dict[str, Any], key_ids: list[str], pedidas: list[str] | None
+) -> list[str]:
     """As pedidas que existem neste job: só das bases usadas, e Comparativo só se conciliou."""
     existem = [SHEET_A] * bool(foto["base_a"]) + [SHEET_B] * bool(foto["base_b"])
-    if foto["chaves"]:
+    if key_ids:
         existem.append(SHEET_COMBINED)
     return [p for p in normalize_sheets(pedidas) if p in existem] or existem
 

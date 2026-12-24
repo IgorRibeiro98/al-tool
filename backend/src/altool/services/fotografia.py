@@ -135,8 +135,21 @@ class Fotografo:
                 "origem": extras[0]["nome"], "periodo": extras[1]["nome"]}
 
     # ------------------------------------------------------------- fotografia
+    def com_regra(self, job: Any, *, como_antes: bool = False) -> dict[str, Any]:
+        """O job com a regra de conciliação lida uma vez, em `regra`.
+
+        Conferência, bases e fotografia saem dela: outra janela pode salvar a regra no meio, e a
+        conciliação não pode misturar duas versões. `como_antes`: ver `chaves_atuais`.
+        """
+        lido = dict(job)
+        if CONCILIACAO in etapas(lido):
+            lido["regra"] = self._configs.get_conciliacao(
+                int(lido["config_conciliacao_id"] or 0), como_antes=como_antes)
+        return lido
+
     def _config(self, job: Any) -> dict[str, Any]:
-        config = self._configs.get_conciliacao(int(job["config_conciliacao_id"] or 0))
+        config = (job["regra"] if "regra" in job.keys()
+                  else self._configs.get_conciliacao(int(job["config_conciliacao_id"] or 0)))
         if config is None:
             raise ValueError("config de conciliação não encontrada")
         return config
@@ -150,9 +163,10 @@ class Fotografo:
 
     def montar(
         self, job: Any, bases: dict[str, list[dict[str, Any]]] | None = None, *,
-        como_antes: bool = False,
+        sem_fotografia: bool = False,
     ) -> dict[str, Any]:
-        """`como_antes`: as chaves com os nomes gravados (ver `chaves_atuais`)."""
+        """`sem_fotografia`: o resultado já existe e as chaves dele saem da própria tabela; as da
+        regra de hoje só ligam as colunas do Comparativo, e podem nem existir mais."""
         bases = bases or self.bases(job)
         rodar = etapas(job)
         base_a = self._lado(bases["base_a"], f"conciliacao_{job['id']}_a")
@@ -172,10 +186,9 @@ class Fotografo:
         if CONCILIACAO not in rodar or base_a is None or base_b is None:
             return foto
         config = self._config(job)
-        chaves = (self._configs.chaves_atuais(int(job["config_conciliacao_id"]), como_antes=True)
-                  if como_antes else (config["chaves_contabil"], config["chaves_fiscal"]))
-        foto["chaves"] = _chaves(*chaves, base_a, base_b)
-        if not foto["chaves"]:
+        foto["chaves"] = _chaves(
+            config["chaves_contabil"], config["chaves_fiscal"], base_a, base_b)
+        if not foto["chaves"] and not sem_fotografia:
             raise ValueError("A configuração não tem nenhuma chave.")
         foto["mapeamentos"], foto["mapeamentos_ignorados"] = verificacao.separar_mapeamento(
             self._mapeamento(job["config_mapeamento_id"]),
