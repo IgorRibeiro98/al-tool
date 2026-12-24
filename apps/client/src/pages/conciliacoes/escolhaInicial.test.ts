@@ -1,0 +1,168 @@
+import { expect, it } from "vitest";
+import { escolhaInicial, ficouDeFora, type Regras } from "./escolhaInicial";
+
+const base = (id: number, tipo: BaseType, periodo: string | null, campos: Partial<Base> = {}): Base => {
+    const [mes, ano] = periodo?.split("/") ?? [];
+    return {
+        id,
+        tipo,
+        nome: tipo === "CONTABIL" ? "Razão" : "Livro",
+        periodo,
+        periodoChave: ano ? `${ano}-${mes}` : null,
+        tabela_sqlite: `base_${id}`,
+        rowCount: 10,
+        ...campos,
+    };
+};
+const BASES = [base(1, "CONTABIL", "10/2025"), base(2, "CONTABIL", "11/2025"), base(4, "FISCAL", "10/2025"), base(5, "FISCAL", "11/2025")];
+
+// O SQLite não tem booleano: `ativa` chega como 0 ou 1.
+const regra = (id: number, nome: string, ativa: unknown = 1) => ({ id, nome, ativa }) as never;
+const regras = (campos: Partial<Regras> = {}): Regras => ({
+    conciliacao: [regra(10, "Razão x Livro")],
+    estorno: [regra(20, "Estorno por documento")],
+    cancelamento: [regra(30, "Notas canceladas")],
+    mapeamento: [regra(40, "Entradas")],
+    ...campos,
+});
+const job = (campos: Partial<JobConciliacao> = {}): JobConciliacao => ({
+    id: 3,
+    nome: "Fechamento de outubro",
+    status: "DONE",
+    etapas: ["estorno", "conciliacao"],
+    config_conciliacao_id: 10,
+    config_estorno_id: 20,
+    config_cancelamento_id: null,
+    config_mapeamento_id: 40,
+    bases: { a: [de(1)], b: [de(4)] },
+    ...campos,
+});
+function de(id: number): BaseDoJob {
+    const b = BASES.find((x) => x.id === id)!;
+    return { id, nome: b.nome!, periodo: b.periodo, periodoChave: b.periodoChave };
+}
+const VARIAS = { estorno: [regra(21, "Por valor"), regra(20, "Estorno por documento")] };
+
+const escolher = (endereco = "", p: Partial<Parameters<typeof escolhaInicial>[0]> = {}) =>
+    escolhaInicial({ url: new URLSearchParams(endereco), bases: BASES, regras: regras(), ...p });
+
+it("o endereço marca as bases, várias de um lado também", () => {
+    expect(escolher("a=1&b=4")).toMatchObject({ a: [1], b: [4] });
+    expect(escolher("a=1&a=2&b=4")).toMatchObject({ a: [1, 2], b: [4] });
+    expect(escolher()).toMatchObject({ a: [], b: [], nome: "" });
+});
+
+it.each(["a=4&b=1", "a=99", "a=abc&b=", "a=1.5", "a=-1"])("endereço que não serve não marca nada: %s", (endereco) => {
+    expect(escolher(endereco)).toMatchObject({ a: [], b: [] });
+});
+
+it("base que não foi lida não é marcada; a que está sendo lida, sim", () => {
+    const bases = [base(1, "CONTABIL", null, { tabela_sqlite: null, ingest_status: "FAILED" }), base(4, "FISCAL", null, { tabela_sqlite: null, ingest_in_progress: true })];
+    expect(escolher("a=1&b=4", { bases })).toMatchObject({ a: [], b: [4] });
+});
+
+it("com uma regra de cada tipo, todas as etapas vêm marcadas e escolhidas", () => {
+    // Nem a última, que não usou cancelamento, muda isso.
+    for (const ultima of [undefined, job()]) {
+        const escolha = escolher("", { ultima });
+        expect([...escolha.etapas].sort()).toEqual(["cancelamento", "conciliacao", "estorno"]);
+        expect(escolha).toMatchObject({ conciliacao: 10, estorno: 20, cancelamento: 30, mapeamento: 40 });
+    }
+});
+
+it("com várias, vale a da última conciliação", () => {
+    const escolha = escolher("", { regras: regras(VARIAS), ultima: job() });
+    expect(escolha.estorno).toBe(20);
+    expect(escolha.etapas).toContain("estorno");
+});
+
+it("com várias e a última sem nenhuma do tipo, a etapa vem desmarcada", () => {
+    const escolha = escolher("", { regras: regras(VARIAS), ultima: job({ etapas: ["conciliacao"], config_estorno_id: null }) });
+    expect(escolha.estorno).toBeUndefined();
+    expect(escolha.etapas).not.toContain("estorno");
+});
+
+it("se a última usou uma que não vale mais, a etapa continua marcada e a pessoa escolhe outra", () => {
+    const escolha = escolher("", { regras: regras(VARIAS), ultima: job({ config_estorno_id: 99 }) });
+    expect(escolha.estorno).toBeUndefined();
+    expect(escolha.etapas).toContain("estorno");
+});
+
+it("sem nenhuma conciliação feita, só comparar as bases vem marcado entre os tipos com várias", () => {
+    const varias = [regra(1, "x"), regra(2, "y")];
+    const escolha = escolher("", { regras: { conciliacao: varias, estorno: varias, cancelamento: varias, mapeamento: varias } });
+    expect(escolha.etapas).toEqual(["conciliacao"]);
+    expect(escolha.conciliacao).toBeUndefined();
+    expect(escolha.mapeamento).toBeUndefined();
+});
+
+it.each([0, false])("regra inativa (%s) não entra, e sem outra a etapa vem desmarcada", (inativa) => {
+    expect(escolher("", { regras: regras({ estorno: [regra(20, "Velha", inativa)] }) }).etapas).not.toContain("estorno");
+    const comOutra = escolher("", { regras: regras({ estorno: [regra(20, "Velha", inativa), regra(21, "Nova")] }), ultima: job() });
+    expect(comOutra.estorno).toBe(21);
+});
+
+it("o mapeamento segue as mesmas regras", () => {
+    const varios = { mapeamento: [regra(41, "Outro"), regra(40, "Entradas")] };
+    expect(escolher("", { regras: regras(varios), ultima: job() }).mapeamento).toBe(40);
+    expect(escolher("", { regras: regras(varios), ultima: job({ config_mapeamento_id: null }) }).mapeamento).toBeUndefined();
+});
+
+it("repetir uma conciliação traz bases, regras, etapas e nome", () => {
+    const escolha = escolher("de=3", { de: job({ bases: { a: [de(1), de(2)], b: [de(4)] } }) });
+    expect(escolha).toMatchObject({ nome: "Fechamento de outubro", a: [1, 2], b: [4], conciliacao: 10, estorno: 20, mapeamento: 40 });
+    expect([...escolha.etapas].sort()).toEqual(["conciliacao", "estorno"]);
+});
+
+it("repetir uma sem mapeamento não acrescenta um", () => {
+    expect(escolher("de=3", { de: job({ config_mapeamento_id: null }) }).mapeamento).toBeUndefined();
+});
+
+it("o nome que era o sugerido volta a seguir as bases", () => {
+    expect(escolher("de=3", { de: job({ nome: "Razão 10/2025" }) }).nome).toBe("");
+    // Só com a fiscal, a sugestão vinha dela.
+    expect(escolher("de=3", { de: job({ nome: "Livro 10/2025", etapas: ["cancelamento"], bases: { a: [], b: [de(4)] } }) }).nome).toBe("");
+});
+
+it("as bases do endereço valem mais que as da repetida, até quando não sobrou nenhuma", () => {
+    expect(escolher("de=3&a=2&b=", { de: job() })).toMatchObject({ a: [2], b: [], estorno: 20 });
+});
+
+const fora = (de: JobConciliacao, p: Partial<Parameters<typeof ficouDeFora>[0]> = {}) =>
+    ficouDeFora({ url: new URLSearchParams("de=3"), bases: BASES, regras: regras(), de, ...p });
+
+it("nada a dizer quando tudo ainda existe", () => {
+    expect(fora(job())).toEqual([]);
+});
+
+it("base ou regra excluída desde então fica de fora, e isso é dito", () => {
+    const antiga = job({
+        bases: { a: [de(1), { id: 77, nome: "Razão antigo", periodo: "09/2025", periodoChave: "2025-09" }], b: [de(4)] },
+        config_estorno_id: 99,
+        config_mapeamento_id: 98,
+    });
+    const { a, estorno, etapas, mapeamento } = escolher("de=3", { de: antiga, regras: regras(VARIAS) });
+    expect({ a, estorno, mapeamento }).toEqual({ a: [1], estorno: undefined, mapeamento: undefined });
+    expect(etapas).toContain("estorno");
+    expect(fora(antiga, { regras: regras(VARIAS) })).toEqual([
+        "A base Razão antigo, 09/2025 não existe mais e ficou de fora.",
+        "A regra de estorno foi excluída e ficou de fora.",
+        "O mapeamento foi excluído e ficou de fora.",
+    ]);
+});
+
+it("diz o nome da inativa, e o da que entrou no lugar por ser a única", () => {
+    const inativa = regra(20, "Estorno por documento", 0);
+    expect(fora(job(), { regras: regras({ estorno: [inativa] }) })).toEqual(["A regra Estorno por documento está inativa e ficou de fora."]);
+    expect(fora(job(), { regras: regras({ estorno: [inativa, regra(21, "Por valor")] }) })).toEqual([
+        "A regra Estorno por documento está inativa e ficou de fora. Entrou Por valor, a única ativa.",
+    ]);
+});
+
+it("base que não pode mais ser usada, e lado de que não se sabe a base", () => {
+    const bases = [base(1, "CONTABIL", "10/2025", { tabela_sqlite: null }), ...BASES.slice(1)];
+    expect(fora(job(), { bases })).toEqual(["A base Razão, 10/2025 não foi lida e ficou de fora."]);
+    expect(fora(job({ bases: { a: [], b: [de(4)] } }))).toEqual(["A base contábil dela não foi encontrada. Marque de novo."]);
+    // Já escolhidas de novo: o aviso não serve mais.
+    expect(fora(job(), { bases, url: new URLSearchParams("de=3&a=2&b=4") })).toEqual([]);
+});

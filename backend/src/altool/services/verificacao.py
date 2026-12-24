@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 from ..domain.avisos import ALERTA, MAX_EXEMPLOS, Aviso, numero
 from ..domain.chaves import rotulo_chave
@@ -12,11 +12,17 @@ from ..domain.chaves import rotulo_chave
 Par = tuple[str, str]
 
 
-class ColunasAusentes(ValueError):
-    """A configuração usa colunas que as bases não têm. `faltas`: uma frase por coluna."""
+Falta = dict[str, str]
 
-    def __init__(self, faltas: Sequence[str]) -> None:
-        super().__init__("\n".join(faltas))
+
+class ColunasAusentes(ValueError):
+    """A configuração usa colunas que as bases não têm.
+
+    `faltas`: {"lado": "a" | "b", "coluna", "base", "mensagem"}, com os nomes que a tela mostra.
+    """
+
+    def __init__(self, faltas: Sequence[Falta]) -> None:
+        super().__init__("\n".join(f["mensagem"] for f in faltas))
         self.faltas = list(faltas)
 
 
@@ -34,21 +40,31 @@ def _usos(fotografia: dict[str, Any], lado: str) -> list[tuple[str, str]]:
 
 
 def faltas_da_base(
-    fotografia: dict[str, Any], lado: str, nome: str, existentes: set[str]
-) -> list[str]:
+    fotografia: dict[str, Any], lado: str, base: str, existentes: set[str],
+    titulos: Mapping[str, str] | None = None,
+) -> list[Falta]:
+    """`base` é como a tela chama a base; `titulos`, {coluna: título na planilha}.
+
+    A tela lê "estorno" e "cancelamento" entre os parênteses para saber qual regra corrigir.
+    """
     ausentes: dict[str, list[str]] = {}
     for coluna, uso in _usos(fotografia, lado):
         if coluna not in existentes and uso not in ausentes.setdefault(coluna, []):
             ausentes[coluna].append(uso)
-    return [f'A coluna "{coluna}" ({", ".join(para)}) não existe na base "{nome}".'
-            for coluna, para in ausentes.items()]
+    faltas = []
+    for coluna, para in ausentes.items():
+        titulo = (titulos or {}).get(coluna) or coluna
+        faltas.append({
+            "lado": lado[-1], "coluna": titulo, "base": base,
+            "mensagem": f'A coluna "{titulo}" ({", ".join(para)}) não existe na base "{base}".'})
+    return faltas
 
 
 def verificar_colunas(
     fotografia: dict[str, Any], colunas_a: set[str], colunas_b: set[str]
 ) -> list[str]:
     """O que a configuração usa e a base não tem: chaves, valor, estorno e cancelamento."""
-    return [f for lado, cols in (("base_a", colunas_a), ("base_b", colunas_b))
+    return [f["mensagem"] for lado, cols in (("base_a", colunas_a), ("base_b", colunas_b))
             if fotografia[lado] for f in faltas_da_base(fotografia, lado, fotografia[lado]["nome"], cols)]
 
 

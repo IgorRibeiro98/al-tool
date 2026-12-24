@@ -1,0 +1,141 @@
+import { Plus } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { AreaTracejada } from "@/components/razonete/AreaTracejada";
+import { Opcao } from "@/components/razonete/Opcao";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import type { Lado } from "../resultado/filtros";
+import { achada, detalheDaBase, impedimento, nomeDaBase, TIPO_DO_LADO } from "./basesDaNova";
+import { ColunasQueFaltam } from "./ColunasQueFaltam";
+import type { Falta } from "./faltas";
+import { Problema } from "./Problema";
+import { DO_LADO } from "./textosDaNova";
+import { useImportar } from "./useImportar";
+
+/** Com mais que isto, procurar é mais rápido que rolar. */
+const CABEM_SEM_BUSCA = 12;
+
+type LadoDaNovaProps = {
+    lado: Lado;
+    /** `id` do título da coluna. */
+    titulo: string;
+    /** As do lado, na ordem em que aparecem. */
+    bases: Base[];
+    marcadas: number[];
+    aoMarcar: (id: number, marcada: boolean) => void;
+    /** Por que nenhuma etapa usa este lado; nulo se alguma usa. */
+    semUso: string | null;
+    problema?: string;
+    faltas: Falta[];
+};
+
+export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, problema, faltas }: LadoDaNovaProps) {
+    const id = useId();
+    const [busca, setBusca] = useState("");
+    const importar = useImportar();
+    const lista = useRef<HTMLUListElement>(null);
+    const { base: qual } = DO_LADO[lado];
+
+    // Quem chega com bases já marcadas tem de vê-las. A primeira por último: se não couberem todas, é ela que fica.
+    useLayoutEffect(() => {
+        const vistas = lista.current?.querySelectorAll("[data-marcada]");
+        [vistas?.[vistas.length - 1], vistas?.[0]].forEach((item) => item?.scrollIntoView({ block: "nearest" }));
+    }, []);
+
+    const naTela = bases.filter((b) => marcadas.includes(b.id) || achada(b, busca));
+    const nadaAchado = busca.trim() !== "" && !bases.some((b) => achada(b, busca));
+    const soltas = faltas.filter((f) => f.baseId == null);
+    const aviso = semUso ? `${id}-uso` : problema ? `${id}-problema` : undefined;
+
+    return (
+        <div className="flex min-h-0 min-w-0 flex-col text-sm">
+            {semUso && (
+                <p id={`${id}-uso`} className="mx-4 shrink-0 px-2.5 pt-3 leading-5">
+                    {semUso}
+                </p>
+            )}
+            <fieldset disabled={!!semUso} aria-labelledby={titulo} aria-describedby={aviso} className="flex min-h-0 min-w-0 flex-1 flex-col">
+                {bases.length > CABEM_SEM_BUSCA && (
+                    // Fora da parte que rola: a tela pode abrir já rolada até uma base marcada.
+                    <div className={cn("shrink-0 px-4 pt-3", semUso && "opacity-60")}>
+                        <label htmlFor={`${id}-busca`} className="mb-1 block font-semibold">
+                            Procurar base
+                        </label>
+                        <Input
+                            id={`${id}-busca`}
+                            type="search"
+                            className="h-9 disabled:opacity-100"
+                            autoComplete="off"
+                            value={busca}
+                            onChange={(e) => setBusca(e.target.value)}
+                            // Enter aqui é de quem procura, e não de quem terminou.
+                            onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+                        />
+                    </div>
+                )}
+                {/* `relative`: os campos escondidos do Radix são absolutos, e fora daqui esticariam a página. */}
+                <div className="relative min-h-0 flex-1 overflow-y-auto px-4 py-3">
+                    {soltas.length > 0 && (
+                        <div data-problema="">
+                            <ColunasQueFaltam faltas={soltas} className="px-2.5 pb-2" />
+                        </div>
+                    )}
+                    <div data-problema={problema && ""}>
+                        {problema && (
+                            <Problema id={`${id}-problema`} className="px-2.5 pb-2 font-semibold">
+                                {problema}
+                            </Problema>
+                        )}
+                        {bases.length === 0 && <p className="px-2.5 pb-3 pt-1">Nenhuma {qual} ainda.</p>}
+                        <ul ref={lista} className="space-y-0.5">
+                            {naTela.map((b) => {
+                                const marcada = marcadas.includes(b.id);
+                                const dela = faltas.filter((f) => f.baseId === b.id);
+                                const motivo = impedimento(b);
+                                const explicacao = `${id}-${b.id}`;
+                                return (
+                                    <li key={b.id} className="scroll-my-3" data-marcada={marcada ? "" : undefined} data-problema={dela.length > 0 ? "" : undefined}>
+                                        <Opcao
+                                            nome={nomeDaBase(b)}
+                                            detalhe={detalheDaBase(b)}
+                                            marcada={marcada}
+                                            aoMudar={(sim) => aoMarcar(b.id, sim)}
+                                            desabilitada={!!semUso || !!motivo}
+                                            explicadaPor={motivo || dela.length > 0 ? explicacao : undefined}
+                                        />
+                                        {motivo && (
+                                            <p
+                                                id={explicacao}
+                                                className={cn("-mt-1.5 pb-2 pl-9 pr-2.5 text-[13px] leading-5 [overflow-wrap:anywhere]", semUso && "opacity-60")}
+                                            >
+                                                {motivo}
+                                            </p>
+                                        )}
+                                        {dela.length > 0 && <ColunasQueFaltam id={explicacao} faltas={dela} className="px-2.5 pb-2 pt-1.5" />}
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                        {nadaAchado && (
+                            <p role="status" className="px-2.5 py-2 leading-5 [overflow-wrap:anywhere]">
+                                Nenhuma{marcadas.length > 0 && " outra"} base com “{busca.trim()}”.
+                            </p>
+                        )}
+                        {!semUso && marcadas.length > 1 && (
+                            <p className="p-2.5 leading-5 text-muted-foreground">{marcadas.length} bases marcadas entram juntas, como uma só.</p>
+                        )}
+                        <div className={semUso ? "mt-2 opacity-60" : "mt-2"}>
+                            <AreaTracejada
+                                aoClicar={() => importar(TIPO_DO_LADO[lado])}
+                                aoSoltar={semUso ? undefined : (arquivos) => importar(TIPO_DO_LADO[lado], { arquivos })}
+                            >
+                                <Plus aria-hidden="true" className="size-4 shrink-0" />
+                                Importar {qual}
+                            </AreaTracejada>
+                        </div>
+                    </div>
+                </div>
+            </fieldset>
+        </div>
+    );
+}

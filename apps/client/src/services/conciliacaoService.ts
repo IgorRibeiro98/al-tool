@@ -1,7 +1,7 @@
 import api from '@/services/api';
 
 /** Da mais nova para a mais antiga. */
-export function fetchConciliacoes(params: { page: number; pageSize: number }) {
+export function fetchConciliacoes(params: { page: number; pageSize: number; status?: JobStatus }) {
     return api.get<PaginatedResult<JobConciliacao>>('/conciliacoes', { params });
 }
 
@@ -10,17 +10,23 @@ export function fetchPendencias() {
     return api.get<{ data: Pendencia[] }>('/conciliacoes/pendencias');
 }
 
-export function createConciliacao(data: {
+/** Coluna que uma regra usa e a base não tem. `base` vem com o período: "Razão, 11/2025". */
+export type FaltaDeColuna = { lado: 'a' | 'b'; coluna: string; base: string; mensagem: string };
+
+export type PedidoDeConciliacao = {
     nome?: string;
     etapas: EtapaConciliacao[];
     configConciliacaoId?: number | null;
     configEstornoId?: number | null;
     configCancelamentoId?: number | null;
     configMapeamentoId?: number | null;
-    // Vazio: usa a base da configuração.
+    // Vazio, com o lado em uso: a API usa a base da regra, que pode ser de outro mês.
     basesContabeis?: number[];
     basesFiscais?: number[];
-}) {
+};
+
+/** Recusada por coluna que falta, a resposta traz `faltas`. */
+export function createConciliacao(data: PedidoDeConciliacao) {
     return api.post('/conciliacoes', data);
 }
 

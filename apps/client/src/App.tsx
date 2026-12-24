@@ -28,7 +28,7 @@ const KeysPairs = lazy(() => import("./pages/KeysPairs"));
 const NewConfigMapeamento = lazy(() => import("./pages/NewConfigMapeamento"));
 const EditConfigMapeamento = lazy(() => import("./pages/EditConfigMapeamento"));
 const Conciliacoes = lazy(() => import("./pages/conciliacoes/Conciliacoes"));
-const NewConciliacao = lazy(() => import("./pages/NewConciliacao"));
+const NovaConciliacao = lazy(() => import("./pages/conciliacoes/NovaConciliacao"));
 const Resultado = lazy(() => import("./pages/resultado/Resultado"));
 const Atribuicoes = lazy(() => import("./pages/Atribuicoes"));
 const NewAtribuicao = lazy(() => import("./pages/NewAtribuicao"));
@@ -106,6 +106,7 @@ const App = () => (
                             <Route path="/" element={<Layout />}>
                                 <Route index element={<Conciliacoes />} />
                                 <Route path="conciliacoes" element={<Navigate to="/" replace />} />
+                                <Route path="conciliacoes/new" element={<NovaConciliacao />} />
                                 <Route path="conciliacoes/:id" element={<Resultado />} />
                                 <Route path="regras" element={<IndiceProvisorio />} />
                                 <Route element={<MargemDasTelasAntigas />}>
@@ -127,7 +128,6 @@ const App = () => (
                                     <Route path="configs/subtypes" element={<ConfigSubtypes />} />
                                     <Route path="configs/mapeamento/new" element={<NewConfigMapeamento />} />
                                     <Route path="configs/mapeamento/:id" element={<EditConfigMapeamento />} />
-                                    <Route path="conciliacoes/new" element={<NewConciliacao />} />
                                     <Route path="atribuicoes" element={<Atribuicoes />} />
                                     <Route path="atribuicoes/new" element={<NewAtribuicao />} />
                                     <Route path="atribuicoes/:id" element={<AtribuicaoDetails />} />

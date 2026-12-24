@@ -72,32 +72,42 @@ const childText = (child: React.ReactNode): string => {
     return '';
 };
 
+const MINIMO_PARA_BUSCAR = 8;
+
+const contarOpcoes = (children: React.ReactNode): number =>
+    React.Children.toArray(children).reduce<number>((soma, ch) => {
+        if (!React.isValidElement<SelectChildProps>(ch)) return soma;
+        return soma + (ch.type === SelectItem ? 1 : contarOpcoes(ch.props.children));
+    }, 0);
+
+// Fora da busca, o item só some da vista. Se saísse da árvore, o Radix trocaria o item que ele guarda para receber
+// o foco e o levaria para lá, tirando-o de quem digita.
+const mostrar = (ch: React.ReactElement<SelectChildProps & { style?: React.CSSProperties }>, serve: boolean) =>
+    serve ? ch : React.cloneElement(ch, { style: { ...ch.props.style, display: 'none' } });
+
 const SelectContent = React.forwardRef<
     React.ElementRef<typeof SelectPrimitive.Content>,
     React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content> & { searchable?: boolean }
 >(({ className, children, position = "popper", searchable = true, ...props }, ref) => {
     const [query, setQuery] = React.useState('');
+    const comBusca = searchable && contarOpcoes(children) >= MINIMO_PARA_BUSCAR;
 
     const filteredChildren = React.useMemo(() => {
-        if (!searchable || !query) return children;
+        if (!comBusca) return children;
         const q = normalize(query);
-        const arr = React.Children.toArray(children);
-        return arr.map((ch): React.ReactNode => {
-            if (!ch || !React.isValidElement<SelectChildProps>(ch)) return null;
-            const isGroup = ch.type && (ch.type === SelectGroup || String(ch.type).toLowerCase().includes('group'));
-            if (isGroup && ch.props.children) {
-                const groupChildren = React.Children.toArray(ch.props.children).filter((gc) => {
-                    const source = React.isValidElement<SelectChildProps>(gc) && gc.props.children ? gc.props.children : gc;
-                    return normalize(childText(source)).includes(q);
-                });
-                if (groupChildren.length === 0) return null;
-                return React.cloneElement(ch, { ...ch.props }, groupChildren);
-            }
-            const text = normalize(childText(ch.props.children));
-            if (text.includes(q)) return ch;
-            return null;
-        }).filter(Boolean);
-    }, [children, query, searchable]);
+        const serve = (ch: React.ReactNode) =>
+            !q || normalize(childText(React.isValidElement<SelectChildProps>(ch) ? ch.props.children : ch)).includes(q);
+        // Também sem nada digitado: a primeira letra não pode trocar as `key`, que o `toArray` reescreve.
+        return React.Children.toArray(children).map((ch) => {
+            if (!React.isValidElement<SelectChildProps>(ch)) return q ? null : ch;
+            if (ch.type !== SelectGroup) return mostrar(ch, serve(ch));
+            const doGrupo = React.Children.toArray(ch.props.children);
+            return mostrar(
+                React.cloneElement(ch, {}, doGrupo.map((gc) => (React.isValidElement<SelectChildProps>(gc) ? mostrar(gc, serve(gc)) : gc))),
+                doGrupo.some(serve),
+            );
+        });
+    }, [children, query, comBusca]);
 
     return (
         <SelectPrimitive.Portal>
@@ -120,7 +130,7 @@ const SelectContent = React.forwardRef<
                         "h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)]",
                     )}
                 >
-                    {searchable && (
+                    {comBusca && (
                         <div className="px-2 pb-2">
                             <input
                                 type="text"

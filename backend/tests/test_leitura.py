@@ -19,6 +19,7 @@ from altool.services.atribuicoes import AtribuicaoService
 from altool.services.jobs import process_pending_once
 from altool.services.keys import KeysService
 from altool.services.maintenance import MaintenanceService
+from altool.services.verificacao import ColunasAusentes
 from cenario import Cenario
 
 CAB = ["Nota", "Valor"]
@@ -154,6 +155,20 @@ def test_telas_abrem_durante_uma_rodada(c: Cenario) -> None:
     assert len(previa["rows"]) == 1
     assert base["rowCount"] == 1
     assert atribuido["total"] == 1
+
+
+def test_criar_conciliacao_nao_espera_a_rodada_que_esta_em_curso(c: Cenario) -> None:
+    """Faltando coluna, a conferência olha a tabela: era aí que o pedido ficava preso."""
+    a, b = _bases(c)
+    outra = c.base("FISCAL", [["NF", "Valor"], [1, 10]])
+    cfg = c.configs.create_conciliacao(
+        nome="cfg", base_contabil_id=a, base_fiscal_id=b,
+        chaves_contabil={"CHAVE_1": ["nota"]}, chaves_fiscal={"CHAVE_1": ["nota"]},
+        coluna_conciliacao_contabil="valor", coluna_conciliacao_fiscal="valor")
+    with c.data.use():
+        [erro] = _em_thread(lambda: c.concil.create_job(
+            {"configConciliacaoId": cfg["id"], "basesFiscais": [outra]}))
+    assert isinstance(erro, ColunasAusentes)
 
 
 def test_resultado_abre_durante_uma_exportacao(c: Cenario, monkeypatch) -> None:  # type: ignore[no-untyped-def]

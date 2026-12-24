@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Download, Info, Trash2 } from "lucide-react";
+import { Download, Info, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CabecalhoPagina } from "@/components/razonete/CabecalhoPagina";
@@ -50,6 +50,7 @@ export function CabecalhoDaRodada({ job }: { job: JobConciliacao }) {
                             rotulo="Mais ações"
                             itens={[
                                 { rotulo: "Detalhes da rodada", icone: Info, aoEscolher: () => setAberto("rodada") },
+                                { rotulo: "Rodar de novo", icone: RefreshCw, aoEscolher: () => navegar(`/conciliacoes/new?de=${job.id}`) },
                                 "separador",
                                 { rotulo: "Excluir conciliação", icone: Trash2, destrutivo: true, aoEscolher: () => setAberto("excluir") },
                             ]}

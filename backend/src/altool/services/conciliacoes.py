@@ -92,7 +92,7 @@ class ConciliacaoService:
         self._conferir_regras(job)
         if self._fotos.importadas(job):
             bases = self._fotos.bases(job)
-            self._conferir_colunas(self._fotos.montar({**job, "id": 0}, bases), bases)
+            self._conferir_colunas(job, self._fotos.montar({**job, "id": 0}, bases), bases)
         with self._store.tx() as con:
             cur = con.execute(
                 f"INSERT INTO {TABLE} (nome, status, {', '.join(job)}, pipeline_stage, "
@@ -118,22 +118,27 @@ class ConciliacaoService:
                 raise ValueError(f"A configuração de {nome} escolhida não existe mais.")
 
     def _conferir_colunas(
-        self, foto: dict[str, Any], bases: dict[str, list[dict[str, Any]]]
+        self, job: Any, foto: dict[str, Any], bases: dict[str, list[dict[str, Any]]]
     ) -> None:
         """Levanta `ColunasAusentes` se a configuração usa coluna que alguma base não tem."""
         def na_tabela(base: dict[str, Any]) -> set[str]:
-            with self._data.use() as con:
+            # `ler`: quem está criando uma conciliação não pode esperar a que está rodando.
+            with self._data.ler() as con:
                 return {d[0] for d in con.execute(
                     f'SELECT * FROM "{base["tabela"]}" LIMIT 0').description}
 
-        def conferir(lado: str, base: dict[str, Any]) -> list[str]:
+        def conferir(lado: str, base: dict[str, Any]) -> list[verificacao.Falta]:
             valor = foto["valor_a" if lado == "base_a" else "valor_b"]
             colunas = {c["nome"] for c in base["colunas"]} | colunas_valor.previstas(
                 self._store, base["id"], valor)
-            # A tabela pode ter colunas fora da lista (ABS de uma escolha anterior). Só a consulta
-            # em caso de falta: o banco pode estar ocupado com outro trabalho.
-            return verificacao.faltas_da_base(foto, lado, base["nome"], colunas) and (
-                verificacao.faltas_da_base(foto, lado, base["nome"], colunas | na_tabela(base)))
+            rotulo = _rotulo_da_base(base)
+            # A tabela pode ter colunas fora da lista (ABS de uma escolha anterior).
+            if not verificacao.faltas_da_base(foto, lado, rotulo, colunas):
+                return []
+            titulos = {**{c["nome"]: c["titulo"] for c in base["colunas"]},
+                       **self._fotos.titulos_da_regra(job, lado)}
+            return verificacao.faltas_da_base(
+                foto, lado, rotulo, colunas | na_tabela(base), titulos)
 
         if faltas := [f for lado in fotografia.LADOS for b in bases[lado] for f in conferir(lado, b)]:
             raise verificacao.ColunasAusentes(faltas)
@@ -144,7 +149,7 @@ class ConciliacaoService:
         self._conferir_regras(job)
         bases = self._fotos.bases(job)
         previa = self._fotos.montar(job, bases)
-        self._conferir_colunas(previa, bases)
+        self._conferir_colunas(job, previa, bases)
         # Antes da fotografia definitiva, para que ABS e Inverter façam parte dela.
         for lado, valor in (("base_a", previa["valor_a"]), ("base_b", previa["valor_b"])):
             for base in bases[lado]:
@@ -289,10 +294,8 @@ class ConciliacaoService:
         job = self._job(job_id)
         if job is None:
             return None
-        foto = json.loads(job["fotografia"]) if job.get("fotografia") else {}
-        bases = _bases_da_foto(foto)
-        _completar_periodo(bases, self._bases_de_hoje(
-            [b["id"] for lado in bases.values() for b in lado]))
+        bases = {lado: [{k: v for k, v in b.items() if k != "linhas"} for b in do_lado]
+                 for lado, do_lado in self._bases_da_lista([job])[job_id].items()}
         return {"job": {**_publico(job), **self._nomes_das_regras(job), "bases": bases},
                 "metrics": self._metrics(job)}
 
@@ -638,6 +641,11 @@ def _resumo_gravado(job: dict[str, Any]) -> dict[str, Any] | None:
     except ValueError:
         _log.warning("Conciliação %s com o resumo ilegível", job.get("id"))
         return None
+
+
+def _rotulo_da_base(base: dict[str, Any]) -> str:
+    """"Razão, 11/2025": bases de meses diferentes costumam ter o mesmo nome."""
+    return ", ".join(x for x in (base["nome"], base["periodo"]) if x)
 
 
 def _bases_da_foto(foto: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:

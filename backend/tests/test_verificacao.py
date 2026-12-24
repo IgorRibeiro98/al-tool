@@ -9,7 +9,7 @@ from cenario import Cenario
 from fastapi.testclient import TestClient
 
 from altool.api.app import create_app
-from altool.services.verificacao import verificar_colunas
+from altool.services.verificacao import ColunasAusentes, verificar_colunas
 
 CAB = ["Nota", "Valor", "Serie"]
 
@@ -58,8 +58,44 @@ def test_api_recusa_antes_de_criar_o_job(c: Cenario) -> None:
     cliente = TestClient(create_app(store=c.store, data=c.data))
     r = cliente.post("/api/conciliacoes", json={"configConciliacaoId": cfg["id"], "baseFiscalId": outra})
     assert r.status_code == 400
-    assert r.json()["faltas"] == ['A coluna "nota" (Chave_01) não existe na base "FISCAL 3".']
+    assert r.json()["faltas"] == [{
+        "lado": "b", "coluna": "Nota", "base": "FISCAL 3",
+        "mensagem": 'A coluna "Nota" (Chave_01) não existe na base "FISCAL 3".'}]
     assert c.concil.list_jobs()["total"] == 0
+
+
+def test_faltas_dos_dois_lados_dizem_a_base_pelo_periodo(c: Cenario) -> None:
+    """Bases de meses diferentes costumam ter o mesmo nome: só o período diz qual é a que falta."""
+    a, b = c.base("CONTABIL", [CAB, [1, 10, "x"]]), c.base("FISCAL", [CAB, [1, 10, "x"]])
+    boa, ruim = (c.base("CONTABIL", [cab, [1, 10, "x"]], nome="Razão", periodo=periodo)
+                 for cab, periodo in ((CAB, "10/2025"), (["NF", "Valor", "Serie"], "11/2025")))
+    outra = c.base("FISCAL", [["Nota", "Total"], [1, 10]], nome="Livro")
+    with pytest.raises(ColunasAusentes) as e:
+        c.concil.create_job({"configConciliacaoId": _config(c, a, b)["id"],
+                             "basesContabeis": [boa, ruim], "basesFiscais": [outra]})
+    assert [(f["lado"], f["coluna"], f["base"]) for f in e.value.faltas] == [
+        ("a", "Nota", "Razão, 11/2025"), ("b", "Valor", "Livro")]
+    assert str(e.value) == (
+        'A coluna "Nota" (Chave_01) não existe na base "Razão, 11/2025".\n'
+        'A coluna "Valor" (valor) não existe na base "Livro".')
+
+
+def test_titulo_da_coluna_vem_da_base_da_regra(c: Cenario) -> None:
+    """É o que a pessoa via ao criar a regra; sem essa base, sobra o nome interno."""
+    doc = ["Documento", "Estorno c/", "Valor"]
+    da_regra, sem = c.base("CONTABIL", [doc, ["1", "", 5]]), c.base("CONTABIL", [CAB, [1, 10, "x"]])
+    regra = c.configs.create_estorno(
+        nome="e", base_id=da_regra, coluna_a="estorno_c_", coluna_b="documento", coluna_soma="valor")
+    corpo = {"etapas": ["estorno"], "configEstornoId": regra["id"], "basesContabeis": [sem]}
+
+    def colunas() -> list[str]:
+        with pytest.raises(ColunasAusentes) as e:
+            c.concil.create_job(corpo)
+        return [f["coluna"] for f in e.value.faltas]
+
+    assert colunas() == ["Estorno c/", "Documento"]
+    c.bases.delete_base(da_regra)
+    assert colunas() == ["estorno_c_", "documento"]
 
 
 def test_job_confere_de_novo_ao_iniciar(c: Cenario) -> None:

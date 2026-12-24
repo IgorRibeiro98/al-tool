@@ -58,6 +58,14 @@ class Fotografo:
             for r in rows
         ]
 
+    def titulos_da_regra(self, job: Any, lado: str) -> dict[str, str]:
+        """{coluna: título} nas bases com que as regras foram criadas; a de conciliação manda."""
+        etapa, coluna = {"base_a": (ESTORNO, "base_contabil_id"),
+                         "base_b": (CANCELAMENTO, "base_fiscal_id")}[lado]
+        config = self._config(job) if CONCILIACAO in etapas(job) else {}
+        donas = ((self._regra(job, etapa) or {}).get("base_id"), config.get(coluna))
+        return {c["nome"]: c["titulo"] for dona in donas for c in self.colunas(dona)}
+
     def ids(self, job: Any, *, tolerante: bool = False) -> dict[str, list[int]]:
         """As bases de cada lado que alguma etapa usa: as do job ou, sem escolha, as da regra.
 

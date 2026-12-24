@@ -909,7 +909,7 @@ it("rodada que falhou mostra o erro e o caminho para rodar de novo", async () =>
     servidor.job = conciliacao({ status: "FAILED", erro: "Falta a coluna Nota Fiscal na base Razão 223." });
     abrir();
     expect(await screen.findByRole("alert")).toHaveTextContent("Falta a coluna Nota Fiscal na base Razão 223.");
-    expect(screen.getByRole("link", { name: "Rodar de novo" })).toHaveAttribute("href", "/conciliacoes/new");
+    expect(screen.getByRole("link", { name: "Rodar de novo" })).toHaveAttribute("href", "/conciliacoes/new?de=3");
     expect(screen.queryByText("Esta conciliação não existe mais")).not.toBeInTheDocument();
     expect(screen.queryByRole("grid")).not.toBeInTheDocument();
     expect(fetchNotas).not.toHaveBeenCalled();

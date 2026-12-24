@@ -113,9 +113,7 @@ def test_rodada_guarda_o_resumo_e_a_lista_o_devolve_como_objeto(c) -> None:  # t
                "linhas": 4}],
         "b": [{"id": b, "nome": "Livro", "periodo": "11/2025", "periodoChave": "2025-11",
                "linhas": 3}]}
-    assert c.concil.get_with_metrics(job)["job"]["bases"] == {
-        x: [{k: v for k, v in base.items() if k != "linhas"} for base in lado]
-        for x, lado in item["bases"].items()}
+    assert c.concil.get_with_metrics(job)["job"]["bases"] == _sem_linhas(item["bases"])
     assert c.concil.get_with_metrics(job)["job"]["resumo"] == contagem
 
 
@@ -201,6 +199,30 @@ def test_pendente_ja_traz_as_bases(c) -> None:  # type: ignore[no-untyped-def]
                "linhas": 4}],
         "b": [{"id": b, "nome": "Livro", "periodo": "11/2025", "periodoChave": "2025-11",
                "linhas": 3}]}
+
+
+def _sem_linhas(bases: dict[str, Any]) -> dict[str, Any]:
+    return {x: [{k: v for k, v in base.items() if k != "linhas"} for base in lado]
+            for x, lado in bases.items()}
+
+
+def test_detalhe_de_quem_nao_rodou_diz_as_bases_que_usaria(c) -> None:  # type: ignore[no-untyped-def]
+    """Rodar de novo uma que falhou com várias bases precisa saber quais eram."""
+    a, b = _bases(c)
+    outra = c.base("CONTABIL", [["Nota", "Valor"], [9, 1]], nome="Razão", periodo="10/2025")
+    _, cfg = _pendente(c, a, b)
+    job = c.concil.create_job({"configConciliacaoId": cfg, "basesContabeis": [outra, a]})["id"]
+
+    def detalhe() -> dict[str, Any]:
+        return c.concil.get_with_metrics(job)["job"]["bases"]
+
+    assert [x["id"] for x in detalhe()["a"]] == [outra, a]
+    assert detalhe() == _sem_linhas(_item(c, job)["bases"])
+    with c.store.tx() as con:
+        con.execute("UPDATE jobs_conciliacao SET status='FAILED' WHERE id=?", (job,))
+    assert [x["periodo"] for x in detalhe()["a"]] == ["10/2025", "11/2025"]
+    c.configs.delete_conciliacao(cfg)
+    assert detalhe() == _sem_linhas(_item(c, job)["bases"])
 
 
 def test_pendente_com_base_excluida_fica_com_o_lado_vazio(c) -> None:  # type: ignore[no-untyped-def]

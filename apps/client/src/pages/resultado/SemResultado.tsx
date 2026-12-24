@@ -51,7 +51,7 @@ export function NaoRodou({ job }: { job: JobConciliacao }) {
                 <p className="mt-1 max-w-[70ch] [overflow-wrap:anywhere]">{erroDaRodada(job)}</p>
             </div>
             <Button asChild className="mt-4 h-9 px-3">
-                <Link to="/conciliacoes/new">Rodar de novo</Link>
+                <Link to={`/conciliacoes/new?de=${job.id}`}>Rodar de novo</Link>
             </Button>
         </Corpo>
     );

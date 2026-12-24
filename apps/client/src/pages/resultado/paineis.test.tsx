@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Layout } from "@/components/Layout";
@@ -191,6 +191,8 @@ function Lista() {
     return <p>A lista de conciliações</p>;
 }
 
+const Repetida = () => <p>Nova conciliação {useLocation().search}</p>;
+
 function abrir({ lista = false } = {}) {
     const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
     if (lista) cache.setQueryData(["conciliacoes"], { data: { data: [servidor.job] } });
@@ -201,6 +203,7 @@ function abrir({ lista = false } = {}) {
                     <Route element={<Layout />}>
                         <Route index element={<Lista />} />
                         <Route path="conciliacoes/:id" element={<Resultado />} />
+                        <Route path="conciliacoes/new" element={<Repetida />} />
                     </Route>
                 </Routes>
             </MemoryRouter>
@@ -754,7 +757,14 @@ it("rodada que falhou oferece Detalhes da rodada e Excluir, e não diz que os da
 
     expect(screen.queryByRole("button", { name: "Exportar" })).not.toBeInTheDocument();
     await usuario.click(screen.getByRole("button", { name: "Mais ações" }));
-    expect((await screen.findAllByRole("menuitem")).map((i) => i.textContent)).toEqual(["Detalhes da rodada", "Excluir conciliação"]);
+    expect((await screen.findAllByRole("menuitem")).map((i) => i.textContent)).toEqual(["Detalhes da rodada", "Rodar de novo", "Excluir conciliação"]);
+});
+
+it("rodar de novo leva à nova conciliação com as escolhas desta", async () => {
+    const { usuario } = abrir();
+    await usuario.click(await screen.findByRole("button", { name: "Mais ações" }));
+    await usuario.click(await screen.findByRole("menuitem", { name: "Rodar de novo" }));
+    expect(await screen.findByText("Nova conciliação ?de=3")).toBeInTheDocument();
 });
 
 it("rodada em andamento não oferece Exportar nem Excluir", async () => {
@@ -781,8 +791,8 @@ it("quem lê os detalhes quando a rodada termina continua lendo", async () => {
 const abrirExcluir = async (usuario: ReturnType<typeof userEvent.setup>) => {
     await usuario.click(await screen.findByRole("button", { name: "Mais ações" }));
     const itens = await screen.findAllByRole("menuitem");
-    expect(itens.map((i) => i.textContent)).toEqual(["Detalhes da rodada", "Excluir conciliação"]);
-    await usuario.click(itens[1]);
+    expect(itens.map((i) => i.textContent)).toEqual(["Detalhes da rodada", "Rodar de novo", "Excluir conciliação"]);
+    await usuario.click(itens[2]);
     return screen.findByRole("alertdialog", { name: "Excluir Fornecedores 10/2025?" });
 };
 const confirmar = () => screen.getByRole("button", { name: "Excluir conciliação" });

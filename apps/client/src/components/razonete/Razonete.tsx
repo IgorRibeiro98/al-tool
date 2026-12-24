@@ -22,6 +22,8 @@ type RazoneteCabecalhoProps = LadosDoT &
     AtributosDaLinha & {
         /** Quantas colunas cada parte cobre, quando as linhas são divididas: sem isso, o leitor de tela troca os lados. */
         vaos?: readonly [number, number, number];
+        /** Fora de um `role="table"`, como no formulário em T: sem os papéis de tabela, os títulos são de quem usa. */
+        semTabela?: boolean;
     };
 
 export function RazoneteCabecalho({
@@ -30,26 +32,28 @@ export function RazoneteCabecalho({
     direita,
     colunas = COLUNAS,
     vaos,
+    semTabela = false,
     className,
     ...props
 }: RazoneteCabecalhoProps) {
+    const papel = semTabela ? undefined : "columnheader";
     return (
         <div
             {...props}
-            role="row"
+            role={semTabela ? undefined : "row"}
             className={cn(
                 "grid items-end border-b-[3px] border-foreground text-sm [&>*]:min-w-0 [&>*]:px-4 [&>*]:pb-1.5",
                 className,
             )}
             style={{ gridTemplateColumns: colunas }}
         >
-            <div role="columnheader" aria-colspan={vaos?.[0]} className="titulo text-[17px]">
+            <div role={papel} aria-colspan={vaos?.[0]} className="titulo text-[17px]">
                 {esquerda}
             </div>
-            <div role="columnheader" aria-colspan={vaos?.[1]} className="text-center text-muted-foreground">
+            <div role={papel} aria-colspan={vaos?.[1]} className="text-center text-muted-foreground">
                 {centro}
             </div>
-            <div role="columnheader" aria-colspan={vaos?.[2]} className="titulo text-[17px]">
+            <div role={papel} aria-colspan={vaos?.[2]} className="titulo text-[17px]">
                 {direita}
             </div>
         </div>

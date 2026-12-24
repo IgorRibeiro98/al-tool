@@ -144,7 +144,7 @@ declare global {
         nome?: string | null;
         config_conciliacao_id?: number | null;
         etapas: EtapaConciliacao[];
-        // bases de cada lado: na lista, sempre; nos detalhes, depois que o job roda
+        // bases de cada lado; antes de rodar, as que ele usaria
         bases?: { a: BaseDoJob[]; b: BaseDoJob[] };
         // contagens gravadas quando a rodada termina; nulo antes disso
         resumo?: import('@/hooks/useNotas').NotasContadas | null;

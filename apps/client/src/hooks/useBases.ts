@@ -9,6 +9,7 @@ type BasesQueryOptions = {
     // Aceita número fixo ou função (polling condicional ao estado dos dados).
     refetchInterval?: UseQueryOptions<Base[]>['refetchInterval'];
     enabled?: boolean;
+    refetchOnMount?: 'always';
 };
 
 /** Lista de bases via react-query. `refetchInterval` opcional para telas com polling. */
@@ -21,6 +22,7 @@ export function useBasesQuery(options?: BasesQueryOptions) {
         },
         refetchInterval: options?.refetchInterval ?? false,
         enabled: options?.enabled ?? true,
+        refetchOnMount: options?.refetchOnMount,
     });
 }
 
