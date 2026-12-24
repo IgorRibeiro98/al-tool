@@ -18,8 +18,8 @@ type ColunasDaOrigemProps = {
     /** As que se podem copiar, na ordem da planilha. */
     colunas: Coluna[];
     escolhidas: Coluna[];
-    /** Os nomes das que o destino tem, se já se sabe. */
-    noDestino: string[] | undefined;
+    /** O título de cada uma que o destino tem, pelo nome interno, se já se sabe. */
+    noDestino: Map<string, string> | undefined;
     aoMarcar: (coluna: Coluna, marcada: boolean) => void;
     problema?: string;
     /** O que há a dizer sobre as que não aparecem ou saíram. */
@@ -39,6 +39,11 @@ export function ColunasDaOrigem({ destino, colunas, escolhidas, noDestino, aoMar
         const botoes = [...fichas.current!.querySelectorAll("button")];
         (botoes[lugar + 1] ?? botoes[lugar - 1] ?? campo.current)?.focus(); // este vai sumir
         aoMarcar(coluna, false);
+    };
+
+    const jaExiste = ({ nome, titulo }: Coluna) => {
+        const la = noDestino?.get(nome);
+        return la && `Já existe na ${NOME_DO_LADO[destino]}${la === titulo ? "" : `, com o título ${la}`}`;
     };
 
     return (
@@ -85,7 +90,7 @@ export function ColunasDaOrigem({ destino, colunas, escolhidas, noDestino, aoMar
                     <Opcao
                         key={c.nome}
                         nome={c.titulo}
-                        detalhe={noDestino?.includes(c.nome) && `Já existe na ${NOME_DO_LADO[destino]}`}
+                        detalhe={jaExiste(c)}
                         marcada={escolhidas.some((e) => e.nome === c.nome)}
                         aoMudar={(sim) => aoMarcar(c, sim)}
                         parada={muitas ? parada(c.nome) : undefined}

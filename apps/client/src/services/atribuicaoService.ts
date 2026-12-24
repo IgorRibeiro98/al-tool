@@ -37,6 +37,8 @@ export type AtribuicaoRun = {
     base_destino?: BaseDaAtribuicao | null;
     /** As copiadas, na ordem escolhida, com o título na planilha de origem. */
     colunas: Array<{ nome: string; titulo: string }>;
+    /** Das copiadas, os nomes das que a base de destino não tinha e ganhou. Nulo se não rodou, ou se não se sabe. */
+    colunas_criadas?: string[] | null;
     /** As do destino que acharam par, e quantas ele tinha. Nulas enquanto não rodou, ou se não se sabe. */
     linhas: number | null;
     total_destino: number | null;
@@ -78,6 +80,13 @@ export function listRuns(page = 1, pageSize = 20, status?: string) {
     return api.get<PaginaDeAtribuicoes>('/atribuicoes/runs', { params });
 }
 
+export type ColunasDaChave = { contabil: string[]; fiscal: string[] };
+
+/** Por que a cópia não foi criada, quando a tela está atrasada (409). `colunas` nulas: a chave foi excluída. */
+export type RecusaDaCopia =
+    | { codigo: 'CHAVES_MUDARAM'; chaves: Array<{ id: number; nome: string | null; colunas: ColunasDaChave | null }> }
+    | { codigo: 'COLUNAS_SUMIRAM'; base: number; colunas: string[] };
+
 export function createRun(data: {
     nome?: string;
     baseOrigemId: number;
@@ -85,7 +94,10 @@ export function createRun(data: {
     modeWrite: 'OVERWRITE' | 'ONLY_EMPTY';
     selectedColumns: string[];
     updateOriginalBase?: boolean;
-    keysPairs: Array<{ keysPairId: number; keyIdentifier?: string; ordem?: number }>;
+    /** `colunas`: as que a tela mostrou. Se a chave não é mais assim, a cópia é recusada; se é, roda com elas. */
+    keysPairs: Array<{ keysPairId: number; keyIdentifier?: string; ordem?: number; colunas?: ColunasDaChave }>;
+    /** Repetir o pedido com o mesmo devolve a que ele já criou. */
+    identificador?: string;
 }) {
     return api.post<AtribuicaoRun>('/atribuicoes/runs', data);
 }

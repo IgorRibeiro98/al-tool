@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from ...services.atribuicoes import AtribuicaoService
+from ...services.atribuicoes import AtribuicaoService, Recusada
 
 router = APIRouter(prefix="/atribuicoes", tags=["atribuicoes"])
 
@@ -20,6 +20,8 @@ def _svc(request: Request) -> AtribuicaoService:
 def create_run(request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
     try:
         run = _svc(request).create_run(body)
+    except Recusada as e:
+        return JSONResponse(status_code=409, content={"error": str(e), **e.dados})
     except ValueError as e:
         return JSONResponse(status_code=400, content={"error": str(e)})
     return JSONResponse(status_code=201, content=run)

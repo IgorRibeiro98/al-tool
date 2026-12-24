@@ -2,9 +2,11 @@
 
     {"quando": "2026-12-24 12:00:00", "origem": base | None, "destino": base | None,
      "titulos": {coluna: título na planilha de origem}, "leituras": {"origem": 2, "destino": 1},
-     "monetarias": [as copiadas que são dinheiro numa das bases], "chaves": {id do par: nome}}
+     "monetarias": [as copiadas que são dinheiro numa das bases], "chaves": {id do par: nome},
+     "criadas": [as copiadas que a base de destino não tinha e ganhou, se já rodou]}
 
 `monetarias` e `chaves` faltam nas mais antigas, e `chaves` também na que não rodou: vale o de hoje.
+Sem `criadas`, não se sabe.
 
 `leituras` é `bases.leituras`, que só `BasesService._ler` muda, junto com a tabela e as colunas:
 outro número é outra leitura. A tirada depois da rodada (`tirar_depois`) não o tem, e compara a hora.
@@ -23,6 +25,7 @@ from typing import Any, Iterable, Mapping
 
 from ..domain.periodo import normalizar_periodo
 from ..metadata.store import MetadataStore
+from .titulos import titulos
 
 LADOS = ("origem", "destino")
 
@@ -144,8 +147,9 @@ def _descrever(
                     "relida": rodou and _lida_depois(leituras.get(base_id), foto, lado)}
         run[f"base_{lado}"] = base
     # A que não rodou vai copiar o que tiver esse nome na hora.
-    titulos = foto["titulos"] if rodou else {**foto["titulos"], **_titulos(store, run)}
-    run["colunas"] = [{"nome": c, "titulo": titulos.get(c, c)} for c in _escolhidas(run)]
+    nomes = foto["titulos"] if rodou else {**foto["titulos"], **_titulos(store, run)}
+    run["colunas"] = [{"nome": c, "titulo": nomes.get(c, c)} for c in _escolhidas(run)]
+    run["colunas_criadas"] = foto.get("criadas") if rodou else None
     return run
 
 
@@ -180,10 +184,8 @@ def _leituras(store: MetadataStore, ids: Iterable[object]) -> dict[int, dict[str
 def _titulos(store: MetadataStore, run: Mapping[str, Any]) -> dict[str, str]:
     """Os das colunas escolhidas, menos a que a planilha não intitula ou que a base não tem."""
     escolhidas = set(_escolhidas(run))
-    return {r["sqlite_name"]: titulo for r in store.query_all(
-                "SELECT sqlite_name, excel_name FROM base_columns WHERE base_id=?",
-                (run["base_origem_id"],))
-            if r["sqlite_name"] in escolhidas and (titulo := str(r["excel_name"] or "").strip())}
+    return {coluna: titulo for coluna, titulo in titulos(store, run["base_origem_id"]).items()
+            if coluna in escolhidas}
 
 
 def _monetarias(store: MetadataStore, run: Mapping[str, Any]) -> list[str]:

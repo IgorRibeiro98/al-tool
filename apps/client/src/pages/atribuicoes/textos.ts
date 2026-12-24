@@ -120,6 +120,16 @@ export function ondeGravou({ status, linhas, update_original_base, ...run }: Atr
     return `Gravada na ${base}.`;
 }
 
+/** Sem par nenhum, o que a cópia ainda assim fez: gravando, a base ganha as colunas que não tinha. */
+export function semNadaCopiado(run: AtribuicaoRun): string {
+    const destino = ladoDoDestino(run);
+    const criadas = run.colunas.filter((c) => run.colunas_criadas?.includes(c.nome)).map((c) => c.titulo);
+    const base = run.base_destino;
+    if (criadas.length === 0 || !destino || !base || base.excluida || base.relida) return "Nada foi copiado.";
+    const quais = criadas.length === 1 ? "uma coluna vazia" : `${criadas.length} colunas vazias`;
+    return `Nenhum valor foi copiado, mas a ${BASE_DO_LADO[destino]} ganhou ${quais}: ${emLista(criadas)}.`;
+}
+
 /** As que ficaram fora da tabela. */
 export function semPar(run: AtribuicaoRun): string | null {
     const { linhas, total_destino: total } = run;

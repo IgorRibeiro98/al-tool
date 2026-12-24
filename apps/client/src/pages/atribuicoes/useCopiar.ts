@@ -2,10 +2,22 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { basesQueryKey } from "@/hooks/useBases";
 import { explicarFalha } from "@/hooks/useNotas";
-import { createRun, startRun } from "@/services/atribuicaoService";
+import { createRun, startRun, type RecusaDaCopia } from "@/services/atribuicaoService";
 import { jaComecou } from "./useIniciar";
 
 type Pedido = Parameters<typeof createRun>[0];
+type ErroDaCriacao = { response?: { status: number; data?: Partial<RecusaDaCopia> } } | null;
+/** O que mudou desde que a tela carregou, se foi por isso que o app recusou. */
+export const recusaDaCopia = (erro: unknown) => {
+    const { status, data } = (erro as ErroDaCriacao)?.response ?? {};
+    return status === 409 && data?.codigo ? (data as RecusaDaCopia) : null;
+};
+/** O app respondeu que não a criou. Um erro dele, ou nenhuma resposta, pode ter vindo depois de criar. */
+export const naoCriou = (erro: unknown) => {
+    const status = (erro as ErroDaCriacao)?.response?.status;
+    return status != null && status < 500;
+};
+
 type Criada = { id: number; falhaAoIniciar?: string };
 
 /**
@@ -14,9 +26,18 @@ type Criada = { id: number; falhaAoIniciar?: string };
  */
 export function useCopiar({ aoCriar, aoFalhar }: { aoCriar: (criada: Criada) => void; aoFalhar: (erro: unknown) => void }) {
     const cache = useQueryClient();
+    const criar = async (pedido: Pedido) => {
+        try {
+            return await createRun(pedido);
+        } catch (erro) {
+            // Quando o motivo aparece, a tela já mostra as chaves e as bases como estão agora.
+            if (recusaDaCopia(erro)) await Promise.all([["keysPairs"], basesQueryKey].map((queryKey) => cache.invalidateQueries({ queryKey })));
+            throw erro;
+        }
+    };
     const envio = useMutation({
         mutationFn: async (pedido: Pedido): Promise<Criada> => {
-            const { id } = (await createRun(pedido)).data;
+            const { id } = (await criar(pedido)).data;
             try {
                 await startRun(id);
             } catch (erro) {

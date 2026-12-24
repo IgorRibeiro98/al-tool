@@ -1,4 +1,4 @@
-import { falhaDaLeitura, importacaoDasRepetidas, lendo, linhasDaBase, NOME_DO_LADO, outroLado, quantasLinhas, rotuloDaBase, type Lado } from "@/lib/bases";
+import { falhaDaLeitura, importacaoDasRepetidas, lendo, linhasDaBase, LADOS, NOME_DO_LADO, outroLado, quantasLinhas, rotuloDaBase, type Lado } from "@/lib/bases";
 import { emLista } from "@/lib/periodo";
 import { basesDoLado } from "../conciliacoes/basesDaNova";
 import type { ChaveCadastrada } from "../regras/chavesCadastradas";
@@ -15,13 +15,17 @@ export type Escolha = {
     bases: Record<Lado, number | null>;
     /** O lado cuja base entrou sozinha, por ser a única do período da outra. */
     proposta: Lado | null;
-    /** Os pares, na ordem em que se procura por eles. Nulo enquanto ninguém mexeu: vale a única que serve. */
+    /** Os pares, na ordem em que se procura por eles. Nulo enquanto não há: entra a única que serve. */
     chaves: number[] | null;
+    /** A que está aí entrou por ser a única que serve. */
+    sozinha: boolean;
     /** Na ordem em que foram marcadas, com o título que tinham: a base de agora pode não ter mais uma delas. */
     colunas: Coluna[];
     modo: Modo;
     gravar: boolean;
     nome: string;
+    /** O último pedido enviado, e quem ele é: repetido, não cria outra cópia. */
+    envio: { pedido: string; identificador: string } | null;
 };
 
 export const DE_SAIDA: Escolha = {
@@ -29,10 +33,12 @@ export const DE_SAIDA: Escolha = {
     bases: { a: null, b: null },
     proposta: null,
     chaves: null,
+    sozinha: false,
     colunas: [],
     modo: "OVERWRITE",
     gravar: true,
     nome: "",
+    envio: null,
 };
 
 /** Por que a base não serve agora. As colunas dela precisam estar aqui para serem escolhidas. */
@@ -59,8 +65,8 @@ const periodoDe = (b: Base) => b.periodoChave || b.periodo?.trim() || null;
 /** Escolhe a base de um lado e, se a pessoa não escolheu a do outro, propõe a única do mesmo período. */
 export function comABase(antes: Escolha, bases: Base[], lado: Lado, id: number): Escolha {
     const outro = outroLado(lado);
-    // Quem tirou a chave pode querer outra; quem não tem nenhuma recomeça com a que serve às bases de agora.
-    const nova = { ...antes, bases: { ...antes.bases, [lado]: id }, chaves: antes.chaves?.length ? antes.chaves : null };
+    // Quem não escolheu nenhuma recomeça com a que serve às bases de agora.
+    const nova = { ...antes, bases: { ...antes.bases, [lado]: id }, chaves: antes.chaves?.length && !antes.sozinha ? antes.chaves : null, sozinha: false };
     if (antes.bases[outro] != null && antes.proposta !== outro) return { ...nova, proposta: null };
     const periodo = periodoDe(bases.find((b) => b.id === id)!);
     const doPeriodo = basesDoLado(bases, outro).filter((b) => periodo && periodoDe(b) === periodo && !impedimento(b));
@@ -70,6 +76,12 @@ export function comABase(antes: Escolha, bases: Base[], lado: Lado, id: number):
 
 /** As colunas que cada lado do par usa. */
 export const colunasDoPar = (par: ChaveCadastrada): Record<Lado, string[]> => ({ a: par.contabil_key?.columns ?? [], b: par.fiscal_key?.columns ?? [] });
+
+export const usaAsMesmas = (x: Record<Lado, string[]>, y: Record<Lado, string[]>) => JSON.stringify([x.a, x.b]) === JSON.stringify([y.a, y.b]);
+
+/** "Valor e CFOP com Valor e CFOP" */
+export const comparacao = (colunas: Record<Lado, string[]>, titulo: Titulo) =>
+    LADOS.map((lado) => emLista(colunas[lado].map((c) => titulo(lado, c) ?? c)) || "nenhuma coluna").join(" com ");
 
 /** De cada lado, as colunas da tabela, se já se sabe quais são. */
 export type Existentes = Record<Lado, string[] | undefined>;

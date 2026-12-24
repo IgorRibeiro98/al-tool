@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { CampoDeEscolha } from "@/components/razonete/CampoDeEscolha";
 import { ELO } from "@/components/razonete/estilo";
-import { LADOS, NOME_DO_LADO } from "@/lib/bases";
+import { LADOS, NOME_DO_LADO, type Lado } from "@/lib/bases";
 import { cn } from "@/lib/utils";
 import { Problema } from "../conciliacoes/Problema";
 import type { ChaveCadastrada } from "../regras/chavesCadastradas";
@@ -10,7 +10,7 @@ import { nomeDoPar } from "../regras/chavesDaRegra";
 import { AcoesDaLinha } from "../regras/LinhaDaChave";
 import { enderecoDaRegra } from "../regras/tipos";
 import { DE_NOVA_ATRIBUICAO } from "../regras/volta";
-import { colunasDoPar, porQueNaoServe, type Existentes, type Titulo } from "./escolhaDaCopia";
+import { colunasDoPar, comparacao, porQueNaoServe, usaAsMesmas, type Existentes, type Titulo } from "./escolhaDaCopia";
 
 /** As colunas que se comparam, uma metade para cada lado, como na conta. */
 function ColunasDosLados({ par, titulo }: { par: ChaveCadastrada; titulo: Titulo }) {
@@ -26,9 +26,13 @@ function ColunasDosLados({ par, titulo }: { par: ChaveCadastrada; titulo: Titulo
     );
 }
 
+/** Uma chave como estava quando entrou na lista. */
+export type ChaveVista = { nome: string; colunas: Record<Lado, string[]> };
+
 type ChavesDaCopiaProps = {
     pares: ChaveCadastrada[];
     escolhidas: number[];
+    vistas: ReadonlyMap<number, ChaveVista>;
     /** A que está aí entrou por ser a única que serve. */
     sozinha: boolean;
     existentes: Existentes;
@@ -40,7 +44,7 @@ type ChavesDaCopiaProps = {
 type Acao = "subir" | "descer" | "remover";
 
 /** Por quais colunas uma linha acha o par: as chaves cadastradas em Regras, na ordem em que valem. */
-export function ChavesDaCopia({ pares, escolhidas, sozinha, existentes, titulo, problema, aoMudar }: ChavesDaCopiaProps) {
+export function ChavesDaCopia({ pares, escolhidas, vistas, sozinha, existentes, titulo, problema, aoMudar }: ChavesDaCopiaProps) {
     const motivo = (par: ChaveCadastrada) => porQueNaoServe(par, existentes, titulo);
     const porNome = (x: ChaveCadastrada, y: ChaveCadastrada) => nomeDoPar(x).localeCompare(nomeDoPar(y), "pt-BR", { numeric: true });
     const restantes = pares.filter((p) => !escolhidas.includes(p.id)).sort((x, y) => Number(!!motivo(x)) - Number(!!motivo(y)) || porNome(x, y));
@@ -81,12 +85,16 @@ export function ChavesDaCopia({ pares, escolhidas, sozinha, existentes, titulo, 
                 <ol className="space-y-2">
                     {escolhidas.map((id, i) => {
                         const par = pares.find((p) => p.id === id);
-                        const nome = par ? nomeDoPar(par) : "Chave excluída";
+                        const vista = vistas.get(id);
+                        const nome = par ? nomeDoPar(par) : (vista?.nome ?? "Chave excluída");
                         const naoServe = par ? motivo(par) : "Ela foi excluída";
                         return (
                             <li key={id} data-chave="" data-problema={naoServe ? "" : undefined} className="border-b pb-1.5">
                                 <h4 className="font-semibold leading-5 [overflow-wrap:anywhere]">{`${i + 1}ª ${nome}`}</h4>
                                 {par && <ColunasDosLados par={par} titulo={titulo} />}
+                                {par && vista && !usaAsMesmas(colunasDoPar(par), vista.colunas) && (
+                                    <p className="mt-1 text-[13px] font-semibold leading-5 [overflow-wrap:anywhere]">Mudou em Regras. Antes comparava {comparacao(vista.colunas, titulo)}.</p>
+                                )}
                                 {naoServe && (
                                     <Problema className="mt-1">
                                         {naoServe}. Remova

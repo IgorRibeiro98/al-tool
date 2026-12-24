@@ -21,7 +21,7 @@ export const base = (id: number, tipo: BaseType, nome: string, periodo: string |
     return { id, tipo, nome, periodo, periodoChave: ano ? `${ano}-${mes}` : null, tabela_sqlite: `base_${id}`, rowCount: 10, ...campos };
 };
 export const colunas = (nomes: Record<string, string>): BaseColumn[] =>
-    Object.entries(nomes).map(([sqlite_name, excel_name], i) => ({ id: i + 1, col_index: i + 1, excel_name, sqlite_name }) as BaseColumn);
+    Object.entries(nomes).map(([sqlite_name, excel_name], i) => ({ id: i + 1, col_index: i, letra: String.fromCharCode(65 + i), excel_name, sqlite_name }) as BaseColumn);
 
 export const DO_RAZAO = { documento: "Documento", estorno_c: "Estorno c/", valor: "Valor" };
 export const ESTORNO = { id: 20, nome: "Estorno por documento", base_id: 2, coluna_a: "estorno_c", coluna_b: "documento", coluna_soma: "valor", limite_zero: 0.05, ativa: 1, usos: 3 };

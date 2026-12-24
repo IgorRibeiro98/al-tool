@@ -1,0 +1,33 @@
+"""O título de cada coluna de uma base, como a pessoa o vê na planilha."""
+
+from __future__ import annotations
+
+from collections import Counter
+from typing import Any
+
+from ..engine.ingest import col_letter
+from ..metadata.store import MetadataStore
+
+
+def colunas(store: MetadataStore, base_id: object) -> list[dict[str, Any]]:
+    """As da base, com a `letra` da coluna na planilha. As que o app calculou não têm.
+
+    `col_index` conta da zero, a partir da primeira coluna lida, que pode não ser a A.
+    """
+    return [{**{k: r[k] for k in r.keys() if k != "primeira"},
+             "letra": None if r["derivada"] else col_letter(r["col_index"] + int(r["primeira"] or 1))}
+            for r in store.query_all(
+                "SELECT c.*, b.header_coluna_inicial primeira FROM base_columns c "
+                "LEFT JOIN bases b ON b.id = c.base_id WHERE c.base_id = ? ORDER BY c.col_index",
+                (base_id,))]
+
+
+def titulos(store: MetadataStore, base_id: object) -> dict[str, str]:
+    """{coluna: título}, sem as que a planilha não intitula. As de mesmo título dizem qual é cada uma."""
+    todas = colunas(store, base_id)
+    de = {c["sqlite_name"]: t for c in todas if (t := str(c["excel_name"] or "").strip())}
+    vezes = Counter(de.values())
+    return {c["sqlite_name"]: de[c["sqlite_name"]] if vezes[de[c["sqlite_name"]]] == 1
+            else f'{de[c["sqlite_name"]]}, coluna {c["letra"]}' if c["letra"]
+            else f'{de[c["sqlite_name"]]}, criada pelo app'
+            for c in todas if c["sqlite_name"] in de}

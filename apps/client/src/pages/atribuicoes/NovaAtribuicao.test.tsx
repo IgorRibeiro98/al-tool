@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -28,7 +28,7 @@ const LIVRO_11 = base(5, "FISCAL", "Livro de Entradas", "11/2025");
 
 /** "Situação" → `situa__o`, como o app a guarda. */
 const interno = (titulo: string) => titulo.toLowerCase().replace(/[^a-z0-9]/g, "_");
-const coluna = (titulo: string, i: number, campos: Partial<BaseColumn> = {}): BaseColumn => ({ id: i, col_index: i + 1, excel_name: titulo, sqlite_name: interno(titulo), ...campos });
+const coluna = (titulo: string, i: number, campos: Partial<BaseColumn> = {}): BaseColumn => ({ id: i, col_index: i, letra: String.fromCharCode(65 + i), excel_name: titulo, sqlite_name: interno(titulo), ...campos });
 const colunas = (...titulos: string[]) => titulos.map((t, i) => coluna(t, i));
 const DO_RAZAO = colunas("Nota", "Valor", "CFOP");
 const DO_LIVRO = colunas("Nota", "Valor", "CFOP", "Situação", "Emissão");
@@ -42,7 +42,9 @@ const DOCUMENTO = chave(3, "Documento", ["documento"], ["nota"]);
 
 let servidor: { bases: Base[]; colunas: Record<number, BaseColumn[]>; valor: Record<number, string>; chaves: unknown[] };
 const resposta = (data: unknown) => ({ data }) as never;
-const recusa = (status: number, error: string) => Object.assign(new Error("recusado"), { response: { status, data: { error } } });
+const recusa = (status: number, error?: string, dados: object = {}) => Object.assign(new Error("recusado"), { response: { status, data: { error, ...dados } } });
+/** A pessoa volta para esta janela. */
+const voltarAJanela = () => act(() => void window.dispatchEvent(new Event("visibilitychange")));
 
 beforeEach(() => {
     vi.resetAllMocks();
@@ -156,7 +158,8 @@ it("um clique cria e inicia, com o que a tela diz, e o resultado abre no lugar d
         modeWrite: "OVERWRITE",
         updateOriginalBase: true,
         selectedColumns: ["cfop", "situa__o"],
-        keysPairs: [{ keysPairId: 1, keyIdentifier: "CHAVE_1", ordem: 0 }],
+        keysPairs: [{ keysPairId: 1, keyIdentifier: "CHAVE_1", ordem: 0, colunas: { contabil: ["nota", "valor"], fiscal: ["nota", "valor"] } }],
+        identificador: expect.any(String),
     });
     expect(startRun).toHaveBeenCalledWith(9);
     await usuario.click(screen.getByText("Voltar do navegador"));
@@ -190,7 +193,116 @@ it("se ela não é criada, tudo fica como estava, e dá para tentar de novo", as
     await waitFor(() => expect(endereco()).toBe("/atribuicoes/9"));
 });
 
+// ---------------------------------------------------------------- o que mudou em outra janela
+
+const SITUACAO = chave(1, "Nota e valor", ["valor", "cfop"], ["valor", "cfop"]);
+
+it("uma chave que mudou em outra janela não copia: a tela mostra como ela está e pede para conferir", async () => {
+    const usuario = await preenchida();
+    vi.mocked(createRun).mockRejectedValueOnce(
+        recusa(409, "A chave mudou.", { codigo: "CHAVES_MUDARAM", chaves: [{ id: 1, nome: "Nota e valor", colunas: { contabil: ["valor", "cfop"], fiscal: ["valor", "cfop"] } }] }),
+    );
+    servidor.chaves = [SITUACAO];
+    await usuario.click(copiar());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+        "A cópia não foi criada. A chave Nota e valor mudou em Regras: agora compara Valor e CFOP com Valor e CFOP. Confira e copie de novo.",
+    );
+    expect(startRun).not.toHaveBeenCalled();
+    const [daChave] = within(espinha()).getAllByRole("listitem");
+    expect(daChave).toHaveTextContent("contábil: Valor, CFOP fiscal: Valor, CFOP");
+    expect(daChave).toHaveTextContent("Mudou em Regras. Antes comparava Nota e Valor com Nota e Valor.");
+    await usuario.click(copiar());
+    await waitFor(() => expect(endereco()).toBe("/atribuicoes/9"));
+    expect(vi.mocked(createRun).mock.lastCall![0].keysPairs[0].colunas).toEqual({ contabil: ["valor", "cfop"], fiscal: ["valor", "cfop"] });
+});
+
+it("ao voltar para a janela, as chaves são lidas de novo, e a que mudou é marcada", async () => {
+    await preenchida();
+    servidor.chaves = [SITUACAO];
+    voltarAJanela();
+    expect(await within(espinha()).findByText(/^Mudou em Regras/)).toBeVisible();
+});
+
+it("a chave excluída em outra janela continua na lista, com o nome, e não deixa copiar", async () => {
+    const usuario = await preenchida();
+    servidor.chaves = [NOTA];
+    voltarAJanela();
+    expect(await within(espinha()).findByText(/Ela foi excluída/)).toBeVisible();
+    expect(lista()).toEqual(["1ª Nota e valor"]);
+    await usuario.click(copiar());
+    expect(createRun).not.toHaveBeenCalled();
+});
+
+it("a chave excluída enquanto a pessoa copia é dita pelo nome", async () => {
+    const usuario = await preenchida();
+    vi.mocked(createRun).mockRejectedValueOnce(recusa(409, "x", { codigo: "CHAVES_MUDARAM", chaves: [{ id: 1, nome: null, colunas: null }] }));
+    servidor.chaves = [];
+    await usuario.click(copiar());
+    expect(await screen.findByRole("alert")).toHaveTextContent("A chave Nota e valor foi excluída em Regras.");
+    expect(lista()).toEqual(["1ª Nota e valor"]);
+});
+
+it("uma base lida de novo sem a coluna escolhida: a cópia não é criada, e a tela diz qual e a tira", async () => {
+    const usuario = await preenchida();
+    vi.mocked(createRun).mockRejectedValueOnce(recusa(409, "x", { codigo: "COLUNAS_SUMIRAM", base: 5, colunas: ["situa__o"] }));
+    servidor.colunas[5] = DO_RAZAO;
+    servidor.bases = servidor.bases.map((b) => (b.id === 5 ? { ...b, versao: 2, ingest_job: { id: 77, base_id: 5, status: "DONE" } } : b));
+    await usuario.click(copiar());
+    expect(await screen.findByRole("alert")).toHaveTextContent("A cópia não foi criada. A base fiscal não tem mais a coluna Situação. Confira e copie de novo.");
+    expect(await within(fiscal()).findByText("Esta base não tem a coluna Situação, que saiu da cópia.")).toBeVisible();
+    expect(frase()).toBe("Vai copiar CFOP, trocar o que já existe e gravar na base contábil.");
+});
+
+// ---------------------------------------------------------------- sem resposta
+
+it.each([
+    ["sem resposta", new Error("Network Error"), "O app não respondeu."],
+    ["com erro do app", recusa(500), "O app encontrou um erro que não soube explicar."],
+])("%s, não diz que não foi criada, leva à lista, e tentar de novo repete o mesmo pedido", async (_, erro, motivo) => {
+    const usuario = await preenchida();
+    vi.mocked(createRun).mockRejectedValueOnce(erro);
+    await usuario.click(copiar());
+    const aviso = await screen.findByRole("alert");
+    expect(aviso).toHaveTextContent(`Não dá para saber se a cópia foi criada. ${motivo} Veja em Atribuições ou tente de novo: a mesma cópia não é criada duas vezes.`);
+    expect(aviso).not.toHaveTextContent("não foi criada");
+    expect(within(aviso).getByRole("link", { name: "Atribuições" })).toHaveAttribute("href", "/atribuicoes");
+    await usuario.click(copiar());
+    await waitFor(() => expect(endereco()).toBe("/atribuicoes/9"));
+    const [primeiro, segundo] = vi.mocked(createRun).mock.calls.map(([p]) => p.identificador);
+    expect(segundo).toBe(primeiro);
+});
+
+it("outra escolha depois de uma sem resposta é outro pedido", async () => {
+    const usuario = await preenchida();
+    vi.mocked(createRun).mockRejectedValueOnce(new Error("Network Error"));
+    await usuario.click(copiar());
+    await screen.findByRole("alert");
+    await usuario.click(caixa("CFOP"));
+    await usuario.click(copiar());
+    await waitFor(() => expect(createRun).toHaveBeenCalledTimes(2));
+    const [primeiro, segundo] = vi.mocked(createRun).mock.calls.map(([p]) => p.identificador);
+    expect(segundo).not.toBe(primeiro);
+});
+
+it("enquanto envia, Cancelar não sai da tela", async () => {
+    const usuario = await preenchida();
+    let responder = (_: never) => {};
+    vi.mocked(createRun).mockReturnValue(new Promise((ok) => (responder = ok)));
+    await usuario.click(copiar());
+    const cancelar = screen.getByRole("button", { name: "Cancelar" });
+    expect(cancelar).toHaveAttribute("aria-disabled", "true");
+    await usuario.click(cancelar);
+    expect(endereco()).toBe("/atribuicoes/new");
+    responder(resposta({ id: 9 }));
+    await waitFor(() => expect(endereco()).toBe("/atribuicoes/9"));
+});
+
 // ---------------------------------------------------------------- o que vai acontecer
+
+it("Manter diz o que conta como vazio", async () => {
+    await abrir();
+    expect(screen.getByRole("radio", { name: "Manter o que está lá" })).toHaveAccessibleDescription("Preenche as vazias e as com 0, mas não 0,00 em texto");
+});
 
 it("o rodapé diz cada combinação de trocar ou manter, gravar ou não", async () => {
     const usuario = await preenchida();
@@ -264,6 +376,14 @@ it("escolher uma base traz a outra do mesmo período, que acompanha até a pesso
     expect(campo("Base fiscal")).toHaveTextContent("Livro de Entradas, 11/2025");
 });
 
+it("a base que entrou sozinha e foi excluída não diz mais por que entrou", async () => {
+    const usuario = await abrir();
+    await escolher(usuario, "Base contábil", "Razão 223, 11/2025");
+    servidor.bases = servidor.bases.filter((b) => b.id !== 5);
+    voltarAJanela();
+    await waitFor(() => expect(campo("Base fiscal")).toHaveAccessibleDescription("Esta base foi excluída. Escolha outra."));
+});
+
 it("com duas do mesmo período, não escolhe por ninguém", async () => {
     servidor.bases.push(base(7, "FISCAL", "Outro livro", "11/2025"));
     const usuario = await abrir();
@@ -327,7 +447,7 @@ it("as chaves mudam de lugar e saem pelo teclado, e o foco continua nelas", asyn
     expect(screen.getByRole("button", { name: "Descer Nota" })).toHaveFocus();
     await usuario.click(copiar());
     await waitFor(() => expect(createRun).toHaveBeenCalled());
-    expect(pedido().keysPairs).toEqual([
+    expect(pedido().keysPairs).toMatchObject([
         { keysPairId: 2, keyIdentifier: "CHAVE_1", ordem: 0 },
         { keysPairId: 1, keyIdentifier: "CHAVE_2", ordem: 1 },
     ]);
@@ -364,6 +484,21 @@ it("diz quais já existem no destino", async () => {
     await preenchida();
     expect(caixa("CFOP")).toHaveAccessibleDescription("Já existe na contábil");
     expect(caixa("Situação")).not.toHaveAccessibleDescription();
+});
+
+it("se no destino ela tem outro título, diz qual", async () => {
+    servidor.colunas[2] = [...DO_RAZAO.slice(0, 2), coluna("Código fiscal", 2, { sqlite_name: "cfop" })];
+    await preenchida();
+    expect(caixa("CFOP")).toHaveAccessibleDescription("Já existe na contábil, com o título Código fiscal");
+});
+
+it("colunas de mesmo título dizem a letra que têm na planilha, e a do app diz que é dele", async () => {
+    servidor.colunas[5] = [
+        coluna("Nota", 0), coluna("Valor", 1), coluna("CFOP", 2), coluna("Situação", 3), coluna("Valor", 4, { sqlite_name: "valor_2" }),
+        coluna("Valor", 5, { sqlite_name: "abs_valor", derivada: "ABS", letra: null }),
+    ];
+    await preenchida();
+    for (const nome of ["Valor, coluna B", "Valor, coluna E", "Valor, criada pelo app"]) expect(caixa(nome)).toBeVisible();
 });
 
 it("ao gravar, não oferece a ABS e a Inverter que o app refaz no destino, e diz por quê", async () => {

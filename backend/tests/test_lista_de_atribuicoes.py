@@ -675,3 +675,149 @@ def test_copia_nao_muda_conciliacao_feita_e_reler_traz_o_arquivo_de_volta(c: Cop
     assert colunas == antes["columns"]
     c.ingerir(c.contabil)
     assert c.bases.preview(c.contabil)["rows"] == antes["rows"]
+
+
+# ------------------------------------------------------------------ criar com o que a tela mostrou
+
+NOTA = {"contabil": ["nota"], "fiscal": ["nota"]}
+
+
+def _mudar_chave(c: Copias, contabil: str, fiscal: str) -> None:
+    c.keys.update_key(c.par["contabil_key_id"], {"columns": [contabil]})
+    c.keys.update_key(c.par["fiscal_key_id"], {"columns": [fiscal]})
+
+
+def _com_chave(c: Copias, colunas: dict[str, list[str]] = NOTA) -> dict[str, Any]:
+    return {"keysPairs": [{"keysPairId": c.par["id"], "colunas": colunas}]}
+
+
+def _quantas(c: Copias) -> int:
+    return int(c.svc.list_runs()["total"])
+
+
+def test_chave_que_mudou_desde_que_a_tela_a_mostrou_nao_cria(c: Copias) -> None:
+    _mudar_chave(c, "valor", "cfop")
+    with pytest.raises(atribuicoes.Recusada) as e:
+        c.criar("cfop", **_com_chave(c))
+    assert e.value.dados == {"codigo": "CHAVES_MUDARAM", "chaves": [
+        {"id": c.par["id"], "nome": "p", "colunas": {"contabil": ["valor"], "fiscal": ["cfop"]}}]}
+    assert str(e.value) == 'A chave "p" mudou em Regras. Confira e copie de novo.'
+    assert _quantas(c) == 0
+    c.criar("cfop")  # quem não manda as colunas fica como antes
+
+
+def test_chave_excluida_desde_que_a_tela_a_mostrou_nao_cria(c: Copias) -> None:
+    c.keys.delete_pair(c.par["id"])
+    with pytest.raises(atribuicoes.Recusada) as e:
+        c.criar("cfop", **_com_chave(c))
+    assert e.value.dados["chaves"] == [{"id": c.par["id"], "nome": None, "colunas": None}]
+    assert "foi excluída" in str(e.value)
+    assert _quantas(c) == 0
+
+
+def test_roda_com_as_colunas_da_chave_que_a_tela_mostrou(c: Copias) -> None:
+    """Entre a criação e a rodada a chave pode mudar em outra janela."""
+    run = c.criar("cfop", **_com_chave(c))
+    _mudar_chave(c, "valor", "cfop")
+    c.svc.start_run(run)
+    c.processar()
+    assert [x["cfop"] for x in c.svc.results(run)["data"]] == ["1101", "1556"]
+
+
+def test_corrigir_a_chave_nao_salva_a_que_ja_foi_criada_e_o_erro_diz(c: Copias) -> None:
+    run = c.criar("cfop", **_com_chave(c))
+    c.reler(c.contabil, [["Documento", "Valor"], ["1", 10]])
+    assert _erro(c, run).endswith("usa. Corrija a chave, em Regras, e faça outra cópia.")
+
+
+def test_coluna_que_a_base_relida_nao_tem_mais_nao_cria(c: Copias) -> None:
+    c.reler(c.fiscal, [["Nota", "CFOP"], ["1", "1101"]])
+    with pytest.raises(atribuicoes.Recusada) as e:
+        c.criar("situa__o", "cfop")
+    assert e.value.dados == {"codigo": "COLUNAS_SUMIRAM", "base": c.fiscal, "colunas": ["situa__o"]}
+    assert 'A base "Livro" não tem mais' in str(e.value)
+    c.reler(c.contabil, [["Documento"], ["1"]])
+    with pytest.raises(atribuicoes.Recusada) as e:
+        c.criar("cfop", **_com_chave(c))
+    assert e.value.dados == {"codigo": "COLUNAS_SUMIRAM", "base": c.contabil, "colunas": ["nota"]}
+    assert _quantas(c) == 0
+
+
+def test_a_coluna_que_falta_aparece_pelo_titulo_que_outra_base_lhe_da(c: Copias) -> None:
+    c.base("FISCAL", LIVRO)
+    c.reler(c.fiscal, [["Nota", "CFOP"], ["1", "1101"]])
+    with pytest.raises(atribuicoes.Recusada, match="não tem mais esta coluna: Situação"):
+        c.criar("situa__o")
+
+
+def test_o_mesmo_envio_de_novo_devolve_a_que_ja_existe(c: Copias) -> None:
+    """A resposta da primeira pode ter se perdido."""
+    run = c.criar("cfop", identificador="a1")
+    c.keys.update_key(c.par["contabil_key_id"], {"columns": ["valor"]})
+    assert c.criar("cfop", identificador="a1", **_com_chave(c)) == run
+    assert c.criar("cfop", identificador="b2") != run
+    assert c.criar("cfop") != c.criar("cfop")
+    assert _quantas(c) == 4
+
+
+# ------------------------------------------------------------------ o que a tela diz
+
+
+def test_letra_da_coluna_como_na_planilha(c: Copias) -> None:
+    """`col_index` conta da zero, a partir da primeira coluna lida."""
+    linhas = [["x", "Nota", "Valor", "CFOP", "Valor"], ["x", "1", "10", "1101", "11"]]
+    base = c.base("FISCAL", linhas, header_coluna_inicial=2)
+    assert [(x["excel_name"], x["letra"]) for x in c.bases.get_columns(base)] == [
+        ("Nota", "B"), ("Valor", "C"), ("CFOP", "D"), ("Valor", "E")]
+    c.bases.definir_coluna_valor(base, "valor")
+    assert [x["letra"] for x in c.bases.get_columns(base) if x["derivada"]] == [None, None]
+
+
+def test_copiadas_de_mesmo_titulo_dizem_a_coluna_da_planilha(c: Copias) -> None:
+    c.fiscal = c.base("FISCAL", [["Nota", "Valor", "CFOP", "Valor"], ["1", "10", "1101", "11"]])
+    run = c.copiar("valor", "valor_2", "cfop")
+    assert c.titulos(run) == ["Valor, coluna B", "Valor, coluna D", "CFOP"]
+    c.bases.delete_base(c.fiscal)
+    assert c.titulos(run) == ["Valor, coluna B", "Valor, coluna D", "CFOP"]
+
+
+@pytest.mark.parametrize(("busca", "linhas"), [
+    ("03/05/2024", [0]), ("03/05", [0, 1]), ("05/2024", [0]), ("2024-05-03", [0]),
+    ("04/05/2023 10:30", [2]), ("2023-05-04 10:30", [2]), ("00:00", [1]),  # como está guardado
+    ("1.034,00", [0]), ("1.034", [0, 2]), ("1034", [0, 2]), ("1034,00", [0]), ("20,00", [1]),
+    ("\u22121.034.567,80", [2]), ("-1.034.567,8", [2]), ("0,00", [1, 3]),
+])
+def test_a_busca_acha_data_e_dinheiro_como_a_tela_escreve(
+    c: Copias, busca: str, linhas: list[int]
+) -> None:
+    quatro = [[x] for x in "abcd"]
+    c.contabil = c.base("CONTABIL", [["Nota"], *quatro])
+    c.fiscal = c.base("FISCAL", [["Nota", "Emissão", "Total"], [
+        "a", "2024-05-03", "1034"], ["b", "2022-05-03 00:00:00", "20"],
+        ["c", "2023-05-04 10:30:00", "-1034567.8"], ["d", "s/ data", "0"]])
+    with c.store.tx() as con:
+        con.execute("UPDATE base_columns SET is_monetary=1 WHERE base_id=? AND sqlite_name='total'",
+                    (c.fiscal,))
+    run = c.copiar("emiss_o", "total")
+    assert [x["dest_row_id"] for x in c.svc.results(run, search=busca)["data"]] == linhas
+
+
+def test_a_busca_acha_a_linha_com_ponto_de_milhar(c: Copias) -> None:
+    muitas = [["Nota", "Cor"], *([f"N{'x' * (n % 7)}{chr(65 + n % 26)}{chr(65 + n // 26 % 26)}"
+                                  f"{chr(65 + n // 676)}", "azul"] for n in range(1100))]
+    c.fiscal, c.contabil = c.base("FISCAL", muitas), c.base("CONTABIL", muitas)
+    run = c.copiar("cor")
+    for busca in ("1.034", "1034"):
+        assert [x["dest_row_id"] for x in c.svc.results(run, search=busca)["data"]] == [1033]
+
+
+def test_diz_as_colunas_que_a_base_ganhou(c: Copias) -> None:
+    """Mesmo sem nenhum par, a cópia que grava cria as colunas, vazias."""
+    c.contabil = c.base("CONTABIL", [["Nota", "CFOP"], ["9", "x"]])
+    gravou = c.copiar("cfop", "situa__o")
+    assert c.run(gravou)["linhas"] == 0
+    assert c.svc.get_run(gravou)["colunas_criadas"] == ["situa__o"]
+    assert "situa__o" in c.bases.preview(c.contabil)["columns"]
+    assert c.svc.get_run(c.copiar("cfop", updateOriginalBase=False))["colunas_criadas"] == []
+    c.sem_fotografia()
+    assert c.svc.get_run(gravou)["colunas_criadas"] is None  # de antes: não se sabe

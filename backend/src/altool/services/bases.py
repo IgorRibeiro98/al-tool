@@ -25,7 +25,7 @@ from ..domain.valores import ler_valor
 from ..engine.ingest import IngestSpec, ResultadoIngestao, ingest
 from ..engine.sql_valores import usa_ponto_milhar
 from ..metadata.store import MetadataStore
-from . import colunas_valor, versoes
+from . import colunas_valor, titulos, versoes
 from .avisos import AvisosService
 from .jobs import EM_ANDAMENTO, enqueue_ingest
 
@@ -228,10 +228,7 @@ class BasesService:
         return base
 
     def get_columns(self, base_id: int) -> list[dict[str, Any]]:
-        rows = self._store.query_all(
-            "SELECT * FROM base_columns WHERE base_id = ? ORDER BY col_index ASC", (base_id,)
-        )
-        return [dict(r) for r in rows]
+        return titulos.colunas(self._store, base_id)
 
     def preview(self, base_id: int, limit: int = 50) -> dict[str, Any] | None:
         """As primeiras linhas, com as colunas e a coluna de valor da mesma versão da base."""

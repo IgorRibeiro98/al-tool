@@ -16,8 +16,9 @@ export function useNovaAtribuicao() {
     const pares = useQuery({
         queryKey: ["keysPairs"],
         queryFn: async () => semEnvelope<ChaveCadastrada[] | undefined>(await fetchKeysPairs()) ?? [],
-        // Quem volta de criar uma chave tem de achá-la.
+        // Quem volta de criar uma chave tem de achá-la, e outra janela pode ter mudado uma escolhida.
         staleTime: 0,
+        refetchOnWindowFocus: "always",
         retry,
     });
     const precisa = [bases, pares];

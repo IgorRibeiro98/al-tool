@@ -228,3 +228,19 @@ def test_avisos_e_chave_monetaria(tmp_path) -> None:  # type: ignore[no-untyped-
     assert atrib.results(run["id"])["data"][0]["conta"] == "111"
     [aviso] = atrib._avisos.listar("atribuicao", run["id"])
     assert (aviso["codigo"], aviso["quantidade"]) == ("SEM_CORRESPONDENCIA", 1)
+
+
+def test_http_recusa_o_que_nao_e_mais_o_que_a_tela_mostrou(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    store, data, _b, keys, _a, bo, bd, pair = _setup(tmp_path)
+    client = TestClient(create_app(store=store, data=data))
+    corpo = {**_body(bo, bd, pair), "identificador": "x"}
+    corpo["keysPairs"] = [{"keysPairId": pair["id"],
+                           "colunas": {"contabil": ["outra"], "fiscal": ["nota"]}}]
+    resp = client.post("/api/atribuicoes/runs", json=corpo)
+    assert resp.status_code == 409
+    assert resp.json()["codigo"] == "CHAVES_MUDARAM"
+    assert resp.json()["error"].startswith("A chave")
+    corpo["keysPairs"][0]["colunas"]["contabil"] = ["nota"]
+    criada = client.post("/api/atribuicoes/runs", json=corpo)
+    assert criada.status_code == 201
+    assert client.post("/api/atribuicoes/runs", json=corpo).json()["id"] == criada.json()["id"]

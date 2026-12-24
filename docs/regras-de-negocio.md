@@ -431,8 +431,11 @@ as duas são do mesmo segundo, ou quando a hora da rodada não está guardada (e
 - Na tela, as copiadas vêm primeiro, depois as chaves e, por fim, as três que dizem de que linha é.
 - A tela conta as linhas a partir da 1, e o XLSX a partir da 0. Ela mostra a chave pelo nome que tinha
   quando a atribuição rodou.
-- A busca olha o que a tela mostra: o texto das copiadas (nas de dinheiro, também o valor), as chaves,
-  o nome da chave que casou e, para um número inteiro, a linha com exatamente esse número.
+- A busca olha o que a tela mostra, como ela escreve (`03/05/2024`, `1.034,00`) e como está guardado
+  (`2024-05-03`, `1034`): as copiadas, inteiras ou em parte; as chaves; o nome da chave que casou; e, para
+  um número inteiro, com ou sem ponto de milhar, a linha com exatamente esse número.
+- Copiadas de mesmo título na planilha dizem também a letra da coluna: "Valor, coluna C".
+- Sem nenhum par, a cópia que grava ainda cria na base as colunas que ela não tinha, vazias. A tela diz quais.
 
 ### 3.9 Colunas Reservadas
 
@@ -462,6 +465,13 @@ Para cada chave configurada, uma coluna `CHAVE_n` é criada contendo a chave nor
 | `RUNNING` | Em execução |
 | `DONE` | Concluído com sucesso |
 | `FAILED` | Falhou (erro em `erro`) |
+
+Ao criar, a tela manda as colunas de cada chave como as mostrou. Se a chave mudou ou foi excluída desde
+então, ou se uma base já lida não tem mais uma coluna escolhida, nada é criado (409, com `codigo`). A
+rodada usa as colunas com que foi criada: mudar a chave em Regras vale a partir da próxima. Quem cria sem
+mandar as colunas usa as que a chave tiver na hora de rodar.
+
+O pedido de criação pode levar um `identificador`: repetido, devolve a atribuição que já existe.
 
 Só `CREATED` e `FAILED` podem ser iniciadas; pedir duas vezes roda uma. Na fila ou rodando, ela não
 pode ser excluída.

@@ -45,7 +45,8 @@ declare global {
     interface BaseColumn {
         id?: number;
         base_id?: number;
-        col_index: number; // 1-based coluna absoluta no Excel
+        col_index: number; // a ordem na base, da zero; a primeira coluna lida pode não ser a A
+        letra?: string | null; // a da coluna na planilha; nula na que o app criou
         excel_name?: string | null;
         sqlite_name: string;
         is_monetary?: number | boolean | null;

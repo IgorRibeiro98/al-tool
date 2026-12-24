@@ -2,7 +2,6 @@ import { useState } from "react";
 import { useBasesQuery, useColunasDasBases } from "@/hooks/useBases";
 import { explicarFalha } from "@/hooks/useNotas";
 import { basesParaEscolher, falhaDaLeitura, ladoDaBase, lendo, NOME_DO_LADO, rotuloDaBase, TIPO_DO_LADO, type Lado } from "@/lib/bases";
-import { letraDaColuna } from "@/lib/colunaDaPlanilha";
 import { deste, esteTipo, oArtigo, type Tipo } from "./tipos";
 import type { Campos, NomeDoCampo, Onde, Problema } from "./useFormulario";
 
@@ -16,7 +15,8 @@ export function opcoesDeColuna(colunas: BaseColumn[]): Opcao[] {
     for (const c of colunas) vezes.set(tituloDa(c), (vezes.get(tituloDa(c)) ?? 0) + 1);
     return colunas.map((c) => {
         const titulo = tituloDa(c);
-        return { valor: c.sqlite_name, texto: vezes.get(titulo)! > 1 ? `${titulo}, coluna ${letraDaColuna(c.col_index)}` : titulo };
+        const qual = c.letra ? `coluna ${c.letra}` : "criada pelo app";
+        return { valor: c.sqlite_name, texto: vezes.get(titulo)! > 1 ? `${titulo}, ${qual}` : titulo };
     });
 }
 

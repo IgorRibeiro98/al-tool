@@ -68,20 +68,21 @@ function Conteudo({ id, aoExcluir }: { id: number; aoExcluir: () => void }) {
     if (!run) return erro ? <NaoAbriu mensagem={mensagemDoErro(erro)} aoTentar={tentarDeNovo} /> : <CarregandoPagina />;
 
     const temTabela = pronta && !!resultado && resultado.colunas.length > 0;
+    const daLista = !!estado?.daLista;
     const corpo = () => {
-        if (!pronta) return <SemRodar run={run} inicio={inicio} falhaAoIniciar={estado?.falhaAoIniciar} />;
+        if (!pronta) return <SemRodar run={run} inicio={inicio} falhaAoIniciar={estado?.falhaAoIniciar} daLista={daLista} />;
         if (erroDoResultado && (!resultado || antiga)) {
             return <ResultadoNaoAbriu mensagem={mensagemDoErro(erroDoResultado)} aoTentar={buscarResultado} />;
         }
         if (!resultado) return <CarregandoPagina />;
-        if (!temTabela) return <ResultadoSumiu />;
+        if (!temTabela) return <ResultadoSumiu daLista={daLista} />;
         if (resultado.total === 0 && !buscaDele && !busca) {
             return (
                 <>
                     <div className="px-5 pb-3 empty:hidden">
                         <RecadoDoXlsx run={run} xlsx={xlsx} />
                     </div>
-                    <NadaCasou run={run} />
+                    <NadaCasou run={run} daLista={daLista} />
                 </>
             );
         }
@@ -128,16 +129,19 @@ function Conteudo({ id, aoExcluir }: { id: number; aoExcluir: () => void }) {
     return (
         <>
             <Anuncio {...anuncio} />
-            <CabecalhoDaCopia run={run} temResultado={temTabela} xlsx={xlsx} daLista={!!estado?.daLista} aoExcluir={aoExcluir} />
-            {corpo()}
+            <CabecalhoDaCopia run={run} temResultado={temTabela} xlsx={xlsx} daLista={daLista} aoExcluir={aoExcluir} />
+            {/* Recebe o foco de Iniciar, que some, e continua aqui em qualquer estado que venha depois. */}
+            <div id={idDoNome(run.id)} role="group" aria-label={run.nome || tituloDe(run)} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
+                {corpo()}
+            </div>
         </>
     );
 }
 
-type SemRodarProps = { run: AtribuicaoRun; inicio: ReturnType<typeof useIniciar>; falhaAoIniciar?: string };
+type SemRodarProps = { run: AtribuicaoRun; inicio: ReturnType<typeof useIniciar>; falhaAoIniciar?: string; daLista: boolean };
 
 /** No lugar do resultado: por iniciar, na fila, rodando ou sem rodar. */
-function SemRodar({ run, inicio, falhaAoIniciar }: SemRodarProps) {
+function SemRodar({ run, inicio, falhaAoIniciar, daLista }: SemRodarProps) {
     const [tentou, setTentou] = useState(false);
     const nome = run.nome || tituloDe(run);
     const falhou = run.status === "FAILED";
@@ -151,8 +155,7 @@ function SemRodar({ run, inicio, falhaAoIniciar }: SemRodarProps) {
     };
     return (
         <Corpo>
-            {/* Recebe o foco de Iniciar, que some. */}
-            <div id={idDoNome(run.id)} tabIndex={-1} className="max-w-[70ch] outline-none">
+            <div className="max-w-[70ch]">
                 {isRunActive(run.status) ? (
                     <>
                         {run.status === "RUNNING" && (
@@ -173,6 +176,8 @@ function SemRodar({ run, inicio, falhaAoIniciar }: SemRodarProps) {
                         verbo={falhou ? "Iniciar de novo" : "Iniciar"}
                         motivo={falhou ? porQueNaoRodou(run) : undefined}
                         original={run.erro_original}
+                        daLista={daLista}
+                        noLugar={daLista}
                     >
                         <h2 className="titulo flex items-center gap-1.5 text-[17px] leading-6">
                             {falhou && <TriangleAlert aria-hidden="true" className="size-4 shrink-0 text-marca-erro" />}

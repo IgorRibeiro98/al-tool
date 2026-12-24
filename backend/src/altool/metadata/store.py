@@ -302,6 +302,12 @@ _MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE atribuicao_runs ADD COLUMN fotografia TEXT",  # ver `foto_da_atribuicao`
     # Quantas vezes o arquivo da base foi lido, desde que se conta.
     "ALTER TABLE bases ADD COLUMN leituras INTEGER NOT NULL DEFAULT 0",
+    # JSON {contabil, fiscal}: as colunas da chave que a tela mostrou. Nulo: valem as de hoje.
+    "ALTER TABLE atribuicao_run_keys ADD COLUMN colunas TEXT",
+    # Dado por quem pede: repetir o pedido não cria outra.
+    "ALTER TABLE atribuicao_runs ADD COLUMN identificador TEXT",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_atribuicao_identificador "
+    "ON atribuicao_runs (identificador)",
 )
 
 

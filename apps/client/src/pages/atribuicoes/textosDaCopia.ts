@@ -66,3 +66,7 @@ export const sairam = (titulos: string[]) =>
     titulos.length === 1
         ? `Esta base não tem a coluna ${titulos[0]}, que saiu da cópia.`
         : `Esta base não tem as colunas ${emLista(titulos)}, que saíram da cópia.`;
+
+/** O app recusou porque a base mudou desde que a tela a leu. */
+export const naoTemMais = (titulos: string[], lado: Lado) =>
+    `A ${BASE_DO_LADO[lado]} não tem mais ${titulos.length === 1 ? "a coluna" : "as colunas"} ${emLista(titulos)}. Confira e copie de novo.`;

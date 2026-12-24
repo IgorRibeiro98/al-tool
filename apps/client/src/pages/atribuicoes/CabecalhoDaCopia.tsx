@@ -58,8 +58,8 @@ export function CabecalhoDaCopia({ run, temResultado, xlsx, daLista, aoExcluir }
                         <p>
                             {ditos.length > 0 && `${ditos.join(" ")} `}
                             {pronta && (
-                                <span className="mr-3">
-                                    <EstadoDosDados escopo="atribuicao" id={run.id} aoAbrir={() => setAberto("avisos")} />
+                                <span className="mr-3 empty:hidden">
+                                    <EstadoDosDados escopo="atribuicao" id={run.id} soProblemas={run.linhas === 0} aoAbrir={() => setAberto("avisos")} />
                                 </span>
                             )}
                             <button type="button" onClick={() => setAberto("detalhes")} className={cn(ELO, "-my-1 inline-flex min-h-7 items-center text-foreground")}>

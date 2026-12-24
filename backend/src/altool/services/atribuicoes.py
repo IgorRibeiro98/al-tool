@@ -29,7 +29,7 @@ from ..metadata.store import MetadataStore
 from . import colunas_valor, foto_da_atribuicao, versoes
 from .avisos import AvisosService
 from .bases import numeros_das_celulas
-from .busca import contem
+from .busca import como_na_tela_sql, contem
 from .jobs import EM_ANDAMENTO, latest_job, mark
 from .keys import KeysService, exigir_par
 from .maintenance import apagar_exportado
@@ -44,6 +44,14 @@ _DA_LINHA = ("Linha na base", "Linha na origem", "Casou por")
 
 # "Binder Error: ...", "Out of Memory Error: ...", "TransactionContext Error: ..."
 _ERRO_DO_DUCKDB = re.compile(r"[A-Z][A-Za-z ]{1,40} Error: ")
+
+
+class Recusada(ValueError):
+    """As bases ou as chaves não são mais as que a tela mostrou. `dados` diz o que mudou."""
+
+    def __init__(self, mensagem: str, **dados: Any) -> None:
+        super().__init__(mensagem)
+        self.dados = dados
 
 
 def _id_da_chave(i: int, chave: dict[str, Any]) -> str:
@@ -65,12 +73,23 @@ class AtribuicaoService:
 
     # ------------------------------------------------------------------ create
     def create_run(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Com um `identificador` já usado, devolve a que ele criou. Recusada se a tela está atrasada."""
+        # Conferir e criar na mesma transação: outra janela pode mudar a chave, ou repetir o pedido, no meio.
+        with self._store.tx():
+            return self._criar(body)
+
+    def _criar(self, body: dict[str, Any]) -> dict[str, Any]:
         origem_id = body.get("baseOrigemId")
         destino_id = body.get("baseDestinoId")
         mode = body.get("modeWrite", "OVERWRITE")
         selected = body.get("selectedColumns") or []
         keys_pairs = body.get("keysPairs") or []
+        identificador = body.get("identificador") or None
 
+        # A resposta da primeira vez pode ter se perdido.
+        if identificador and (ja := self._store.query_one(
+                f"SELECT id FROM {RUNS} WHERE identificador = ?", (identificador,))):
+            return self.get_run(int(ja["id"]))  # type: ignore[return-value]
         if not origem_id or not destino_id:
             raise ValueError("baseOrigemId e baseDestinoId são obrigatórios")
         if origem_id == destino_id:
@@ -85,12 +104,14 @@ class AtribuicaoService:
             raise ValueError("modeWrite inválido")
 
         with self._store.tx() as con:
+            self._conferir_o_que_a_tela_mostrou(keys_pairs, {to: origem_id, td: destino_id})
+            self._exigir_colunas(origem_id, selected)
             cur = con.execute(
                 f"INSERT INTO {RUNS} (nome, base_origem_id, base_destino_id, mode_write, "
                 "selected_columns_json, update_original_base, status, pipeline_stage, "
-                "pipeline_progress) VALUES (?,?,?,?,?,?, 'CREATED', 'created', 0)",
+                "pipeline_progress, identificador) VALUES (?,?,?,?,?,?, 'CREATED', 'created', 0, ?)",
                 (body.get("nome"), origem_id, destino_id, mode, json.dumps(selected),
-                 1 if body.get("updateOriginalBase", True) else 0),
+                 1 if body.get("updateOriginalBase", True) else 0, identificador),
             )
             run_id = int(cur.lastrowid or 0)
             self._fotografar(run_id)
@@ -98,11 +119,40 @@ class AtribuicaoService:
                 exigir_par(con, kp.get("keysPairId"))
                 con.execute(
                     "INSERT INTO atribuicao_run_keys (atribuicao_run_id, keys_pair_id, "
-                    "key_identifier, ordem) VALUES (?,?,?,?)",
+                    "key_identifier, ordem, colunas) VALUES (?,?,?,?,?)",
                     (run_id, kp.get("keysPairId"),
-                     kp.get("keyIdentifier") or f"CHAVE_{i + 1}", kp.get("ordem", i)),
+                     kp.get("keyIdentifier") or f"CHAVE_{i + 1}", kp.get("ordem", i),
+                     json.dumps(kp["colunas"]) if kp.get("colunas") else None),
                 )
         return self.get_run(run_id)  # type: ignore[return-value]
+
+    def _conferir_o_que_a_tela_mostrou(
+        self, keys_pairs: list[dict[str, Any]], bases: dict[str, Any]
+    ) -> None:
+        """Recusada se uma chave não usa mais as `colunas` que vieram com ela, ou se uma base não as tem."""
+        mostradas = [kp for kp in keys_pairs if kp.get("colunas")]
+        mudaram = []
+        for kp in mostradas:
+            par = self._keys.get_pair(kp["keysPairId"])
+            agora = self._keys.pair_columns(kp["keysPairId"]) if par else None
+            if agora != kp["colunas"]:
+                mudaram.append({"id": kp["keysPairId"], "nome": par and par["nome"], "colunas": agora})
+        if mudaram:
+            raise Recusada(_o_que_mudou(mudaram), codigo="CHAVES_MUDARAM", chaves=mudaram)
+        for tipo, base_id in bases.items():
+            self._exigir_colunas(base_id, [c for kp in mostradas for c in _cols_for(kp["colunas"], tipo)])
+
+    def _exigir_colunas(self, base_id: Any, precisa: list[str]) -> None:
+        """Recusada se a base, já lida, não tem uma delas."""
+        base = self._store.query_one("SELECT nome, tabela_sqlite FROM bases WHERE id = ?", (base_id,))
+        if base is None or not base["tabela_sqlite"]:
+            return  # a rodada diz
+        tem = {r["sqlite_name"] for r in self._store.query_all(
+            "SELECT sqlite_name FROM base_columns WHERE base_id = ?", (base_id,))}
+        if faltam := [c for c in dict.fromkeys(precisa) if c not in tem]:
+            raise Recusada(
+                _nao_tem_mais(base["nome"] or f"Base {base_id}", [self._titulo(c) for c in faltam]),
+                codigo="COLUNAS_SUMIRAM", base=base_id, colunas=faltam)
 
     # ------------------------------------------------------------------ start
     def start_run(self, run_id: int) -> tuple[int, dict[str, Any]]:
@@ -146,6 +196,9 @@ class AtribuicaoService:
             feito = atribuir(con, config, table_origem=origem_table,
                              table_destino=destino_table, result=result_table)
             total_destino = None
+            tinha = _colunas_da_tabela(con, destino_table)
+            foto["criadas"] = [c for c in selected
+                               if run["update_original_base"] and c not in tinha]
             try:
                 total_destino = _contar_linhas(con, destino_table)
                 foto["origem"]["linhas"] = _contar_linhas(con, origem_table)
@@ -170,7 +223,9 @@ class AtribuicaoService:
         monetarias = self._monetarias(origem_id), self._monetarias(destino_id)
         keys: list[AtribKey] = []
         for i, rk in enumerate(self._run_keys(run_id)):
-            cols = self._keys.pair_columns(int(rk["keys_pair_id"]))
+            # As que a tela mostrou: uma mudança em Regras vale a partir da próxima.
+            cols = (json.loads(rk["colunas"]) if rk["colunas"]
+                    else self._keys.pair_columns(int(rk["keys_pair_id"])))
             cols_o, cols_d = _cols_for(cols, origem_tipo), _cols_for(cols, destino_tipo)
             keys.append(AtribKey(
                 key_id=_id_da_chave(i, rk),
@@ -203,9 +258,8 @@ class AtribuicaoService:
         if not faltam:
             return
         [descrita] = foto_da_atribuicao.descrever(self._store, [dict(run)])
-        titulos = ", ".join(c["titulo"] for c in descrita["colunas"] if c["nome"] in faltam)
-        raise ValueError(f'A base "{base}" não tem mais '
-                         f"{'esta coluna' if len(faltam) == 1 else 'estas colunas'}: {titulos}.")
+        raise ValueError(_nao_tem_mais(
+            base, [c["titulo"] for c in descrita["colunas"] if c["nome"] in faltam]))
 
     def _conferir_chaves(
         self, con: Any, run_id: int, keys: list[AtribKey], nomes: list[str],
@@ -218,7 +272,8 @@ class AtribuicaoService:
                 if falta := next((c for c in do_lado if c not in colunas), None):
                     par = self._keys.get_pair(int(rk["keys_pair_id"])) or {}
                     raise ValueError(f'A base "{base}" não tem a coluna {self._titulo(falta)}, que a chave '
-                                     f'"{par.get("nome")}" usa. Corrija a chave, em Regras.')
+                                     f'"{par.get("nome")}" usa. Corrija a chave, em Regras'
+                                     f"{', e faça outra cópia' if rk['colunas'] else ''}.")
 
     # ------------------------------------------------------------------ read
     def list_runs(self, *, page: int = 1, page_size: int = 20, status: str | None = None) -> dict:
@@ -497,6 +552,17 @@ def _com_titulos(avisos: list[Aviso], titulos: dict[str, str]) -> list[Aviso]:
         for e in a.exemplos]) for a in avisos]
 
 
+def _nao_tem_mais(base: str, titulos: list[str]) -> str:
+    return (f'A base "{base}" não tem mais '
+            f"{'esta coluna' if len(titulos) == 1 else 'estas colunas'}: {', '.join(titulos)}.")
+
+
+def _o_que_mudou(chaves: list[dict[str, Any]]) -> str:
+    frases = [f'A chave "{c["nome"]}" mudou em Regras.' if c["colunas"] is not None
+              else "Uma das chaves foi excluída em Regras." for c in chaves]
+    return " ".join([*dict.fromkeys(frases), "Confira e copie de novo."])
+
+
 def _filtro(
     con: Any, table: str, termo: str, colunas: list[dict[str, str]], monetarias: list[str],
     chaves: list[dict[str, Any]],
@@ -506,19 +572,24 @@ def _filtro(
     refs: dict[str, list[str]] = {"copiada": [], "chave": [], "linha": []}
     for c in colunas:
         refs[c["tipo"]].append('"' + c["nome"].replace('"', '""') + '"')
-    partes = [contem(refs["copiada"], termo, normalizado=False), contem(refs["chave"], termo)]
+    termo = termo.replace("\u2212", "-")  # a tela escreve o negativo com o sinal de menos
+    dinheiro = {'"' + c.replace('"', '""') + '"': usa_ponto_milhar(con, table, c) for c in monetarias}
+    na_tela = [como_na_tela_sql(ref, valor=ref in dinheiro, ponto_milhar=dinheiro.get(ref, False))
+               for ref in refs["copiada"]]
+    partes = [contem([*refs["copiada"], *na_tela], termo, normalizado=False),
+              contem(refs["chave"], termo)]
     na_base, na_origem, casou_por = refs["linha"]
-    if termo.isdecimal():
+    if re.fullmatch(r"[0-9]+|[0-9]{1,3}(\.[0-9]{3})+", termo):
+        numero = termo.replace(".", "")
         partes.append((" OR ".join(f"{linha} + 1 = TRY_CAST(? AS BIGINT)"
-                                   for linha in (na_base, na_origem)), [termo, termo]))
+                                   for linha in (na_base, na_origem)), [numero, numero]))
     achadas = [_id_da_chave(i, k) for i, k in enumerate(chaves)
                if termo.casefold() in (k["nome"] or f"{i + 1}ª chave").casefold()]
     if achadas:
         partes.append((f"{casou_por} IN ({', '.join('?' * len(achadas))})", list(achadas)))
     if valor := normalizar_parte(termo, valor=True):
-        for c in monetarias:
-            milhar = usa_ponto_milhar(con, table, c)
-            partes.append((f"""{parte_sql(f'"{c}"', valor=True, ponto_milhar=milhar)} = ?""", [valor]))
+        for ref, milhar in dinheiro.items():
+            partes.append((f"{parte_sql(ref, valor=True, ponto_milhar=milhar)} = ?", [valor]))
     return (" WHERE " + " OR ".join(f"({sql})" for sql, _ in partes if sql),
             [p for _, ps in partes for p in ps])
 

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Layout } from "@/components/Layout";
 import { downloadFromResponse } from "@/lib/download";
@@ -94,8 +94,15 @@ afterEach(() => {
 });
 
 function Endereco() {
-    const { pathname, search } = useLocation();
-    return <p data-testid="endereco">{pathname + search}</p>;
+    const { pathname, search, state } = useLocation();
+    const navegar = useNavigate();
+    return (
+        <>
+            <p data-testid="endereco">{pathname + search}</p>
+            <p data-testid="estado">{JSON.stringify(state)}</p>
+            <button onClick={() => navegar(-1)}>Voltar do navegador</button>
+        </>
+    );
 }
 const endereco = () => screen.getByTestId("endereco").textContent;
 
@@ -106,6 +113,7 @@ function abrir(onde = "/atribuicoes/1", state: unknown = null) {
                 <Endereco />
                 <Routes>
                     <Route element={<Layout />}>
+                        <Route path="atribuicoes/new" element={<p>Nova</p>} />
                         <Route path="atribuicoes/:id" element={<ResultadoAtribuicao />} />
                         <Route path="*" element={<p>Outra tela</p>} />
                     </Route>
@@ -330,6 +338,45 @@ it("sem nenhum par, diz isso no lugar da tabela e o que conferir", async () => {
     expect(screen.getByText(/Nota e valor e Só a nota/)).toBeVisible();
     expect(cabecalho()).not.toHaveTextContent("Gravada");
     expect(screen.queryByRole("table")).toBeNull();
+});
+
+it.each([
+    [["situacao"], {}, "Nenhum valor foi copiado, mas a base contábil ganhou uma coluna vazia: Situação."],
+    [["cfop", "situacao"], {}, "Nenhum valor foi copiado, mas a base contábil ganhou 2 colunas vazias: CFOP e Situação."],
+    [["situacao"], { relida: true }, "Nada foi copiado."],
+    [[], {}, "Nada foi copiado."],
+    [null, {}, "Nada foi copiado."],
+])("sem nenhum par, diz as colunas que a base ganhou, se ganhou: %j %j", async (colunas_criadas, destino, dito) => {
+    run = { ...FEITA, linhas: 0, colunas_criadas, base_destino: { ...RAZAO, ...destino }, colunas: [{ nome: "cfop", titulo: "CFOP" }, { nome: "situacao", titulo: "Situação" }] };
+    abrir();
+    expect(await screen.findByText(new RegExp(`^${dito}`))).toBeVisible();
+    expect(cabecalho()).not.toHaveTextContent("Nenhum problema nos dados");
+});
+
+it.each(["DONE", "FAILED"] as const)("quem iniciou e esperou continua com o foco no resultado: %s", async (status) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    run = { ...FEITA, ...POR_INICIAR };
+    const usuario = abrir();
+    await usuario.click(await screen.findByRole("button", { name: /^Iniciar/ }));
+    await screen.findByText(/^Na fila/);
+    run = { ...FEITA, status, updated_at: "2026-12-23 12:01:00" };
+    await passar(2100);
+    if (status === "DONE") await tabela();
+    else await screen.findByText("Não rodou");
+    expect(document.activeElement).toHaveAccessibleName("CFOP e Total da nota");
+});
+
+it.each([
+    { linhas: 0 },
+    { ...POR_INICIAR, base_origem: { ...LIVRO, excluida: true } },
+])("Nova atribuição, a partir do resultado, não perde a lista com o filtro", async (campos) => {
+    run = { ...FEITA, ...campos };
+    const usuario = abrir("/atribuicoes/1", { daLista: true });
+    await usuario.click(await screen.findByRole("link", { name: "Nova atribuição" }));
+    expect(endereco()).toBe("/atribuicoes/new");
+    expect(screen.getByTestId("estado")).toHaveTextContent('{"daLista":true}');
+    await usuario.click(screen.getByText("Voltar do navegador"));
+    expect(endereco()).toBe("/atribuicoes?situacao=falhou");
 });
 
 it("se a tabela do resultado não existe mais, diz isso, e não que nada casou", async () => {

@@ -54,7 +54,7 @@ export function EscolhaDeBase({ lado, recebe, bases, escolhida, proposta, proble
                 aoEscolher={(id) => aoEscolher(Number(id))}
                 convite="Escolher base"
                 sumiu="Base excluída"
-                recado={proposta && "Entrou por ser a única do mesmo período."}
+                recado={proposta && bases.some((b) => b.id === escolhida) && "Entrou por ser a única do mesmo período."}
                 erro={problema}
                 falha={falha}
             />

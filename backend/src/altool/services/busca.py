@@ -8,7 +8,7 @@ import duckdb
 
 from ..domain.chaves import normalizar_parte, rotulo_chave
 from ..engine.sql_chaves import parte_sql
-from ..engine.sql_valores import usa_ponto_milhar
+from ..engine.sql_valores import usa_ponto_milhar, valor_sql
 
 TODAS_AS_CHAVES = "__chaves__"
 _COLUNA = "col:"
@@ -49,6 +49,21 @@ def opcoes(chaves: Sequence[str], colunas: dict[str, Colunas]) -> list[dict[str,
         *({"id": k, "label": rotulo_chave(k)} for k in chaves),
         *({"id": f"{_COLUNA}{t}", "label": t} for t in colunas),
     ]
+
+
+def como_na_tela_sql(ref: str, *, valor: bool = False, ponto_milhar: bool = False) -> str:
+    """O texto da célula como a tela o escreve: "03/05/2024", "1.034,00". O negativo sai com hífen."""
+    dia = r"^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)?$"
+    com_hora = r"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?Z?$"
+    t = f"CAST({ref} AS VARCHAR)"
+    texto = (f"CASE WHEN regexp_matches({t}, '{com_hora}') AND {t}[12:19] <> '00:00:00' "
+             f"THEN regexp_replace({t}, '{com_hora}', '\\3/\\2/\\1 \\4') "
+             f"ELSE regexp_replace({t}, '{dia}', '\\3/\\2/\\1') END")
+    if not valor:
+        return f"({texto})"
+    n = valor_sql(ref, ponto_milhar=ponto_milhar)
+    return (f"(CASE WHEN {n} IS NULL OR isinf({n}) THEN {texto} WHEN abs({n}) < 0.005 THEN '0,00' "
+            f"ELSE translate(format('{{:,.2f}}', {n}), ',.', '.,') END)")
 
 
 def contem(

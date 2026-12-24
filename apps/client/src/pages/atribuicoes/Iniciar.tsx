@@ -18,12 +18,14 @@ type IniciarProps = {
     original?: string | null;
     /** Quem vai fazer outra sai da lista, e volta para ela. */
     daLista?: boolean;
+    /** Nova atribuição entra no lugar desta tela, para a lista continuar a um passo de distância. */
+    noLugar?: boolean;
     /** Em que pé ela está. */
     children: ReactNode;
 };
 
 /** Em que pé está a que não rodou, e o botão. Se uma base dela foi excluída, o caminho é fazer outra. */
-export function Iniciar({ run, nome, inicio, verbo, motivo, original, daLista, children }: IniciarProps) {
+export function Iniciar({ run, nome, inicio, verbo, motivo, original, daLista, noLugar, children }: IniciarProps) {
     const falta = baseQueFalta(run);
     const falha = inicio.falha(run.id);
     const iniciando = inicio.iniciando(run.id);
@@ -32,7 +34,7 @@ export function Iniciar({ run, nome, inicio, verbo, motivo, original, daLista, c
             <div className="mt-0.5">
                 {children}
                 <p className="mt-0.5 leading-5">{falta}, e esta cópia não pode mais rodar.</p>
-                <Link to="/atribuicoes/new" state={daLista ? DA_LISTA : undefined} className={cn(ELO, "inline-flex min-h-7 items-center")}>
+                <Link to="/atribuicoes/new" replace={noLugar} state={daLista ? DA_LISTA : undefined} className={cn(ELO, "inline-flex min-h-7 items-center")}>
                     Nova atribuição
                 </Link>
             </div>
