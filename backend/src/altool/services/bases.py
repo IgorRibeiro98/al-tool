@@ -160,9 +160,8 @@ class BasesService:
                 sumida = table  # excluída ou reimportada depois da consulta acima: relê
 
     # ------------------------------------------------------------------ ingest
-    def enqueue_ingest(self, base_id: int) -> dict[str, Any]:
-        job_id = enqueue_ingest(self._store, base_id)
-        return {"jobId": job_id, "status": "PENDING"}
+    def enqueue_ingest(self, base_id: int, *, automatica: bool = False) -> dict[str, Any] | None:
+        return enqueue_ingest(self._store, base_id, automatica=automatica)
 
     def process_ingest(self, base_id: int) -> None:
         """Processador do job: ingere o arquivo no DuckDB e popula base_columns."""

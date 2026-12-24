@@ -1,8 +1,7 @@
-import { LADOS, type Lado } from "@/lib/bases";
+import type { Lado } from "@/lib/bases";
 import { quantasDoGrupo, SITUACOES, totalDeNotas, type Contagem, type Situacao } from "@/lib/situacao";
 import type { FiltroNotas } from "@/services/notasService";
 
-export { LADOS, type Lado };
 export const NOMES_DOS_LADOS = { a: "Contábil", b: "Fiscal" } as const;
 
 export type Filtro = {

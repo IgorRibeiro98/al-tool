@@ -1,4 +1,4 @@
-import { Loader2, Trash2 } from "lucide-react";
+import { Loader2, Trash2, type LucideIcon } from "lucide-react";
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -22,6 +22,9 @@ type DialogoConfirmarProps = {
     children: ReactNode;
     /** O mesmo verbo do botão que abriu o diálogo. */
     confirmar: string;
+    /** Do botão que confirma. Sem escolher, é a lixeira em vermelho, de quem apaga. */
+    icone?: LucideIcon;
+    tom?: "perigo" | "neutro";
     /**
      * O diálogo espera a promessa e fecha quando ela dá certo. Se ela falhar, ele continua aberto para outra
      * tentativa, e quem mostra o erro é quem chama.
@@ -74,10 +77,11 @@ type ConteudoProps = DialogoConfirmarProps & {
 
 /** À parte para o texto digitado sumir quando o diálogo fecha. */
 function Conteudo(props: ConteudoProps) {
-    const { titulo, children, confirmar, manter = "Manter", digitar, ocupado, travado, executar, refManter } = props;
+    const { titulo, children, confirmar, icone = Trash2, tom = "perigo", manter = "Manter", digitar } = props;
+    const { ocupado, travado, executar, refManter } = props;
     const [texto, setTexto] = useState("");
     const idCampo = useId();
-    const Icone = ocupado ? Loader2 : Trash2;
+    const Icone = ocupado ? Loader2 : icone;
     return (
         <>
             <AlertDialogTitle className="text-balance leading-6 [overflow-wrap:anywhere]">{titulo}</AlertDialogTitle>
@@ -105,7 +109,7 @@ function Conteudo(props: ConteudoProps) {
                     {manter}
                 </AlertDialogCancel>
                 <Button variant="outline" size="sm" disabled={travado || (!!digitar && texto !== digitar)} onClick={executar}>
-                    <Icone className={ocupado ? "animate-spin" : "text-marca-erro"} />
+                    <Icone className={ocupado ? "animate-spin" : tom === "perigo" ? "text-marca-erro" : undefined} />
                     {confirmar}
                 </Button>
             </AlertDialogFooter>

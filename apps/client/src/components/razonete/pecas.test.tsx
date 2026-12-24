@@ -71,6 +71,20 @@ it("foco começa em Manter e Esc fecha sem confirmar", async () => {
     expect(aoConfirmar).not.toHaveBeenCalled();
 });
 
+it("quem chama escolhe o ícone e o tom do que não apaga nada; sem escolher, é a lixeira em vermelho", () => {
+    const dialogo = (props: Partial<Parameters<typeof DialogoConfirmar>[0]>) => (
+        <DialogoConfirmar aberto aoFechar={vi.fn()} titulo="Título" confirmar="Confirmar" aoConfirmar={vi.fn()} {...props}>
+            Texto.
+        </DialogoConfirmar>
+    );
+    const icone = () => screen.getByRole("button", { name: "Confirmar" }).querySelector("svg")!;
+    const { rerender } = render(dialogo({}));
+    expect(icone()).toHaveClass("lucide-trash2", "text-marca-erro");
+    rerender(dialogo({ icone: Download, tom: "neutro" }));
+    expect(icone()).toHaveClass("lucide-download");
+    expect(icone()).not.toHaveClass("text-marca-erro");
+});
+
 it("clique duplo confirma uma vez", async () => {
     const aoConfirmar = vi.fn(() => promessa().p);
     const usuario = await abrirExclusao({ aoConfirmar });

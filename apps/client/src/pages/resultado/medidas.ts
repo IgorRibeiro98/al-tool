@@ -1,7 +1,7 @@
+import type { Lado } from "@/lib/bases";
 import { colunasVisiveis } from "@/lib/colunasVisiveis";
 import { diferenca, valor } from "@/lib/formato";
 import type { Coluna, FiltroNotas, Nota, PaginaDeNotas } from "@/services/notasService";
-import type { Lado } from "./filtros";
 
 /** Uma célula como aparece na tela. */
 export function textoDe(coluna: Coluna, v: unknown): string {

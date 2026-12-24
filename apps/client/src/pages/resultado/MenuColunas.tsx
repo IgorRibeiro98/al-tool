@@ -7,9 +7,10 @@ import {
     DropdownMenuGroup,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import type { Lado } from "@/lib/bases";
 import { cn } from "@/lib/utils";
 import type { Coluna } from "@/services/notasService";
-import { NOMES_DOS_LADOS, type Lado } from "./filtros";
+import { NOMES_DOS_LADOS } from "./filtros";
 
 type MenuColunasProps = {
     /** Um lado, em rodada que não comparou as bases, ou os dois. */

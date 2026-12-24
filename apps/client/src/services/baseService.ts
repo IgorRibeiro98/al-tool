@@ -16,8 +16,9 @@ export function getBaseColumns(id: number) {
     return api.get(`/bases/${id}/columns`);
 }
 
-export function ingestBase(id: number) {
-    return api.post(`/bases/${id}/ingest`);
+/** `automatica`: ninguém pediu. O servidor só lê a que nunca foi lida, e senão responde com o que já há. */
+export function ingestBase(id: number, body: { automatica?: true } = {}) {
+    return api.post(`/bases/${id}/ingest`, body);
 }
 
 export function deleteBase(id: number) {

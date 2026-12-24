@@ -4,12 +4,13 @@ import { MarcaSituacao } from "@/components/razonete/Situacao";
 import { RazoneteLinha } from "@/components/razonete/Razonete";
 import { Button } from "@/components/ui/button";
 import { mensagemDoErro, useNota } from "@/hooks/useNotas";
+import { LADOS, type Lado } from "@/lib/bases";
 import { inteiro, valor } from "@/lib/formato";
 import { motivo } from "@/lib/situacao";
 import { livreParaAtalho } from "@/lib/teclado";
 import { cn } from "@/lib/utils";
 import type { CampoDaNota, FiltroNotas, LinhaDaNota, Nota, NotaDetalhe, PaginaDeNotas } from "@/services/notasService";
-import { LADOS, NOMES_DOS_LADOS, type Lado } from "./filtros";
+import { NOMES_DOS_LADOS } from "./filtros";
 import { partesDoT, textoDe } from "./medidas";
 
 type Props = {

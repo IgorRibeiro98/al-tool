@@ -36,6 +36,7 @@ export const quantasLinhas = (n: number) => `${inteiro(n)} ${n === 1 ? "linha" :
 /** Lida antes, falhou ao ler de novo: a base continua valendo com os dados que tinha. */
 export const releituraFalhou = (b: Base) => !lendo(b) && !!b.tabela_sqlite && b.ingest_status === "FAILED";
 export const RELEITURA_FALHOU = "A última leitura falhou. Valem os dados de antes.";
+export const falhaDaReleitura = (b: Base) => [RELEITURA_FALHOU, b.ingest_job?.erro && `Motivo: ${b.ingest_job.erro}`].filter(Boolean).join(" ");
 
 /** Para a que não tem dados: "A leitura do arquivo falhou: planilha vazia". */
 export const falhaDaLeitura = (b: Base) => ["A leitura do arquivo falhou", b.ingest_job?.erro || b.conversion_error].filter(Boolean).join(": ");

@@ -1,4 +1,4 @@
-import type { Lado } from "../resultado/filtros";
+import type { Lado } from "@/lib/bases";
 import { ativas, type Escolha, type Regras, type TipoDeRegra } from "./escolhaInicial";
 
 type Decisao = { marcada: boolean; id: number | null };

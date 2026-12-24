@@ -4,6 +4,7 @@ import { NaBarra } from "@/components/BarraSuperior";
 import { CarregandoPagina } from "@/components/Layout";
 import { mensagemDoErro, naoExiste, podeExistir, useNotas, useRodada } from "@/hooks/useNotas";
 import { usePainelNota } from "@/hooks/usePreferencias";
+import { LADOS, type Lado } from "@/lib/bases";
 import {
     colunasMarcadas,
     completarPadrao,
@@ -21,7 +22,7 @@ import type { FiltroNotas, PaginaDeNotas } from "@/services/notasService";
 import { descreverBases } from "./bases";
 import { BuscaNotas } from "./BuscaNotas";
 import { CabecalhoDaRodada } from "./CabecalhoDaRodada";
-import { escolherFiltro, filtrosDaComparacao, filtrosDosGrupos, LADOS, NOMES_DOS_LADOS, type Lado } from "./filtros";
+import { escolherFiltro, filtrosDaComparacao, filtrosDosGrupos, NOMES_DOS_LADOS } from "./filtros";
 import { FiltrosSituacao } from "./FiltrosSituacao";
 import { colunasNaTela } from "./medidas";
 import { MenuColunas } from "./MenuColunas";

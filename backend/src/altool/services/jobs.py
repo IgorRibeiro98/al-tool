@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from typing import Callable, Sequence
+from typing import Any, Callable, Sequence
 
 from ..metadata.store import MetadataStore
 
@@ -91,12 +91,29 @@ def recuperar_interrompidos(store: MetadataStore) -> int:
 
 # --------------------------------------------------------------- ingest (wrappers)
 
-def enqueue_ingest(store: MetadataStore, base_id: int) -> int:
+def enqueue_ingest(
+    store: MetadataStore, base_id: int, *, automatica: bool = False
+) -> dict[str, Any] | None:
+    """Pede a leitura da base e devolve a que está valendo. None se a base não existe.
+
+    Quem decide é o banco, numa transação só: cada janela aberta pede pelo que viu na tela, que pode ser
+    antigo. Já na fila ou em andamento, vale a que existe. A `automatica` só lê o que nunca foi lido nem
+    falhou: ler de novo descarta as colunas criadas na base, e isso só uma pessoa pede.
+    """
     with store.tx() as con:
+        base = con.execute("SELECT tabela_sqlite FROM bases WHERE id=?", (base_id,)).fetchone()
+        if base is None:
+            return None
+        job = con.execute(
+            "SELECT id, status FROM ingest_jobs WHERE base_id=? ORDER BY id DESC LIMIT 1", (base_id,)
+        ).fetchone()
+        status = job["status"] if job else None
+        if status in EM_ANDAMENTO or (automatica and (base["tabela_sqlite"] or status == "FAILED")):
+            return {"jobId": int(job["id"]) if job else None, "status": status}
         cur = con.execute(
             "INSERT INTO ingest_jobs (base_id, status) VALUES (?, 'PENDING')", (base_id,)
         )
-        return int(cur.lastrowid or 0)
+        return {"jobId": int(cur.lastrowid or 0), "status": "PENDING"}
 
 
 def get_ingest_job(store: MetadataStore, job_id: int) -> sqlite3.Row | None:

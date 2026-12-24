@@ -120,6 +120,18 @@ it.each(["/regras", "/bases", "/bases/new", "/conciliacoes/new"])("lê cada base
     expect(enviadas()).toEqual([2, 3, 4]);
 });
 
+it("diz ao servidor que ninguém pediu: se outra janela já leu a base, é ele quem recusa", async () => {
+    servidor.bases = [chegou(1, "A")];
+    vi.mocked(ingestBase).mockImplementation(async () => {
+        terminar(1); // lida por outra janela depois da consulta desta
+        return resposta({ jobId: 7, status: "DONE" });
+    });
+    await abrir();
+    expect(vi.mocked(ingestBase).mock.calls).toEqual([[1, { automatica: true }]]);
+    await passar(10_000);
+    expect(enviadas()).toEqual([1]);
+});
+
 it("não insiste na que falhou, nem na que já estava com falha ao abrir", async () => {
     servidor.bases = [chegou(1, "A"), chegou(2, "B", { ingest_status: "FAILED", ingest_job: { id: 9, base_id: 2, status: "FAILED" } })];
     const { cache } = await abrir();
@@ -279,18 +291,21 @@ it("leitura tão rápida que nenhuma consulta a viu começar também avisa", asy
 });
 
 it("em Bases, a linha já mostra: quem ouve a tela é avisado, sem aviso rápido", async () => {
-    servidor.bases = [chegou(1, "A"), chegou(2, "B")];
+    servidor.bases = [chegou(1, "A"), chegou(2, "B"), chegou(3, "C")];
     const { usuario } = await abrir("/bases");
     const regiao = () => screen.getByRole("status");
     expect(regiao()).toHaveTextContent(/^$/);
     // Um diálogo aberto esconde o resto da página, menos o que tem `aria-live`.
     expect(regiao()).toHaveAttribute("aria-live", "polite");
-    falhar(2, "planilha vazia");
+    falhar(2, "O app foi fechado. Rode novamente.");
+    falhar(3, "planilha vazia");
     await proximaConsulta();
-    expect(regiao()).toHaveTextContent("Não foi possível ler B, 12/2025: planilha vazia");
+    expect(regiao()).toHaveTextContent(
+        /^Não foi possível ler B, 12\/2025: O app foi fechado\. Rode novamente\. Não foi possível ler C, 12\/2025: planilha vazia\.$/,
+    );
     terminar(1);
     await proximaConsulta();
-    expect(regiao()).toHaveTextContent("Arquivo lido: A, 12/2025");
+    expect(regiao()).toHaveTextContent(/^Arquivo lido: A, 12\/2025\.$/);
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
 

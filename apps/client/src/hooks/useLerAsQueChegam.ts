@@ -6,7 +6,10 @@ import { ingestBase } from "@/services/baseService";
 import { basesQueryKey } from "./useBases";
 import { useLeituraAutomatica } from "./usePreferencias";
 
-/** Manda ler cada base que chega, uma vez. Só no LeitorAutomatico: em dois lugares, seriam dois pedidos. */
+/**
+ * Manda ler cada base que chega, uma vez. Só no LeitorAutomatico: em dois lugares, seriam dois pedidos. Entre duas
+ * janelas abertas, quem impede a segunda leitura é o servidor: a lista desta pode estar velha.
+ */
 export function useLerAsQueChegam(bases: Base[] | undefined) {
     const cache = useQueryClient();
     const [ligada, mudarLigada] = useLeituraAutomatica();
@@ -26,7 +29,7 @@ export function useLerAsQueChegam(bases: Base[] | undefined) {
             for (let id = espera.current.shift(); id !== undefined; id = espera.current.shift()) {
                 enviadas.current.add(id);
                 try {
-                    await ingestBase(id);
+                    await ingestBase(id, { automatica: true });
                 } catch (erro) {
                     console.error("Mandar ler a base falhou", erro);
                     enviadas.current.delete(id); // ligada de novo, tenta outra vez

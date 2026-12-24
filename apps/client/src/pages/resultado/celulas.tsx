@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
+import type { Lado } from "@/lib/bases";
 import { cn } from "@/lib/utils";
 import type { Coluna } from "@/services/notasService";
-import { NOMES_DOS_LADOS, type Lado } from "./filtros";
+import { NOMES_DOS_LADOS } from "./filtros";
 import { textoDe } from "./medidas";
 
 /** Texto cinza dentro de uma linha: sobre o fundo dela marcada, ou sob o mouse, ele ficaria abaixo de 4,5:1. */

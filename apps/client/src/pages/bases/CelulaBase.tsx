@@ -6,7 +6,7 @@ import { ELO } from "@/components/razonete/estilo";
 import { MenuAcoes } from "@/components/razonete/MenuAcoes";
 import { Button } from "@/components/ui/button";
 import { FOCO_DA_LISTA } from "@/hooks/useDevolverFoco";
-import { falhaDaLeitura, linhasDaBase, nomeDaBase, quantasLinhas, RELEITURA_FALHOU } from "@/lib/bases";
+import { falhaDaLeitura, falhaDaReleitura, linhasDaBase, nomeDaBase, quantasLinhas } from "@/lib/bases";
 import { cn } from "@/lib/utils";
 import type { Leitura } from "./leitura";
 import { MensagemDaBase } from "./MensagemDaBase";
@@ -43,7 +43,8 @@ export function CelulaBase({ base, nomeUnico, importada, idDoPeriodo, leitura, r
     const botaoDeLer = (rotulo: string) => (
         <Button
             variant="outline"
-            className="mt-1.5 h-8 px-3"
+            // Com o texto ampliado, a frase não cabe numa linha da coluna.
+            className="mt-1.5 h-auto min-h-8 max-w-full whitespace-normal px-3 py-1 text-left"
             onClick={() => {
                 nome.current?.focus(); // o botão vai sumir
                 aoLer();
@@ -88,7 +89,7 @@ export function CelulaBase({ base, nomeUnico, importada, idDoPeriodo, leitura, r
                         {botaoDeLer(LER_DE_NOVO)}
                     </>
                 )}
-                {leitura === "releitura" && <MensagemDaBase>{RELEITURA_FALHOU}</MensagemDaBase>}
+                {leitura === "releitura" && <MensagemDaBase>{falhaDaReleitura(base)}</MensagemDaBase>}
                 {(leitura === "lida" || leitura === "releitura") && base.aviso && (
                     <MensagemDaBase grave={base.aviso.severidade === "erro"}>{base.aviso.mensagem}</MensagemDaBase>
                 )}

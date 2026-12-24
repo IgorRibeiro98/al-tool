@@ -1,7 +1,6 @@
-import { nomeDaBase, TIPO_DO_LADO } from "@/lib/bases";
+import { LADOS, nomeDaBase, TIPO_DO_LADO, type Lado } from "@/lib/bases";
 import { ETAPAS, usaBaseContabil, usaBaseFiscal } from "@/lib/etapas";
 import { nomeSugerido } from "@/lib/periodo";
-import { LADOS, type Lado } from "../resultado/filtros";
 import { emOrdemDeEnvio, podeUsar } from "./basesDaNova";
 import type { Decisoes, Guardada } from "./guardada";
 

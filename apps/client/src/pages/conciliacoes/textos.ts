@@ -1,9 +1,9 @@
+import { LADOS } from "@/lib/bases";
 import { shouldPollJob } from "@/lib/conciliacaoStatus";
 import { inteiro } from "@/lib/formato";
 import { rotuloPeriodo } from "@/lib/periodo";
 import { criacaoDosRepetidos } from "@/lib/repetidos";
 import { pendentes, totalDeNotas } from "@/lib/situacao";
-import { LADOS } from "../resultado/filtros";
 
 export const tituloDe = (job: JobConciliacao) => job.nome || `Conciliação ${job.id}`;
 

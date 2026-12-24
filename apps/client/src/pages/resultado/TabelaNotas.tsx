@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { MarcaSituacao } from "@/components/razonete/Situacao";
 import { RazoneteCabecalho, RazoneteLinha } from "@/components/razonete/Razonete";
+import { LADOS, type Lado } from "@/lib/bases";
 import { diferenca, inteiro, valor } from "@/lib/formato";
 import { semLado, SITUACOES } from "@/lib/situacao";
 import { cn } from "@/lib/utils";
 import type { Coluna, FiltroNotas, Nota, PaginaDeNotas } from "@/services/notasService";
 import { APOIO, CelulaDeTexto, CelulaDeValor, CelulaVazia, Titulo, type Vazio } from "./celulas";
-import { LADOS, NOMES_DOS_LADOS, type Lado } from "./filtros";
+import { NOMES_DOS_LADOS } from "./filtros";
 import { Grade, type GradeProps } from "./Grade";
 import {
     larguraDeNumero,

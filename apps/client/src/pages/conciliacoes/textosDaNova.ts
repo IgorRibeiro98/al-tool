@@ -1,7 +1,6 @@
-import { BASE_DO_LADO, rotuloDaBase } from "@/lib/bases";
+import { BASE_DO_LADO, LADOS, rotuloDaBase, type Lado } from "@/lib/bases";
 import { inteiro } from "@/lib/formato";
 import { cadaPeriodo, emLista } from "@/lib/periodo";
-import { LADOS, type Lado } from "../resultado/filtros";
 import { emOrdemDeEnvio } from "./basesDaNova";
 import { usaLado, type Escolha } from "./escolhaInicial";
 

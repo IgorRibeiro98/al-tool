@@ -2,12 +2,13 @@ import { Fragment, type ReactNode } from "react";
 import { ListaDeAvisos } from "@/components/ListaDeAvisos";
 import { PainelLateral } from "@/components/razonete/PainelLateral";
 import { mensagemDoErro, useRodada, type NotasContadas } from "@/hooks/useNotas";
+import { LADOS, type Lado } from "@/lib/bases";
 import { erroDaRodada } from "@/lib/conciliacaoStatus";
 import { ETAPAS } from "@/lib/etapas";
 import { data } from "@/lib/formato";
 import { quantasDoGrupo, SITUACOES } from "@/lib/situacao";
 import { descreverBases } from "./bases";
-import { gruposContados, LADOS, NOMES_DOS_LADOS, type Lado } from "./filtros";
+import { gruposContados, NOMES_DOS_LADOS } from "./filtros";
 
 /** O que a rodada usou e o que ela achou. */
 export function PainelRodada({ jobId, aberto, aoFechar }: { jobId: number; aberto: boolean; aoFechar: () => void }) {

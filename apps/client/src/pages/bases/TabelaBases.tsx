@@ -11,6 +11,7 @@ import { ExcluirBase } from "./ExcluirBase";
 import { leituraDe } from "./leitura";
 import { LinhaDoPeriodo } from "./LinhaDoPeriodo";
 import { importacaoDasRepetidas, nomesUnicos } from "./nomes";
+import { RelerBase } from "./RelerBase";
 
 type TabelaBasesProps = {
     /** Sem elas, ainda não chegaram. */
@@ -19,12 +20,15 @@ type TabelaBasesProps = {
     aoLimpar: () => void;
 };
 
+type Pergunta = { id: number; nome: string; aberto: boolean };
+
 /** O T: uma linha por período. */
 export function TabelaBases({ bases, filtro, aoLimpar }: TabelaBasesProps) {
     const [automatica] = useLeituraAutomatica();
     const { ler, pedida, recusa } = useLerBase();
     // `aberto` falso guarda de quem era: a linha some antes de o diálogo sair da tela.
-    const [exclusao, setExclusao] = useState<{ id: number; nome: string; aberto: boolean } | null>(null);
+    const [exclusao, setExclusao] = useState<Pergunta | null>(null);
+    const [releitura, setReleitura] = useState<Pergunta | null>(null);
 
     const periodos = useMemo(() => agruparPorPeriodo(bases ?? [], filtro), [bases, filtro]);
     const nomes = useMemo(() => nomesUnicos(bases ?? []), [bases]);
@@ -41,6 +45,7 @@ export function TabelaBases({ bases, filtro, aoLimpar }: TabelaBasesProps) {
                               periodo={periodo}
                               celula={(base, idDoPeriodo) => {
                                   const nome = nomes.get(base.id)!;
+                                  const pergunta = { id: base.id, nome, aberto: true };
                                   return (
                                       <CelulaBase
                                           key={base.id}
@@ -50,8 +55,8 @@ export function TabelaBases({ bases, filtro, aoLimpar }: TabelaBasesProps) {
                                           idDoPeriodo={idDoPeriodo}
                                           leitura={leituraDe(base, { automatica, pedida: pedida(base) })}
                                           recusa={recusa(base)}
-                                          aoLer={() => void ler(base)}
-                                          aoExcluir={() => setExclusao({ id: base.id, nome, aberto: true })}
+                                          aoLer={() => (base.tabela_sqlite ? setReleitura(pergunta) : void ler(base))}
+                                          aoExcluir={() => setExclusao(pergunta)}
                                       />
                                   );
                               }}
@@ -68,6 +73,17 @@ export function TabelaBases({ bases, filtro, aoLimpar }: TabelaBasesProps) {
                         Limpar filtro
                     </button>
                 </div>
+            )}
+            {releitura && (
+                <RelerBase
+                    nome={releitura.nome}
+                    aberto={releitura.aberto}
+                    aoFechar={() => setReleitura({ ...releitura, aberto: false })}
+                    aoLer={() => {
+                        const base = bases?.find((b) => b.id === releitura.id);
+                        if (base) void ler(base);
+                    }}
+                />
             )}
             {exclusao && <ExcluirBase {...exclusao} aoFechar={() => setExclusao({ ...exclusao, aberto: false })} />}
         </>

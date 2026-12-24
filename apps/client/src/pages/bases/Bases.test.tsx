@@ -143,6 +143,11 @@ const abrirMenu = async (usuario: Usuario, qual: string) => {
     return screen.findAllByRole("menuitem");
 };
 const escolher = (usuario: Usuario, item: string) => usuario.click(screen.getByRole("menuitem", { name: item }));
+const pedirReleitura = async (usuario: Usuario, qual: string) => {
+    await abrirMenu(usuario, qual);
+    await escolher(usuario, "Ler o arquivo de novo");
+    return screen.findByRole("alertdialog");
+};
 const pedirExclusao = async (usuario: Usuario, qual: string) => {
     await abrirMenu(usuario, qual);
     await escolher(usuario, "Excluir base");
@@ -253,10 +258,20 @@ it("a leitura que falhou diz o motivo e oferece ler de novo", async () => {
     await waitFor(() => expect(linha("12/2025").a).toHaveTextContent("Na fila para ler"));
 });
 
-it("a releitura que falhou diz que valem os dados de antes, com as linhas deles", async () => {
-    servidor.bases = [{ ...RAZAO, ...leitura("FAILED", "Arquivo não encontrado") }];
+it("a releitura que falhou diz que valem os dados de antes, com as linhas deles e o motivo", async () => {
+    servidor.bases = [{ ...RAZAO, ...leitura("FAILED", "Arquivo não encontrado") }, { ...LIVRO, ...leitura("FAILED") }];
     await abrir();
-    expect(linha("12/2025").a).toHaveTextContent(/^Razão 2231\.034 linhasA última leitura falhou\. Valem os dados de antes\.$/);
+    expect(linha("12/2025").a).toHaveTextContent(
+        /^Razão 2231\.034 linhasA última leitura falhou\. Valem os dados de antes\. Motivo: Arquivo não encontrado$/,
+    );
+    expect(linha("12/2025").b).toHaveTextContent(/A última leitura falhou\. Valem os dados de antes\.$/);
+});
+
+it("o motivo comprido da releitura também aparece cortado, com o caminho para o resto", async () => {
+    servidor.bases = [{ ...RAZAO, ...leitura("FAILED", "Detalhe da leitura. ".repeat(20)) }];
+    const { usuario } = await abrir();
+    await usuario.click(within(linha("12/2025").a).getByRole("button", { name: "Ver a mensagem inteira" }));
+    expect(within(linha("12/2025").a).getByRole("button", { name: "Recolher a mensagem" })).toHaveAttribute("aria-expanded", "true");
 });
 
 it("se os dados de antes tinham aviso, ele continua valendo depois da releitura que falhou", async () => {
@@ -314,8 +329,8 @@ it("a recusa sai quando a base é lida por outro caminho", async () => {
     servidor.bases = [RAZAO];
     vi.mocked(ingestBase).mockRejectedValueOnce(recusa(500, { error: "banco ocupado" }));
     const { usuario, cache } = await abrir();
-    await abrirMenu(usuario, "Razão 223");
-    await escolher(usuario, "Ler o arquivo de novo");
+    await pedirReleitura(usuario, "Razão 223");
+    await usuario.click(screen.getByRole("button", { name: "Ler de novo" }));
     expect(await within(linha("12/2025").a).findByRole("alert")).toHaveTextContent("A leitura não começou: banco ocupado");
     mudar(1, { rowCount: 283, ingest_job: { id: 91, base_id: 1, status: "DONE" } });
     await act(() => cache.invalidateQueries({ queryKey: ["bases"] }));
@@ -345,8 +360,7 @@ it("o menu abre a base, lê de novo e exclui", async () => {
     expect(itens.map((i) => i.textContent)).toEqual(["Abrir", "Ler o arquivo de novo", "Excluir base"]);
     expect(screen.getByRole("separator")).toBeInTheDocument();
     await escolher(usuario, "Ler o arquivo de novo");
-    expect(vi.mocked(ingestBase).mock.calls).toEqual([[1]]);
-    await waitFor(() => expect(linha("12/2025").a).toHaveTextContent("Na fila para ler"));
+    await usuario.click(await screen.findByRole("button", { name: "Manter como está" }));
 
     await abrirMenu(usuario, "Livro de Entradas");
     await escolher(usuario, "Abrir");
@@ -365,6 +379,49 @@ it("no menu da que nunca foi lida, o item também é Ler arquivo", async () => {
     servidor.bases = [{ ...RAZAO, ...NAO_LIDA }];
     const { usuario } = await abrir();
     expect((await abrirMenu(usuario, "Razão 223")).map((i) => i.textContent)).toEqual(["Abrir", "Ler arquivo", "Excluir base"]);
+});
+
+// ---------------------------------------------------------------- ler de novo
+
+it.each([
+    ["lida", RAZAO],
+    ["com a última releitura falhada", { ...RAZAO, ...leitura("FAILED", "x") }],
+])("ler de novo a base %s pergunta antes, porque o que foi criado nela se perde", async (_, base) => {
+    servidor.bases = [base, LIVRO];
+    const { usuario } = await abrir();
+    const dialogo = await pedirReleitura(usuario, "Razão 223");
+    expect(dialogo).toHaveAccessibleName("Ler Razão 223 de novo?");
+    expect(dialogo).toHaveTextContent(
+        "As colunas que você criou e as marcas de dinheiro desta base serão perdidas. A coluna de valor continua. " +
+            "Conciliações já feitas não mudam.",
+    );
+    expect(within(dialogo).getByRole("button", { name: "Manter como está" })).toHaveFocus();
+    await usuario.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(ingestBase).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Mais ações de Razão 223" })).toHaveFocus();
+
+    await pedirReleitura(usuario, "Razão 223");
+    await usuario.dblClick(screen.getByRole("button", { name: "Ler de novo" }));
+    await waitFor(() => expect(linha("12/2025").a).toHaveTextContent(/^Razão 223Na fila para ler$/));
+    // Sem a marca da leitura automática: foi uma pessoa que pediu.
+    expect(vi.mocked(ingestBase).mock.calls).toEqual([[1]]);
+    expect(screen.getByRole("button", { name: "Mais ações de Razão 223" })).toHaveFocus();
+});
+
+it("a pergunta leva o período se o nome se repete", async () => {
+    servidor.bases = [RAZAO, base(3, "CONTABIL", "Razão 223", "11/2025")];
+    const { usuario } = await abrir();
+    expect(await pedirReleitura(usuario, "Razão 223, 11/2025")).toHaveAccessibleName("Ler Razão 223, 11/2025 de novo?");
+});
+
+it("a base sem dados não tem o que perder: o menu manda ler direto", async () => {
+    servidor.bases = [{ ...RAZAO, ...FALHOU }];
+    const { usuario } = await abrir();
+    await abrirMenu(usuario, "Razão 223");
+    await escolher(usuario, "Ler o arquivo de novo");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(vi.mocked(ingestBase).mock.calls).toEqual([[1]]);
 });
 
 // ---------------------------------------------------------------- excluir

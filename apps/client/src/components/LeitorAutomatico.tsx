@@ -14,11 +14,13 @@ const qualFalhou = (base: Base) => `Não foi possível ler ${rotuloDaBase(base)}
 const motivoDe = (base: Base) => base.ingest_job?.erro || undefined;
 
 const emVozAlta = ({ lidas, falhas }: Fim) =>
-    [...falhas.map((b) => [qualFalhou(b), motivoDe(b)].filter(Boolean).join(": ")), ...(lidas.length > 0 ? [quaisLidos(lidas)] : [])].join(". ");
+    [...falhas.map((b) => [qualFalhou(b), motivoDe(b)?.trim()].filter(Boolean).join(": ")), ...(lidas.length > 0 ? [quaisLidos(lidas)] : [])]
+        .map((frase) => (/[.!?]$/.test(frase) ? frase : `${frase}.`)) // o motivo pode já vir com ponto
+        .join(" ");
 
 function avisoRapido({ lidas, falhas }: Fim) {
     for (const base of falhas) {
-        // Cortado: inteiro, o motivo está na linha da base.
+        // O motivo pode aparecer cortado aqui; inteiro, está na linha dela, em Bases.
         toast.error(qualFalhou(base), { description: motivoDe(base), classNames: { description: "line-clamp-4" } });
     }
     if (lidas.length > 0) toast.success(quaisLidos(lidas));
