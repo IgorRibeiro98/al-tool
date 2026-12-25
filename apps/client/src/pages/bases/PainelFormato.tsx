@@ -5,18 +5,16 @@ import { PainelLateral } from "@/components/razonete/PainelLateral";
 import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useBasesQuery } from "@/hooks/useBases";
-import { explicarFalha, naoExiste } from "@/hooks/useNotas";
+import { naoExiste } from "@/hooks/useNotas";
 import { BASE_DO_LADO, ladoDaBase } from "@/lib/bases";
 import { cn } from "@/lib/utils";
-import { patchBase, reuseMonetaryFlags } from "@/services/baseService";
-import { basesDeFormato } from "./formato";
+import { patchBase } from "@/services/baseService";
+import { esquecerConferencias } from "../conciliacoes/useNomes";
+import { basesDeFormato, esquecerCopias, porQueNaoTrocou, quantasMudaram, usarFormatoDe } from "./formato";
 import { atualizarBase } from "./usePlanilha";
 
 const NENHUMA = "nenhuma";
 type Fim = { texto: string; falhou?: boolean };
-
-const quantasMudaram = (n: number) =>
-    n === 0 ? "Nenhuma coluna mudou." : n === 1 ? "1 coluna passou a ser dinheiro." : `${n} colunas passaram a ser dinheiro.`;
 
 /** Copia de outra base as marcas de dinheiro, e guarda de qual foi. */
 export function PainelFormato({ base, aberto, aoFechar }: { base: Base; aberto: boolean; aoFechar: () => void }) {
@@ -43,21 +41,18 @@ export function PainelFormato({ base, aberto, aoFechar }: { base: Base; aberto: 
         setOcupado(true);
         setFim(null);
         const referencia = marcada === NENHUMA ? null : Number(marcada);
-        let oQue = "Não foi possível trocar o formato";
         try {
-            await patchBase(base.id, { reference_base_id: referencia });
-            if (referencia === null) setFim({ texto: "Esta base não usa mais o formato de outra." });
-            else {
-                oQue = "A base de referência foi trocada, mas as marcas de dinheiro não passaram";
-                // Sem `override`, o servidor só conta as colunas que mudaram de verdade.
-                const { data } = await reuseMonetaryFlags(referencia, { targetBaseIds: [base.id], matchBy: "excel_name" });
-                setFim({ texto: quantasMudaram(data.details?.[0]?.updated ?? 0) });
-            }
+            if (referencia === null) {
+                await patchBase(base.id, { reference_base_id: null });
+                setFim({ texto: "Esta base não usa mais o formato de outra." });
+            } else setFim({ texto: quantasMudaram(await usarFormatoDe(base.id, referencia)) });
+            esquecerCopias(cache, base.id);
         } catch (erro) {
             const sumiu = naoExiste(erro);
             if (sumiu) setEscolha(undefined);
-            setFim({ texto: sumiu ? "A base escolhida não existe mais." : explicarFalha(oQue, erro), falhou: true });
+            setFim({ texto: sumiu ? "A base escolhida não existe mais." : porQueNaoTrocou(erro), falhou: true });
         }
+        esquecerConferencias(cache);
         await atualizarBase(cache, base.id);
         setOcupado(false);
     };

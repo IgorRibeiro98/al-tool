@@ -14,6 +14,7 @@ import { leituraDe } from "./leitura";
 import { MensagemDaBase } from "./MensagemDaBase";
 import { PlanilhaBase } from "./PlanilhaBase";
 import { NaoAbriu, NaoExiste, PlanilhaNaoAbriu, SemPlanilha } from "./SemPlanilha";
+import { SugestaoDeFormato } from "./SugestaoDeFormato";
 import { usePlanilha } from "./usePlanilha";
 import { useUmaBase } from "./useUmaBase";
 
@@ -103,6 +104,7 @@ function Conteudo({ id, aoExcluir }: { id: number; aoExcluir: () => void }) {
                     )}
                 </div>
             )}
+            {temPlanilha && <SugestaoDeFormato base={base} className="shrink-0 px-5 pb-3" />}
             {leitura !== "lida" && leitura !== "releitura" ? (
                 <SemPlanilha leitura={leitura} motivo={base.ingest_job?.erro || base.conversion_error} aoLer={() => void ler(base)} />
             ) : planilha ? (

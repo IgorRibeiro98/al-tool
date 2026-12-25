@@ -5,7 +5,7 @@ import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Layout } from "@/components/Layout";
 import { pegarArquivos } from "@/lib/arquivosPendentes";
-import { fetchBases, getBaseColumns } from "@/services/baseService";
+import { fetchBases, getBaseColumns, getBaseParecida, patchBase, reuseMonetaryFlags } from "@/services/baseService";
 import { createConciliacao, fetchConciliacoes, getConciliacao } from "@/services/conciliacaoService";
 import { fetchConfigsCancelamento, fetchConfigsConciliacao, fetchConfigsEstorno, fetchConfigsMapeamento } from "@/services/configsService";
 import { fetchLicenseStatus } from "@/services/licenseService";
@@ -99,6 +99,7 @@ beforeEach(() => {
     vi.mocked(createConciliacao).mockResolvedValue(resposta({ id: 9 }));
     vi.mocked(conferirNomes).mockResolvedValue(resposta(NADA_MUDOU));
     vi.mocked(fetchRegrasQueServem).mockResolvedValue(resposta(NENHUMA_SERVE));
+    vi.mocked(getBaseParecida).mockResolvedValue(resposta({ data: null }));
 });
 afterEach(() => vi.useRealTimers());
 
@@ -1712,8 +1713,8 @@ describe("colunas com outro nome", () => {
             vi.mocked(confirmarNomes).mockResolvedValue(conferencia(nomesDe(LIVRO_11, [lembrada(PERIODO), VALOR_LEMBRADO])));
             const { usuario } = await abrir("?a=2&b=5");
             const painel = await painelDosNomes();
-            // O lugar do anúncio já existe antes dele.
-            const anuncio = within(painel.closest("li")!).getByRole("status");
+            // O lugar do anúncio já existe antes dele. O outro é o da sugestão de formato, que vem depois.
+            const [anuncio] = within(painel.closest("li")!).getAllByRole("status");
             expect(anuncio).toBeEmptyDOMElement();
             await escolherColuna(usuario, painel, "VL_ICMS_ST", "Valor do ICMS ST");
             await usuario.click(usarELembrar(painel));
@@ -2425,5 +2426,182 @@ describe("a regra que vem escolhida", () => {
             await act(async () => antiga.responder(resposta(NENHUMA_SERVE)));
             expect(escolhaDe("Regra de estorno")).toHaveTextContent("Por valor");
         });
+    });
+});
+
+describe("o formato da base parecida", () => {
+    const DO_RAZAO = "Tem as mesmas colunas de Razão 223, 09/2025.";
+    const DO_LIVRO = "Tem as mesmas colunas de Livro de Entradas, 09/2025.";
+    const da = (b: Base) => servidor.bases.find((x) => x.id === b.id)!;
+    /** O lugar de uma base na tela, com tudo o que há embaixo dela. */
+    const lugar = (lado: HTMLElement) => opcao(lado, /^11\/2025/).closest("li")!;
+    const usarODela = (lado: HTMLElement) => within(lugar(lado)).getByRole("button", { name: "Usar o formato dela" });
+    const COPIOU = "3 colunas passaram a ser dinheiro.";
+
+    beforeEach(() => {
+        servidor.bases = [
+            ...servidor.bases,
+            base(6, "CONTABIL", "Razão 223", "09/2025", 10),
+            base(7, "FISCAL", "Livro de Entradas", "09/2025", 10),
+        ];
+        vi.mocked(getBaseParecida).mockImplementation(async (id) => {
+            const dela = servidor.bases.find((b) => b.id === id)!;
+            const parecida = dela.tipo === "CONTABIL" ? { id: 6, nome: "Razão 223" } : { id: 7, nome: "Livro de Entradas" };
+            return resposta({ data: dela.reference_base_id ? null : { ...parecida, periodo: "9/2025" } });
+        });
+        vi.mocked(patchBase).mockImplementation(async (id, corpo) => {
+            servidor.bases = servidor.bases.map((b) => (b.id === id ? { ...b, ...corpo } : b));
+            return resposta({ data: {} });
+        });
+        vi.mocked(reuseMonetaryFlags).mockImplementation(async (_, corpo) =>
+            resposta({ success: true, details: [{ baseId: corpo.targetBaseIds![0], updated: 3 }] }),
+        );
+    });
+
+    it("só pergunta pela base marcada, já lida e sem referência, e a sugestão fica embaixo dela", async () => {
+        servidor.bases = servidor.bases.map((b) =>
+            b.id === LIVRO_11.id ? { ...b, reference_base_id: 7 } : b.id === LIVRO_10.id ? { ...b, ingest_in_progress: true, ingest_status: "RUNNING" } : b,
+        );
+        const { usuario } = await abrir("?a=2&b=5&b=4");
+        expect(await within(lugar(contabil())).findByText(DO_RAZAO)).toBeInTheDocument();
+        expect(vi.mocked(getBaseParecida).mock.calls).toEqual([[2]]);
+        await usuario.click(opcao(contabil(), /^10\/2025/));
+        await waitFor(() => expect(vi.mocked(getBaseParecida).mock.calls).toEqual([[2], [1]]));
+        expect(patchBase).not.toHaveBeenCalled();
+        expect(reuseMonetaryFlags).not.toHaveBeenCalled();
+    });
+
+    it("a base sem sugestão não ganha nada à vista", async () => {
+        vi.mocked(getBaseParecida).mockResolvedValue(resposta({ data: null }));
+        await abrir("?a=2&b=5");
+        await waitFor(() => expect(getBaseParecida).toHaveBeenCalledTimes(2));
+        const semTexto = [...lugar(contabil()).children].filter((filho) => !filho.textContent);
+        semTexto.forEach((filho) => expect(filho).not.toHaveAttribute("class", expect.stringMatching(/p[xytb]?-/)));
+        expect(within(contabil()).queryByText(/mesmas colunas/)).not.toBeInTheDocument();
+    });
+
+    it("no lado que nenhuma etapa usa, não sugere", async () => {
+        const { usuario } = await abrir("?a=2&b=5");
+        await within(lugar(fiscal())).findByText(DO_LIVRO);
+        await usuario.click(etapa("Conciliar as duas bases"));
+        await usuario.click(etapa("Separar notas canceladas"));
+        expect(within(fiscal()).queryByText(DO_LIVRO)).not.toBeInTheDocument();
+        expect(within(contabil()).getByText(DO_RAZAO)).toBeInTheDocument();
+    });
+
+    it("copiar numa base não mexe na sugestão da outra, refaz a pergunta dos nomes e das regras, e o foco fica na base", async () => {
+        servidor.conciliacao = [regra(10, "Razão x Livro"), regra(11, "Razão x Saídas")];
+        servidor.rodadas = [rodada()];
+        const { usuario } = await abrir("?a=2&b=5");
+        await within(lugar(contabil())).findByText(DO_RAZAO);
+        await within(lugar(fiscal())).findByText(DO_LIVRO);
+        await waitFor(() => expect(conferirNomes).toHaveBeenCalled());
+        const [nomes, servem] = [conferirNomes, fetchRegrasQueServem].map((f) => vi.mocked(f).mock.calls.length);
+
+        const foco = vi.spyOn(opcao(fiscal(), /^11\/2025/), "focus");
+        await usuario.click(usarODela(fiscal()));
+        const dito = await within(lugar(fiscal())).findByText(COPIOU);
+        expect(dito.closest("[role=status]")).not.toBeNull();
+        expect(screen.getAllByText(COPIOU)).toHaveLength(1);
+        expect(within(fiscal()).queryByText(DO_LIVRO)).not.toBeInTheDocument();
+        expect(within(lugar(contabil())).getByText(DO_RAZAO)).toBeInTheDocument();
+        expect(da(RAZAO_11).reference_base_id).toBeUndefined();
+        await waitFor(() => expect(opcao(fiscal(), /^11\/2025/)).toHaveFocus());
+        // Com o painel dos nomes no meio, rolar até a caixa tiraria o resultado da vista.
+        expect(foco.mock.calls).toEqual([[{ preventScroll: true }]]);
+        // Lido com o foco, o resultado seria dito duas vezes.
+        expect(opcao(fiscal(), /^11\/2025/)).not.toHaveAccessibleDescription(new RegExp(COPIOU));
+        await waitFor(() => expect(vi.mocked(conferirNomes).mock.calls.length).toBeGreaterThan(nomes));
+        expect(vi.mocked(fetchRegrasQueServem).mock.calls.length).toBeGreaterThan(servem);
+    });
+
+    it("duas cópias ao mesmo tempo: cada base com o seu resultado", async () => {
+        const doRazao = adiada();
+        vi.mocked(reuseMonetaryFlags).mockImplementation((_, corpo) =>
+            corpo.targetBaseIds![0] === 2 ? doRazao.promessa : Promise.reject(recusa(500, { error: "banco ocupado" })),
+        );
+        const { usuario } = await abrir("?a=2&b=5");
+        await within(lugar(contabil())).findByText(DO_RAZAO);
+        await within(lugar(fiscal())).findByText(DO_LIVRO);
+        await usuario.click(usarODela(contabil()));
+        await usuario.click(usarODela(fiscal()));
+        expect(await within(lugar(fiscal())).findByRole("alert")).toHaveTextContent(/as marcas de dinheiro não passaram: banco ocupado/);
+        expect(within(contabil()).queryByRole("alert")).not.toBeInTheDocument();
+        expect(rodape()).toBe("Copiando o formato…");
+        await act(async () => doRazao.responder({ data: { details: [{ baseId: 2, updated: 1 }] } }));
+        expect(await within(lugar(contabil())).findByText("1 coluna passou a ser dinheiro.")).toBeInTheDocument();
+        expect(within(lugar(fiscal())).getByRole("alert")).toBeInTheDocument();
+        await waitFor(() => expect(rodape()).toMatch(/^Vai cruzar/));
+        // A cópia pela metade se termina ali mesmo.
+        vi.mocked(reuseMonetaryFlags).mockResolvedValue(resposta({ details: [{ baseId: 5, updated: 3 }] }));
+        await usuario.click(usarODela(fiscal()));
+        expect(await within(lugar(fiscal())).findByText(COPIOU)).toBeInTheDocument();
+        expect(within(fiscal()).queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("Conciliar espera a cópia terminar, também se a base for desmarcada e marcada de novo", async () => {
+        const copia = adiada();
+        vi.mocked(reuseMonetaryFlags).mockReturnValue(copia.promessa);
+        const { usuario } = await abrir("?a=2&b=5");
+        await within(lugar(fiscal())).findByText(DO_LIVRO);
+        await usuario.click(usarODela(fiscal()));
+        await usuario.click(botao());
+        expect(createConciliacao).not.toHaveBeenCalled();
+        await waitFor(() => expect(botao()).toHaveAttribute("aria-disabled", "true"));
+        expect(rodape()).toBe("Copiando o formato…");
+
+        await usuario.click(opcao(fiscal(), /^11\/2025/));
+        await usuario.click(opcao(fiscal(), /^11\/2025/));
+        expect(usarODela(fiscal())).toHaveAttribute("aria-disabled", "true");
+        await usuario.click(usarODela(fiscal()));
+        await act(async () => copia.responder({ data: { details: [{ baseId: 5, updated: 3 }] } }));
+        expect(await within(lugar(fiscal())).findByText(COPIOU)).toBeInTheDocument();
+        expect(reuseMonetaryFlags).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(botao()).toHaveAttribute("aria-disabled", "false"));
+        await usuario.click(botao());
+        expect(createConciliacao).toHaveBeenCalledTimes(1);
+    });
+
+    it("depois da cópia, repetir o que ficou sem resposta é outro pedido: o de antes foi feito sem as marcas", async () => {
+        vi.mocked(createConciliacao).mockRejectedValue(new Error("Network Error"));
+        const { usuario } = await abrir("?a=2&b=5");
+        await within(lugar(fiscal())).findByText(DO_LIVRO);
+        await usuario.click(botao());
+        await screen.findByText("Não dá para saber se a conciliação começou.");
+        await usuario.click(usarODela(fiscal()));
+        await within(lugar(fiscal())).findByText(COPIOU);
+        expect(screen.queryByText("Não dá para saber se a conciliação começou.")).not.toBeInTheDocument();
+        await waitFor(() => expect(botao()).toHaveAttribute("aria-disabled", "false"));
+        await usuario.click(botao());
+        const [antes, depois] = pedidos().map((p) => p.identificador);
+        expect(depois).not.toBe(antes);
+    });
+
+    it("com o painel dos nomes, a sugestão vem embaixo dele, e gravar uma coisa espera a outra", async () => {
+        vi.mocked(conferirNomes).mockResolvedValue(resposta({ ...NOMES, bases: [nomesDe(LIVRO_11, [PERIODO])] }));
+        vi.mocked(getBaseColumns).mockResolvedValue(resposta({ data: [{ col_index: 0, letra: "A", excel_name: "Período", sqlite_name: "per_odo" }] }));
+        const copia = adiada();
+        vi.mocked(reuseMonetaryFlags).mockReturnValue(copia.promessa);
+        const gravacao = adiada();
+        vi.mocked(confirmarNomes).mockReturnValue(gravacao.promessa);
+        const { usuario } = await abrir("?a=2&b=5");
+        const painel = await painelDosNomes("1 coluna mudou de nome nesta base");
+        const frase = await within(lugar(fiscal())).findByText(DO_LIVRO);
+        expect(painel.compareDocumentPosition(frase) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+        await usuario.click(usarODela(fiscal()));
+        await waitFor(() => expect(usarELembrar(painel)).toHaveAttribute("aria-disabled", "true"));
+        await usuario.click(usarELembrar(painel));
+        expect(confirmarNomes).not.toHaveBeenCalled();
+        await act(async () => copia.responder({ data: { details: [{ baseId: 5, updated: 3 }] } }));
+        await within(lugar(fiscal())).findByText(COPIOU);
+
+        await waitFor(() => expect(usarELembrar(painel)).toHaveAttribute("aria-disabled", "false"));
+        await usuario.click(usarELembrar(painel));
+        await waitFor(() => expect(rodape()).toBe("Gravando os nomes…"));
+        expect(usarODela(contabil())).toHaveAttribute("aria-disabled", "true");
+        await usuario.click(usarODela(contabil()));
+        expect(patchBase).toHaveBeenCalledTimes(1);
+        await act(async () => gravacao.responder(resposta(NADA_MUDOU)));
     });
 });

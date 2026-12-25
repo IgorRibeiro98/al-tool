@@ -4,8 +4,9 @@ import { AreaTracejada } from "@/components/razonete/AreaTracejada";
 import { Opcao } from "@/components/razonete/Opcao";
 import { Input } from "@/components/ui/input";
 import { useImportar } from "@/hooks/useImportar";
-import { nomeDaBase, TIPO_DO_LADO, type Lado } from "@/lib/bases";
+import { lendo, nomeDaBase, TIPO_DO_LADO, type Lado } from "@/lib/bases";
 import { cn } from "@/lib/utils";
+import { SugestaoDeFormato } from "../bases/SugestaoDeFormato";
 import { achada, detalheDaBase, impedimento } from "./basesDaNova";
 import { ColunasQueFaltam } from "./ColunasQueFaltam";
 import type { Falta } from "./faltas";
@@ -37,9 +38,11 @@ type LadoDaNovaProps = {
     grupos: GrupoDeNomes[];
     /** O que os painéis deles têm em comum. */
     nomes: Omit<ComponentProps<typeof PainelDosNomes>, "id" | "grupo">;
+    /** O que as sugestões de formato têm em comum. */
+    formato: Pick<ComponentProps<typeof SugestaoDeFormato>, "travada" | "aoMudar">;
 };
 
-export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, problema, impedimento: naoSeJuntam, faltas, grupos, nomes }: LadoDaNovaProps) {
+export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, problema, impedimento: naoSeJuntam, faltas, grupos, nomes, formato }: LadoDaNovaProps) {
     const id = useId();
     const [busca, setBusca] = useState("");
     const importar = useImportar();
@@ -150,6 +153,10 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                                                 esperando={nomes.esperando}
                                                 recusados={nomes.recusados}
                                             />
+                                        )}
+                                        {/* Por último: ela chega e sai sem mover o painel, de que Conciliar depende. */}
+                                        {marcada && !semUso && !!b.tabela_sqlite && !lendo(b) && (
+                                            <SugestaoDeFormato base={b} className="px-2.5 pb-3 pt-1.5" {...formato} />
                                         )}
                                     </li>
                                 );
