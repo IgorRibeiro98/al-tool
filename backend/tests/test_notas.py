@@ -79,8 +79,8 @@ def test_somas_batem_com_o_comparativo(c, inverter: bool) -> None:  # type: igno
     job = _conciliar(c, inverter=inverter)
     r = c.concil.notas(job, situacao="dif")
     cab, *linhas = c.exportar(job, ["comparativo"])["Base_Comparativo.xlsx"]
-    valor, status = cab.index("Valor"), cab.index("status")
-    no_zip = sum(x[valor] for x in linhas if x[status] == STATUS_FOUND_DIFF)
+    inverter_, status = cab.index("Inverter"), cab.index("status")
+    no_zip = sum(x[inverter_] for x in linhas if x[status] == STATUS_FOUND_DIFF)
     assert r["somas"]["diferenca"] == sum(n["diferenca"] for n in r["data"]) == no_zip != 0
 
 
