@@ -113,6 +113,12 @@ class Fotografo:
         return {lado: [self._base(i) for i in ids if not so_lidas or not self._por_ler(i)]
                 for lado, ids in self.ids(job).items()}
 
+    def lidas(self, ids: Collection[int]) -> list[dict[str, Any]]:
+        """As de `ids` que existem e já foram importadas, uma vez cada, na ordem dada."""
+        existem = {int(r["id"]) for r in self._store.query_all("SELECT id FROM bases")}
+        return [self._base(i) for i in dict.fromkeys(ids)
+                if i in existem and not self._por_ler(i)]
+
     def _por_ler(self, base_id: int) -> bool:
         """A base existe e ainda não foi importada. Da excluída, quem fala é `_base`."""
         return self._store.query_one(

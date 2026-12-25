@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import Any
 
 from ..domain.chaves import colunas_na_b
@@ -125,6 +126,36 @@ class _Respostas:
     nomes: list[dict[str, Any]]  # o que `lembrar` recebe, um por coluna da regra
 
 
+class BaseLida:
+    """Uma base de `Fotografo.bases` e o que se compara com as regras, cada coisa lida uma vez só.
+
+    Para conferir várias regras de uma vez: vale enquanto a base não muda.
+    """
+
+    def __init__(self, store: MetadataStore, data: DuckDBStore, base: dict[str, Any]) -> None:
+        self._store = store
+        self._data = data
+        self.base = base
+
+    @cached_property
+    def na_tabela(self) -> set[str]:
+        """Pode ter colunas fora da lista (ABS de uma escolha anterior)."""
+        with self._data.ler() as con:
+            return colunas_da_tabela(con, self.base["tabela"])
+
+    @cached_property
+    def listadas(self) -> dict[str, dict[str, Any]]:
+        return _listadas(self._store, self.base["id"])
+
+    @cached_property
+    def planilha(self) -> list[Coluna]:
+        return colunas_da_planilha(self._store, self.base["id"])
+
+    @cached_property
+    def valor(self) -> str | None:
+        return colunas_valor.atual(self._store, self.base["id"])
+
+
 class Conferencia:
     def __init__(
         self, store: MetadataStore, data: DuckDBStore, fotos: fotografia.Fotografo
@@ -139,7 +170,9 @@ class Conferencia:
         `job` é o lido por `Fotografo.com_regra`; `lado`, "base_a" ou "base_b".
         """
         titulos = self._fotos.titulos_da_regra(job, lado)
-        return [self._uso(x, lado, titulos) for x in self._nas_regras(job, lado) if x.coluna]
+        nas_regras = [x for x in self._nas_regras(job, lado) if x.coluna]
+        listadas = {i: _listadas(self._store, i) for i in {x.base_id for x in nas_regras}}
+        return [self._uso(x, lado, titulos, listadas[x.base_id]) for x in nas_regras]
 
     def _nas_regras(self, job: Any, lado: str) -> Iterator[_NaRegra]:
         etapas = fotografia.etapas(job)
@@ -185,8 +218,11 @@ class Conferencia:
                       else "coluna_conciliacao_fiscal"]
         yield _NaRegra(valor, "valor", None, "conciliacao", propria, base_id)
 
-    def _uso(self, x: _NaRegra, lado: str, titulos: dict[str, str]) -> Uso:
-        listadas = self._listadas(x.base_id)  # vazio se a base da regra foi excluída
+    def _uso(
+        self, x: _NaRegra, lado: str, titulos: dict[str, str],
+        listadas: Mapping[str, Mapping[str, Any]],
+    ) -> Uso:
+        """`listadas`: as da base da regra; vazio se ela foi excluída."""
         valor = colunas_valor.atual(self._store, x.base_id) if x.base_id else None
         fonte, efeito = colunas_valor.origem(x.coluna, lado[-1], listadas, valor)
         if listadas:
@@ -218,11 +254,6 @@ class Conferencia:
         return next((SemTitulo(tuple(c.titulo for c in planilha), i)
                      for i, c in enumerate(planilha) if c.nome == fonte), None)
 
-    def _listadas(self, base_id: int | None) -> dict[str, dict[str, Any]]:
-        return {str(r["sqlite_name"]): dict(r) for r in self._store.query_all(
-            "SELECT sqlite_name, excel_name, do_app, derivada, is_monetary FROM base_columns "
-            "WHERE base_id=?", (base_id,))}
-
     # ------------------------------------------------------------- numa base
     def achados(self, job: Any, lado: str, base: dict[str, Any]) -> dict[str, Achado]:
         """{`Uso.coluna`: o que usar nesta base no lugar dela}.
@@ -244,43 +275,55 @@ class Conferencia:
         # Sem a base da regra e sem nada lembrado, não há com que comparar: vale o nome interno.
         return nomes, {x for x in lugares if x.titulos} or (lugares if nomes else set())
 
-    def _procurar(self, usos: list[Uso], lado: str, base: dict[str, Any]) -> _Achados:
+    def ler(self, base: dict[str, Any]) -> BaseLida:
+        return BaseLida(self._store, self._data, base)
+
+    def _procurar(self, usos: list[Uso], lado: str, base: dict[str, Any] | BaseLida) -> _Achados:
         """Cada coluna sozinha, sem olhar se duas da mesma chave caíram na mesma."""
+        lida = base if isinstance(base, BaseLida) else self.ler(base)
         colunas = {u.coluna for u in usos}
-        existem = {c["nome"] for c in base["colunas"]}
+        existem = {c["nome"] for c in lida.base["colunas"]}
         if not colunas <= existem:
-            # A tabela pode ter colunas fora da lista (ABS de uma escolha anterior).
-            with self._data.ler() as con:
-                existem |= colunas_da_tabela(con, base["tabela"])
-        listadas = self._listadas(base["id"])
+            existem |= lida.na_tabela
+        listadas = lida.listadas
         certas = {u.fonte for u in usos if u.da_planilha}
-        planilha: list[Coluna] | None = None
         fontes: dict[str, Achado] = {}
         so_o_nome: set[str] = set()  # as fontes sem título: a base ter o nome delas não prova nada
 
         def da_fonte(u: Uso) -> Achado:
-            nonlocal planilha
             if u.fonte not in fontes:
-                if planilha is None:
-                    planilha = colunas_da_planilha(self._store, base["id"])
                 nomes, sem_titulo = self._o_que_se_sabe(usos, u.fonte, lado)
                 if sem_titulo:
                     so_o_nome.add(u.fonte)
-                achado = achar(u.fonte, u.titulo, planilha, nomes, sem_titulo)
+                achado = achar(u.fonte, u.titulo, lida.planilha, nomes, sem_titulo)
                 # A que uma atribuição trouxe não é da planilha, mas a base a tem.
                 tem = u.fonte in listadas and achado.situacao != LEMBRADA and not sem_titulo and not (
                     u.fonte in certas and _e_do_app(u.fonte, listadas))
                 fontes[u.fonte] = Achado(IGUAL, u.fonte) if tem else achado
             return fontes[u.fonte]
 
-        valor = colunas_valor.atual(self._store, base["id"])
         outras = {u.coluna for u in usos if u.coluna in existem and (
             # A cópia segue a origem: `abs_col_2` só serve se a `col_2` serve.
             u.sem_titulo and da_fonte(u).situacao != IGUAL and u.fonte in so_o_nome
             or u.coluna in certas and _e_do_app(u.coluna, listadas)
-            or _e_de_outra(u, lado, listadas, valor, da_fonte))}
+            or _e_de_outra(u, lado, listadas, lida.valor, da_fonte))}
         iguais = {c: Achado(IGUAL, c) for c in (colunas & existem) - outras}
         return _Achados(iguais, {u.fonte: da_fonte(u) for u in usos if u.coluna not in iguais})
+
+    def serve(self, job: Any, bases: Mapping[str, Sequence[BaseLida]]) -> bool:
+        """As `bases` têm todas as colunas do job, sem nada em *escolher* nem impedimento?
+
+        A *reconhecida* serve: falta só confirmar. Regra sem uma das colunas não serve a nenhuma.
+        """
+        for lado, do_lado in bases.items():
+            if not all(x.coluna for x in self._nas_regras(job, lado)):
+                return False
+            usos = self.usos(job, lado)
+            achados = [_sem_disputa(usos, self._procurar(usos, lado, b)) for b in do_lado]
+            if any(f.situacao == ESCOLHER for a in achados for f in a.fontes.values()) or (
+                    _impedimento(usos, [b.base for b in do_lado], achados)):
+                return False
+        return True
 
     # --------------------------------------------------------------- na tela
     def conferir(
@@ -514,6 +557,7 @@ class Conferencia:
         dona = donas.get(lado)
         titulos = {**self._fotos.titulos_da_regra(job, lado),
                    **{c["nome"]: c["titulo"] for c in self._fotos.colunas(dona)}}
+        da_dona = _listadas(self._store, dona)
         nas_bases = [{c["nome"] for c in b["colunas"]} for b in bases]
         das_regras = {u.coluna for u in usos}
         achadas: dict[str, Achado] = {}
@@ -525,7 +569,7 @@ class Conferencia:
                 continue
             u = self._uso(_NaRegra(coluna, _MAPEAMENTO, None, _MAPEAMENTO,
                                    (_MAPEAMENTO, int(job["config_mapeamento_id"])), dona),
-                          lado, titulos)
+                          lado, titulos, da_dona)
             if self._o_que_se_sabe([*usos, u], u.fonte, lado)[1]:
                 sem_titulo.add(coluna)
             elif any(coluna in nesta for nesta in nas_bases):
@@ -597,6 +641,12 @@ class Conferencia:
                         "AND is_monetary=0", (base_id, c)).rowcount for c in sorted(colunas)):
                     versoes.mudou(tx, base_id)
         return criadas
+
+
+def _listadas(store: MetadataStore, base_id: int | None) -> dict[str, dict[str, Any]]:
+    return {str(r["sqlite_name"]): dict(r) for r in store.query_all(
+        "SELECT sqlite_name, excel_name, do_app, derivada, is_monetary FROM base_columns "
+        "WHERE base_id=?", (base_id,))}
 
 
 def _confirmada(achado: Achado) -> str | None:

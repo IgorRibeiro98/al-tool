@@ -75,6 +75,13 @@ def pendencias(request: Request) -> dict:
     return {"data": _svc(request).pendencias()}
 
 
+@router.get("/regras-que-servem")
+def regras_que_servem(
+    request: Request, a: list[int] = Query(default=[]), b: list[int] = Query(default=[]),
+) -> dict[str, list[int]]:
+    return _svc(request).regras_que_servem(a, b)
+
+
 @router.get("/{job_id:int}")
 def get_job(job_id: int, request: Request):  # type: ignore[no-untyped-def]
     res = _svc(request).get_with_metrics(job_id)

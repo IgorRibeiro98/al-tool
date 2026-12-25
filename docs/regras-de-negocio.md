@@ -419,6 +419,22 @@ não vale em outra em que ninguém confirmou.
   não se pergunta. **Limite:** uma `abs_x` que o app criou na base vale pelo nome, mesmo que
   tenha saído de outra coluna; só o Comparativo a mostra.
 
+#### Regras que servem (`ConciliacaoService.regras_que_servem`)
+
+`GET /conciliacoes/regras-que-servem?a=1&a=3&b=2` diz, para as bases marcadas em cada lado, que regras de
+conciliação, estorno e cancelamento acham todas as colunas nelas.
+
+- **Serve** a regra que, conferida sozinha, não tem nenhuma coluna em **escolher** nem impede juntar as
+  bases do lado. A **reconhecida** serve, embora ainda falte confirmar, e também a regra que precisa de
+  uma cópia que o app cria ao rodar. Com várias bases num lado, tem de servir a todas.
+- **Lados:** a de conciliação precisa de base nos dois; a de estorno só olha a Base A, e a de
+  cancelamento, a B. Sem base no lado, nenhuma serve. Base que não existe ou não foi lida não conta.
+- **Ficam de fora** as regras inativas, as sem chave, com chave sem colunas ou sem alguma das colunas, e
+  as que não se consegue ler, que não atrapalham as outras.
+- **Ordem:** primeiro a da conciliação terminada mais recente que a usou naquela etapa; as nunca usadas
+  no fim, da mais nova à mais antiga.
+- Só confere nomes: não grava nada, não lê valores da planilha nem calcula sugestões.
+
 ### 2.9 Uso de Workers
 
 | Volume de Grupos | Estratégia |
@@ -1143,6 +1159,7 @@ Ver a seção 1.1.
 | 24/12/2026 | 1.4 | Regra inativa; chaves e pares: nomes podem se repetir |
 | 25/12/2026 | 1.5 | Exportação: a coluna de valor mantém o sinal original, e a `Inverter` é a que zera |
 | 25/12/2026 | 1.6 | Colunas que mudaram de nome: confirmação, memória na chave e na regra, e cópias criadas ao rodar (1.6.1, 1.7 e 2.8.1) |
+| 25/12/2026 | 1.7 | Quais regras servem para as bases marcadas (2.8.1) |
 
 ---
 
