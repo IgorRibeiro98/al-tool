@@ -63,7 +63,7 @@ class Fotografo:
         etapa, coluna = {"base_a": (ESTORNO, "base_contabil_id"),
                          "base_b": (CANCELAMENTO, "base_fiscal_id")}[lado]
         config = self._config(job) if CONCILIACAO in etapas(job) else {}
-        donas = ((self._regra(job, etapa) or {}).get("base_id"), config.get(coluna))
+        donas = ((self.regra_da_etapa(job, etapa) or {}).get("base_id"), config.get(coluna))
         return {c["nome"]: c["titulo"] for dona in donas for c in self.colunas(dona)}
 
     def ids(self, job: Any, *, tolerante: bool = False) -> dict[str, list[int]]:
@@ -77,7 +77,8 @@ class Fotografo:
         if CONCILIACAO in rodar:
             config = (self._configs.get_conciliacao(int(job["config_conciliacao_id"] or 0))
                       if tolerante else self._config(job))
-        regras = {"base_a": self._regra(job, ESTORNO), "base_b": self._regra(job, CANCELAMENTO)}
+        regras = {"base_a": self.regra_da_etapa(job, ESTORNO),
+                  "base_b": self.regra_da_etapa(job, CANCELAMENTO)}
         out: dict[str, list[int]] = {}
         for lado, regra, coluna, tipo, nome in (
             ("base_a", ESTORNO, "base_contabil_id", "bases_a", "contábil"),
@@ -154,7 +155,8 @@ class Fotografo:
             raise ValueError("config de conciliação não encontrada")
         return config
 
-    def _regra(self, job: Any, etapa: str) -> dict[str, Any] | None:
+    def regra_da_etapa(self, job: Any, etapa: str) -> dict[str, Any] | None:
+        """A de estorno ou de cancelamento, se o job roda essa etapa."""
         config_id = job[f"config_{etapa}_id"]
         if not config_id or etapa not in etapas(job):
             return None
@@ -171,7 +173,7 @@ class Fotografo:
         rodar = etapas(job)
         base_a = self._lado(bases["base_a"], f"conciliacao_{job['id']}_a")
         base_b = self._lado(bases["base_b"], f"conciliacao_{job['id']}_b")
-        e, c = self._regra(job, ESTORNO), self._regra(job, CANCELAMENTO)
+        e, c = self.regra_da_etapa(job, ESTORNO), self.regra_da_etapa(job, CANCELAMENTO)
         foto: dict[str, Any] = {
             "etapas": rodar, "base_a": base_a, "base_b": base_b, "chaves": [],
             # Sem conciliar, o valor é o do estorno; a Base B não tem um.
