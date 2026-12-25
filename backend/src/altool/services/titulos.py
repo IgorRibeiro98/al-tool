@@ -32,3 +32,10 @@ def titulos(store: MetadataStore, base_id: object) -> dict[str, str]:
             else f'{de[c["sqlite_name"]]}, coluna {c["letra"]}' if c["letra"]
             else f'{de[c["sqlite_name"]]}, criada pelo app'
             for c in todas if c["sqlite_name"] in de}
+
+
+def titulo_unico(store: MetadataStore, coluna: str) -> str:
+    """O que as outras bases dão a essa coluna, se é um só."""
+    achados = {str(r["excel_name"]).strip() for r in store.query_all(
+        "SELECT excel_name FROM base_columns WHERE sqlite_name=? AND excel_name <> ''", (coluna,))}
+    return achados.pop() if len(achados) == 1 else coluna

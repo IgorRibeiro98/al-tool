@@ -34,6 +34,7 @@ from .busca import como_na_tela_sql, contem, pode_ser_data, pode_ser_dinheiro
 from .jobs import EM_ANDAMENTO, latest_job, mark, sendo_lida
 from .keys import KeysService, exigir_par
 from .maintenance import apagar_exportado
+from .titulos import titulo_unico
 
 RUNS = "atribuicao_runs"
 _log = logging.getLogger(__name__)
@@ -161,7 +162,7 @@ class AtribuicaoService:
             return
         if faltam := [c for c in dict.fromkeys(precisa) if c not in tem]:
             raise Recusada(
-                _nao_tem_mais(base["nome"] or f"Base {base_id}", [self._titulo(c) for c in faltam]),
+                _nao_tem_mais(base["nome"] or f"Base {base_id}", [titulo_unico(self._store, c) for c in faltam]),
                 codigo="COLUNAS_SUMIRAM", base=base_id, colunas=faltam)
 
     # ------------------------------------------------------------------ start
@@ -285,7 +286,7 @@ class AtribuicaoService:
             for base, colunas, do_lado in zip(nomes, existem, (k.origem_cols, k.destino_cols)):
                 if falta := next((c for c in do_lado if c not in colunas), None):
                     par = self._keys.get_pair(int(rk["keys_pair_id"])) or {}
-                    raise ValueError(f'A base "{base}" não tem a coluna {self._titulo(falta)}, que a chave '
+                    raise ValueError(f'A base "{base}" não tem a coluna {titulo_unico(self._store, falta)}, que a chave '
                                      f'"{par.get("nome")}" usa. Corrija a chave, em Regras'
                                      f"{', e faça outra cópia' if rk['colunas'] else ''}.")
 
@@ -499,12 +500,6 @@ class AtribuicaoService:
     def _run(self, run_id: int) -> dict[str, Any] | None:
         row = self._store.query_one(f"SELECT * FROM {RUNS} WHERE id = ?", (run_id,))
         return dict(row) if row else None
-
-    def _titulo(self, coluna: str) -> str:
-        """O que as outras bases dão a essa coluna, se é um só."""
-        titulos = {str(r["excel_name"]).strip() for r in self._store.query_all(
-            "SELECT excel_name FROM base_columns WHERE sqlite_name=? AND excel_name <> ''", (coluna,))}
-        return titulos.pop() if len(titulos) == 1 else coluna
 
     def _run_keys(self, run_id: int) -> list[dict[str, Any]]:
         return [dict(r) for r in self._store.query_all(

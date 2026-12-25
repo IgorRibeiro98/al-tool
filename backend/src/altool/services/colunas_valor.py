@@ -11,6 +11,7 @@ Nada é apagado da tabela: uma conciliação antiga ou uma chave pode usar a col
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from typing import Any
 
@@ -164,6 +165,16 @@ def _fonte(coluna: str, listadas: dict[str, dict[str, Any]]) -> str:
         if resto != coluna and resto in listadas:
             return resto
     return coluna
+
+
+def origens_possiveis(coluna: str) -> set[str]:
+    """`coluna` e as de que ela pode ter sido derivada, só pelo nome (`inverter_x_2` → `x`).
+
+    Como `_fonte`, para quando não há uma base para dizer quais colunas existem.
+    """
+    return {nome.removeprefix(prefixo)
+            for nome in (coluna, re.sub(r"_\d+$", "", coluna))
+            for prefixo in ("", "abs_", "inverter_a_", "inverter_")}
 
 
 def definir(store: MetadataStore, data: DuckDBStore, base_id: int, coluna: str) -> None:

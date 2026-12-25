@@ -278,6 +278,32 @@ _SCHEMA: tuple[str, ...] = (
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_avisos_escopo ON avisos (escopo, escopo_id)",
+    # Outros nomes das colunas (`services.nomes_de_coluna`): o layout é a lista de títulos da
+    # planilha, e `dono` é a chave ou a regra que guarda a coluna.
+    """
+    CREATE TABLE IF NOT EXISTS layouts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        lado TEXT NOT NULL,        -- 'a' ou 'b'
+        titulos TEXT NOT NULL,     -- JSON, na ordem da planilha, sem as colunas do app
+        UNIQUE (lado, titulos)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS nomes_de_coluna (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        dono TEXT NOT NULL,        -- 'chave', 'conciliacao', 'estorno' ou 'cancelamento'
+        dono_id INTEGER NOT NULL,
+        lado TEXT NOT NULL,
+        coluna TEXT NOT NULL,      -- o nome interno que está na regra; de derivada, o da origem
+        layout_id INTEGER NOT NULL,
+        titulo TEXT NOT NULL,      -- o título na planilha; vazio se ela não tem
+        nome TEXT NOT NULL,        -- o nome interno na base confirmada
+        dinheiro INTEGER NOT NULL DEFAULT 0,
+        visto_em TEXT,             -- para ler: "Livro de Entradas, 02/2030"
+        created_at TEXT DEFAULT (datetime('now')),
+        UNIQUE (dono, dono_id, lado, coluna, layout_id)
+    )
+    """,
 )
 
 

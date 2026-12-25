@@ -14,6 +14,7 @@ from typing import Any
 
 from ..metadata.store import MetadataStore
 from .keys import KeysService, exigir_chave, exigir_par
+from .nomes_de_coluna import limpar, manter, outros_nomes
 
 _CITACOES = ("keys_pair_id", "contabil_key_id", "fiscal_key_id")
 Citacao = tuple[str, int]  # (campo, id) de um par ou de uma chave que a regra cita
@@ -61,6 +62,16 @@ def _com_usos(tabela: str, coluna: str, etapa: str) -> str:
     )
 
 
+def _usadas_no_estorno(regra: Any) -> dict[str, list[str]]:
+    """O estorno é feito só na Base A."""
+    return {"a": [regra["coluna_a"], regra["coluna_b"], regra["coluna_soma"]], "b": []}
+
+
+def _usadas_no_cancelamento(regra: Any) -> dict[str, list[str]]:
+    """O cancelamento é feito só na Base B."""
+    return {"a": [], "b": [regra["coluna_indicador"]]}
+
+
 class ConfigNotFound(Exception):
     pass
 
@@ -93,7 +104,27 @@ class ConfigsService:
                 config_id, como_antes=como_antes)
             d["inverter_sinal_fiscal"] = bool(d["inverter_sinal_fiscal"])
             d["keys"], _ = self._expanded_keys(config_id, como_antes=como_antes)
+            d["outrosNomes"] = outros_nomes(
+                self._store, ("conciliacao", config_id), self._usadas_na_conciliacao(config_id))
             return d
+
+    def _usadas_na_conciliacao(self, config_id: int) -> dict[str, list[str]]:
+        """As colunas que são da própria regra: as de valor e as de chave sem chave cadastrada.
+
+        As outras são das chaves, e os nomes delas ficam com elas.
+        """
+        row = self._store.query_one(
+            "SELECT coluna_conciliacao_contabil a, coluna_conciliacao_fiscal b "
+            "FROM configs_conciliacao WHERE id=?", (config_id,))
+        usadas = {"a": [row["a"]], "b": [row["b"]]}  # type: ignore[index]
+        chaves = dict(zip(("a", "b"), self.chaves_atuais(config_id)))
+        cadastradas = {k["key_identifier"]: k["keys_pair"] or k
+                       for k in self._expanded_keys(config_id)[0]}
+        for lado, campo in (("a", "contabil_key"), ("b", "fiscal_key")):
+            for kid, colunas in chaves[lado].items():
+                if not (cadastradas.get(kid, {}).get(campo) or {}).get("columns"):
+                    usadas[lado] += colunas
+        return usadas
 
     def chaves_atuais(
         self, config_id: int, *, como_antes: bool = False
@@ -155,12 +186,14 @@ class ConfigsService:
                 for c in _citacoes(r)}
             con.execute("DELETE FROM configs_conciliacao_keys WHERE config_conciliacao_id=?", (config_id,))
             self._insert_keys(con, config_id, key_rows, citadas)
+            manter(con, ("conciliacao", config_id), self._usadas_na_conciliacao(config_id))
             return self.get_conciliacao(config_id)  # type: ignore[return-value]
 
     def delete_conciliacao(self, config_id: int) -> None:
         with self._store.tx() as con:
             con.execute("DELETE FROM configs_conciliacao_keys WHERE config_conciliacao_id=?", (config_id,))
             con.execute("DELETE FROM configs_conciliacao WHERE id=?", (config_id,))
+            limpar(con)
 
     # ---- interno: usado pelo ConciliacaoService (chaves diretas, sem keys UI)
     def create_conciliacao(
@@ -285,12 +318,13 @@ class ConfigsService:
 
     # ============================================================ estorno
     def list_estorno(self) -> list[dict[str, Any]]:
-        return [dict(r) for r in self._store.query_all(
-            _com_usos("configs_estorno", "config_estorno_id", "estorno"))]
+        return [self._com_nomes("estorno", dict(r), _usadas_no_estorno(r))
+                for r in self._store.query_all(
+                    _com_usos("configs_estorno", "config_estorno_id", "estorno"))]
 
     def get_estorno(self, config_id: int) -> dict[str, Any] | None:
         row = self._store.query_one("SELECT * FROM configs_estorno WHERE id = ?", (config_id,))
-        return dict(row) if row else None
+        return self._com_nomes("estorno", dict(row), _usadas_no_estorno(row)) if row else None
 
     def create_estorno(
         self, *, nome: str, coluna_a: str, coluna_b: str, coluna_soma: str,
@@ -317,20 +351,24 @@ class ConfigsService:
                  float(body.get("limite_zero") or 0),
                  1 if body.get("ativa", True) else 0, config_id),
             )
+            manter(con, ("estorno", config_id), _usadas_no_estorno(body))
         return self.get_estorno(config_id)  # type: ignore[return-value]
 
     def delete_estorno(self, config_id: int) -> None:
         with self._store.tx() as con:
             con.execute("DELETE FROM configs_estorno WHERE id = ?", (config_id,))
+            limpar(con)
 
     # ============================================================ cancelamento
     def list_cancelamento(self) -> list[dict[str, Any]]:
-        return [dict(r) for r in self._store.query_all(
-            _com_usos("configs_cancelamento", "config_cancelamento_id", "cancelamento"))]
+        return [self._com_nomes("cancelamento", dict(r), _usadas_no_cancelamento(r))
+                for r in self._store.query_all(
+                    _com_usos("configs_cancelamento", "config_cancelamento_id", "cancelamento"))]
 
     def get_cancelamento(self, config_id: int) -> dict[str, Any] | None:
         row = self._store.query_one("SELECT * FROM configs_cancelamento WHERE id = ?", (config_id,))
-        return dict(row) if row else None
+        return (self._com_nomes("cancelamento", dict(row), _usadas_no_cancelamento(row))
+                if row else None)
 
     def create_cancelamento(
         self, *, nome: str, coluna_indicador: str, valor_cancelado: str,
@@ -356,11 +394,19 @@ class ConfigsService:
                  body.get("valor_nao_cancelado", "N"), body.get("base_id"),
                  1 if body.get("ativa", True) else 0, config_id),
             )
+            manter(con, ("cancelamento", config_id), _usadas_no_cancelamento(body))
         return self.get_cancelamento(config_id)  # type: ignore[return-value]
 
     def delete_cancelamento(self, config_id: int) -> None:
         with self._store.tx() as con:
             con.execute("DELETE FROM configs_cancelamento WHERE id = ?", (config_id,))
+            limpar(con)
+
+    def _com_nomes(
+        self, dono: str, regra: dict[str, Any], usadas: dict[str, list[str]]
+    ) -> dict[str, Any]:
+        regra["outrosNomes"] = outros_nomes(self._store, (dono, int(regra["id"])), usadas)
+        return regra
 
     # ============================================================ mapeamento
     def list_mapeamento(self) -> list[dict[str, Any]]:

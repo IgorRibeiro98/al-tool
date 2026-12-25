@@ -13,6 +13,7 @@ import sqlite3
 from typing import Any
 
 from ..metadata.store import MetadataStore
+from .nomes_de_coluna import limpar, manter, outros_nomes
 
 
 _CHAVE_SUMIU = "Uma das chaves escolhidas não existe mais."
@@ -107,6 +108,8 @@ class KeysService:
                  body.get("base_subtipo", cur["base_subtipo"]),
                  json.dumps(body["columns"]) if "columns" in body else cur["columns"], key_id),
             )
+            colunas = body["columns"] if "columns" in body else json.loads(cur["columns"] or "[]")
+            manter(con, ("chave", key_id), _nos_dois_lados(colunas))
         return self.get_key(key_id)
 
     def delete_key(self, key_id: int) -> None:
@@ -124,6 +127,7 @@ class KeysService:
             if pares or usos:
                 raise KeyInUse(usos, pares)
             con.execute("DELETE FROM keys_definitions WHERE id = ?", (key_id,))
+            limpar(con)
 
     def create_key(
         self, *, nome: str, base_tipo: str, base_subtipo: str, columns: list[str],
@@ -144,6 +148,8 @@ class KeysService:
             return None
         d = dict(row)
         d["columns"] = json.loads(d["columns"] or "[]")
+        d["outrosNomes"] = outros_nomes(
+            self._store, ("chave", key_id), _nos_dois_lados(d["columns"]))
         return d
 
     def create_pair(
@@ -233,6 +239,12 @@ class KeysService:
                     "(SELECT 1 FROM keys_pairs WHERE contabil_key_id=?1 OR fiscal_key_id=?1) "
                     f"AND NOT EXISTS (SELECT 1 FROM {_CITADAS} "
                     "WHERE k.contabil_key_id=?1 OR k.fiscal_key_id=?1)", (lado,))
+            limpar(con)
+
+
+def _nos_dois_lados(colunas: list[str] | None) -> dict[str, list[str]]:
+    """A chave não diz o lado: as colunas dela valem onde a regra a puser."""
+    return {"a": colunas or [], "b": colunas or []}
 
 
 def exigir_par(con: sqlite3.Connection, pair_id: object) -> None:
