@@ -10,7 +10,8 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+import duckdb
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -23,7 +24,7 @@ from ..services.avisos import AvisosService
 from ..services.bases import BasesService
 from ..services.conciliacoes import ConciliacaoService
 from ..services.configs import ConfigsService
-from ..services.jobs import JobWorker, recuperar_interrompidos
+from ..services.jobs import SEM_MEMORIA, JobWorker, recuperar_interrompidos
 from ..services.keys import KeysService
 from ..services.licensing import LicensingService
 from ..services.maintenance import MaintenanceService
@@ -79,6 +80,10 @@ def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = No
     app.state.atribuicoes = atribuicoes
     app.state.maintenance = maintenance
     app.state.worker = worker
+
+    @app.exception_handler(duckdb.OutOfMemoryException)
+    def sem_memoria(_req: Request, _erro: Exception) -> JSONResponse:
+        return JSONResponse(status_code=507, content={"error": SEM_MEMORIA})
 
     @app.get("/health")
     def health() -> dict:

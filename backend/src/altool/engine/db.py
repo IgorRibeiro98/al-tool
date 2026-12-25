@@ -8,8 +8,13 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Iterator
 
 import duckdb
+
+# Juntar e ordenar milhões de linhas não cabe em 1 GB de uma vez só. O resultado de 200 mil linhas
+# por lado fica numa parte só.
+CELULAS_POR_PARTE = 8_000_000
 
 
 def connect(db_path: str | os.PathLike[str] | None = None) -> duckdb.DuckDBPyConnection:
@@ -58,6 +63,16 @@ def _apply_pragmas(con: duckdb.DuckDBPyConnection) -> None:
     con.execute("PRAGMA memory_limit='1GB'")
     # Sidecar headless: sem barra de progresso no stderr.
     con.execute("SET enable_progress_bar=false")
+
+
+def partes(
+    con: duckdb.DuckDBPyConnection, tabela: str, *, colunas: int
+) -> Iterator[tuple[int, int]]:
+    """Faixas [início, fim) de rowid para gravar `tabela` aos poucos, com `colunas` na saída."""
+    ultima = con.execute(f'SELECT max(rowid) FROM "{tabela}"').fetchone()[0]  # type: ignore[index]
+    passo = max(1, CELULAS_POR_PARTE // max(colunas, 1))
+    for inicio in range(0, -1 if ultima is None else int(ultima) + 1, passo):
+        yield inicio, inicio + passo
 
 
 def duckdb_version() -> str:

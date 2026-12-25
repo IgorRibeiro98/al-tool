@@ -35,6 +35,7 @@ from ..domain.constants import (
     STATUS_NAO_AVALIADO,
     STATUS_NOT_FOUND,
 )
+from .db import partes
 from .sql_chaves import chave_sql
 from .sql_valores import ilegivel_sql, usa_ponto_milhar, valor_sql
 
@@ -204,7 +205,7 @@ def _gravar(
     chaves = "".join(
         ', t.k{} AS "{}"'.format(i, k.key_id.replace('"', '""')) for i, k in enumerate(keys))
 
-    def lado(origem: str, t: str, base: str, cols: Sequence[str]) -> str:
+    def lado(origem: str, t: str, base: str, cols: Sequence[str], faixa: tuple[int, int]) -> str:
         campos = ", ".join(f'"{c}" := b."{c}"' for c in dict.fromkeys(cols))
         dados = f"to_json(struct_pack({campos}))"
         # Sem par: o valor da própria linha, no seu lado. Marcada: idem, sem diferença.
@@ -230,12 +231,28 @@ def _gravar(
             f"{dados if origem == 'A' else 'NULL'} AS a_values, "
             f"{dados if origem == 'B' else 'NULL'} AS b_values "
             f'FROM {t} t JOIN "{base}" b ON b.rowid = t.rid '
-            f"LEFT JOIN _res r ON r.origem = '{origem}' AND r.rid = t.rid"
+            f"LEFT JOIN _res r ON r.origem = '{origem}' AND r.rid = t.rid "
+            f"AND r.rid >= {faixa[0]} AND r.rid < {faixa[1]} "
+            f"WHERE t.rid >= {faixa[0]} AND t.rid < {faixa[1]} "
+            f"AND b.rowid >= {faixa[0]} AND b.rowid < {faixa[1]}"
         )
 
-    selects = " UNION ALL ".join(lado(*x) for x in lados)
+    faixas = [[(x, faixa) for faixa in partes(con, x[2], colunas=10 + len(keys) + len(x[3]))]
+              for x in lados]
+    # Base comum: tudo num comando só, que é mais rápido. Grande: um lado por vez, em partes, porque
+    # as junções e a ordenação dos dois lados não cabem na memória ao mesmo tempo.
+    grupos = ([[x] for do_lado in faixas for x in do_lado] if any(len(f) > 1 for f in faixas)
+              else [[x for do_lado in faixas for x in do_lado]])
     con.execute(f'DROP TABLE IF EXISTS "{result}"')
-    con.execute(
-        f'CREATE TABLE "{result}" AS SELECT * FROM ('
-        f"{selects}) ORDER BY origem, row_id"
-    )
+    con.begin()
+    try:
+        con.execute(f'CREATE TABLE "{result}" AS '
+                    + " UNION ALL ".join(lado(*x, (0, 0)) for x in lados))
+        for grupo in filter(None, grupos):
+            con.execute(f'INSERT INTO "{result}" SELECT * FROM ('
+                        + " UNION ALL ".join(lado(*x, faixa) for x, faixa in grupo)
+                        + ") ORDER BY origem, row_id")
+    except BaseException:
+        con.rollback()
+        raise
+    con.commit()
