@@ -17,8 +17,9 @@ Fidelidade à v1:
 
 Valores (requisito da ata):
   - a coluna de valor e as monetárias são números, `#,##0.00`; o que não é número sai como veio;
-  - a coluna de valor da Base B sai com o sinal que faz a soma do Comparativo ser a diferença
-    A − B: × −1 com "Inverter" desligado, original com ele ligado.
+  - a coluna de valor sai como veio, nas duas bases: é a que o contador mostra ao cliente;
+  - a `Inverter` sai do valor conciliado, com o sinal que faz a soma do Comparativo ser a
+    diferença A − B: na Base B, × −1 com "Inverter o sinal" desligado, original com ele ligado.
 
 O Excel aceita 1.048.576 linhas por aba: acima disso, o arquivo continua em outra.
 
@@ -91,7 +92,10 @@ class BaseSheetMeta:
 
     table: str
     columns: Sequence[SheetColumn]
-    coluna_valor: str | None = None  # sempre número; na Base B, com o sinal da diferença
+    coluna_valor: str | None = None  # a conciliada: sempre número, com o sinal original
+    # Sai de `coluna_valor`, com o sinal da diferença: não precisa existir em `table`. None sem
+    # conciliação (só estorno ou só cancelamento): a `Inverter` da base sai como as outras.
+    coluna_inverter: str | None = None
 
 
 def export_zip(
@@ -167,8 +171,11 @@ def _base_select(
     result_table: str, *, cor: str, negar: bool = False,
 ) -> Bloco:
     """As colunas da base + CHAVE_n/status/chave/grupo."""
-    cols = [(c.sqlite_name, _numerica(meta, c), negar and c.sqlite_name == meta.coluna_valor)
-            for c in meta.columns]
+    cols: list[tuple[str | None, bool, bool]] = [
+        (meta.coluna_valor, True, negar) if _e_a_inverter(meta, c)
+        else (c.sqlite_name, _numerica(meta, c), False)
+        for c in meta.columns
+    ]
     return _montar(con, meta.table, cols, side, key_ids, result_table, cor)
 
 
@@ -178,11 +185,15 @@ def _combined_b_select(
 ) -> Bloco:
     """As linhas de B sob o esquema de A; o formato de cada coluna é o de A."""
     cols: list[tuple[str | None, bool, bool]] = [
-        (mapping.get(c.sqlite_name), _numerica(meta_a, c),
-         negar and c.sqlite_name == meta_a.coluna_valor)
+        (meta_b.coluna_valor, True, negar) if _e_a_inverter(meta_a, c)
+        else (mapping.get(c.sqlite_name), _numerica(meta_a, c), False)
         for c in meta_a.columns
     ]
     return _montar(con, meta_b.table, cols, "B", key_ids, result_table, cor)
+
+
+def _e_a_inverter(meta: BaseSheetMeta, col: SheetColumn) -> bool:
+    return col.sqlite_name == meta.coluna_inverter
 
 
 def _numerica(meta: BaseSheetMeta, col: SheetColumn) -> bool:

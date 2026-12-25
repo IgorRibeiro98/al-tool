@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -40,11 +41,43 @@ def test_valor_sai_como_numero(c: Cenario) -> None:
 
 
 @pytest.mark.parametrize("inverter,esperado", [(False, [-100, 5]), (True, [100, -5])])
-def test_sinal_da_base_b(c: Cenario, inverter: bool, esperado: list[float]) -> None:
+def test_original_e_inverter_da_base_b(c: Cenario, inverter: bool, esperado: list[float]) -> None:
+    """O contador usa as duas: a original para mostrar ao cliente, a Inverter para zerar."""
     z = c.exportar(_job(c, [["1", 1, "x"]], [["1", 100, "z"], ["2", -5, "z"]], inverter=inverter))
-    assert _col(z["Base_B.xlsx"], "ICMS") == esperado
-    assert _col(z["Base_Comparativo.xlsx"], "Valor")[1:] == esperado
-    assert _col(z["Base_B.xlsx"], "ABS") == [100, 5]  # só a coluna de valor muda
+    assert _col(z["Base_B.xlsx"], "ICMS") == [100, -5]
+    assert _col(z["Base_Comparativo.xlsx"], "Valor") == [1, 100, -5]
+    assert _col(z["Base_B.xlsx"], "Inverter") == esperado
+    assert _col(z["Base_Comparativo.xlsx"], "Inverter") == [1, *esperado]
+    assert _col(z["Base_B.xlsx"], "ABS") == [100, 5]
+
+
+def test_inverter_sai_da_coluna_conciliada(c: Cenario) -> None:
+    """A base já tinha outra coluna de valor: a Inverter dela não zeraria esta conciliação."""
+    a = c.base("CONTABIL", [["Nota", "Valor", "Outro"], ["1", 10, 77]])
+    b = c.base("FISCAL", [["Nota", "Valor", "Outro"], ["1", 10, 88]])
+    c.bases.definir_coluna_valor(a, "outro")
+    c.bases.definir_coluna_valor(b, "outro")
+    z = c.exportar(c.conciliar(a, b, chaves=[(["nota"], ["nota"])], valor=("valor", "valor")))
+    comp = z["Base_Comparativo.xlsx"]
+    assert (_col(comp, "Valor"), _col(comp, "Inverter")) == ([10, 10], [10, -10])
+    assert (_col(comp, "Outro"), _col(z["Base_B.xlsx"], "Inverter")) == ([77, 88], [-10])
+
+
+def test_conciliacao_sem_a_coluna_inverter_ganha_uma(c: Cenario) -> None:
+    """As feitas antes de o app criar ABS e Inverter; aqui a planilha tem uma Inverter própria."""
+    a = c.base("CONTABIL", [["Nota", "Valor", "Inverter"], ["1", 10, "da planilha"]])
+    b = c.base("FISCAL", [["Nota", "Valor"], ["1", 10]])
+    job = c.conciliar(a, b, chaves=[(["nota"], ["nota"])], valor=("valor", "valor"))
+    foto = json.loads(c.store.query_one(
+        "SELECT fotografia FROM jobs_conciliacao WHERE id=?", (job,))["fotografia"])
+    for lado in ("base_a", "base_b"):
+        foto[lado]["colunas"] = [x for x in foto[lado]["colunas"] if not x["derivada"]]
+    with c.store.tx() as tx:
+        tx.execute("UPDATE jobs_conciliacao SET fotografia=? WHERE id=?", (json.dumps(foto), job))
+    z = c.exportar(job)
+    assert _col(z["Base_Comparativo.xlsx"], "Inverter (AL-Tool)") == [10, -10]
+    assert _col(z["Base_A.xlsx"], "Inverter") == ["da planilha"]
+    assert _col(z["Base_B.xlsx"], "Inverter") == [-10]
 
 
 @pytest.mark.parametrize("inverter", [False, True])
@@ -53,7 +86,7 @@ def test_soma_do_comparativo_e_a_diferenca(c: Cenario, inverter: bool) -> None:
     job = _job(c, [["1", "10,30", "x"], ["1", 5, "x"], ["2", 7, "x"], ["3", 9, "x"]],
                [["1", 15.3 * s, "z"], ["2", 4 * s, "z"], ["8", 2 * s, "z"]], inverter=inverter)
     comp = c.exportar(job)["Base_Comparativo.xlsx"]
-    valores, status = _col(comp, "Valor"), _col(comp, "status")
+    valores, status = _col(comp, "Inverter"), _col(comp, "status")
     assert sum(v for v, t in zip(valores, status) if t == "01_Conciliado") == pytest.approx(0)
     assert sum(v for v, t in zip(valores, status) if t.startswith("02_")) == pytest.approx(3)
 
@@ -61,13 +94,14 @@ def test_soma_do_comparativo_e_a_diferenca(c: Cenario, inverter: bool) -> None:
 def test_ilegivel_mantem_o_texto(c: Cenario) -> None:
     z = c.exportar(_job(c, [["1", "abc", "x"], ["2", 3, "x"]], [["1", "N/D", "z"]]))
     assert _col(z["Base_A.xlsx"], "Valor") == ["abc", 3]
-    assert _col(z["Base_Comparativo.xlsx"], "Valor") == ["abc", 3, "N/D"]
+    for coluna in ("Valor", "Inverter"):
+        assert _col(z["Base_Comparativo.xlsx"], coluna) == ["abc", 3, "N/D"]
 
 
 def test_comparativo_sem_mapeamento_traz_valor_e_chaves(c: Cenario) -> None:
     comp = c.exportar(_job(c, [["1", 10, "x"]], [["1", -8, "z"]]))["Base_Comparativo.xlsx"]
     assert _col(comp, "Nota") == ["1", "1"]
-    assert _col(comp, "Valor") == [10, 8]
+    assert _col(comp, "Valor") == [10, -8]
     assert _col(comp, "ABS") == [10, 8]
     assert _col(comp, "Inverter") == [10, 8]
     assert _col(comp, "Texto") == ["x", "NULL"]
@@ -78,7 +112,7 @@ def test_mapeamento_do_usuario_acrescenta(c: Cenario) -> None:
         {"coluna_contabil": "texto", "coluna_fiscal": "obs"},
         {"coluna_contabil": "valor", "coluna_fiscal": "obs"}])  # a de valor é sempre a conciliada
     comp = c.exportar(job)["Base_Comparativo.xlsx"]
-    assert (_col(comp, "Texto"), _col(comp, "Valor")) == (["x", "z"], [10, -10])
+    assert (_col(comp, "Texto"), _col(comp, "Valor")) == (["x", "z"], [10, 10])
 
 
 def test_coluna_chave(c: Cenario) -> None:

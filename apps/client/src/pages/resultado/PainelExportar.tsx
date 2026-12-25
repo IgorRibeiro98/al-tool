@@ -97,7 +97,7 @@ export function PainelExportar({ jobId, aberto, aoFechar }: { jobId: number; abe
             </div>
             {comparou && (
                 <p className="mt-4 text-[13px] leading-5 text-muted-foreground">
-                    No Comparativo, o valor fiscal sai com o sinal que faz a soma ser contábil menos fiscal.
+                    O valor sai como na planilha. No Comparativo, a soma da coluna Inverter é contábil menos fiscal.
                 </p>
             )}
             {andamento && (

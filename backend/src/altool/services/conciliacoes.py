@@ -46,6 +46,8 @@ from .tela_atrasada import conferir as conferir_o_que_a_tela_mostrou
 
 TABLE = "jobs_conciliacao"
 _log = logging.getLogger(__name__)
+# Os espaços impedem que seja o nome de uma coluna de verdade.
+_INVERTER_DO_EXPORT = "inverter do export"
 
 _MEDIA = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -495,7 +497,8 @@ class ConciliacaoService:
                 "JOB_SEM_FOTOGRAFIA", ALERTA,
                 "Conciliação feita em versão anterior do app: o arquivo usa a base e a "
                 "configuração de hoje. Se elas mudaram, rode a conciliação de novo.", 1)])
-        meta_a, meta_b = (foto[lado] and self._sheet_meta(foto[lado], foto[valor])
+        conciliou = bool(foto["valor_a"] and foto["valor_b"])
+        meta_a, meta_b = (foto[lado] and self._sheet_meta(foto[lado], foto[valor], conciliou)
                           for lado, valor in (("base_a", "valor_a"), ("base_b", "valor_b")))
         table = job.get("result_table_name") or f"conciliacao_result_{job_id}"
         pasta = _export_dir() / str(job_id)
@@ -606,17 +609,29 @@ class ConciliacaoService:
         row = self._store.query_one(f"SELECT * FROM {TABLE} WHERE id = ?", (job_id,))
         return dict(row) if row else None
 
-    def _sheet_meta(self, base: dict[str, Any], coluna_valor: str | None) -> BaseSheetMeta:
+    def _sheet_meta(
+        self, base: dict[str, Any], coluna_valor: str | None, conciliou: bool
+    ) -> BaseSheetMeta:
         """Colunas da fotografia. O formato monetário é o atual, para o usuário poder corrigir."""
         atuais: dict[str, bool] = {}
         for parte in fotografia.partes(base):
             for c in self._fotos.colunas(parte["id"]):
                 atuais[c["nome"]] = atuais.get(c["nome"], False) or c["monetaria"]
-        return BaseSheetMeta(table=base["tabela"], coluna_valor=coluna_valor, columns=[
+        colunas = [
             SheetColumn(sqlite_name=c["nome"], header=c["titulo"],
                         is_monetary=bool(c.get("derivada")) or atuais.get(c["nome"], c["monetaria"]))
             for c in base["colunas"]
-        ])
+        ]
+        if not conciliou:
+            return BaseSheetMeta(table=base["tabela"], columns=colunas, coluna_valor=coluna_valor)
+        inverter = next((c["nome"] for c in base["colunas"]
+                         if c.get("derivada") == colunas_valor.INVERTER), None)
+        if inverter is None:  # conciliação anterior às colunas do app: o contador usa sempre as duas
+            inverter = _INVERTER_DO_EXPORT
+            colunas.append(SheetColumn(inverter, colunas_valor.titulo(
+                colunas_valor.INVERTER, (c.header for c in colunas)), True))
+        return BaseSheetMeta(table=base["tabela"], columns=colunas, coluna_valor=coluna_valor,
+                             coluna_inverter=inverter)
 
     def _metrics(self, job: dict[str, Any]) -> dict[str, Any]:
         table = job.get("result_table_name") or f"conciliacao_result_{job['id']}"
