@@ -123,15 +123,19 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
 - Uma atribuição que altera a coluna de valor recalcula as duas.
 - Os botões "Adicionar novas colunas" criam `abs_x` e `inverter_x` para outras colunas. Ali, o
   `INVERTER` troca o sinal nos dois tipos de base.
-- **Cópia que o app cria sozinho:** se a regra usa uma `ABS`, `Inverter` ou cópia e a base não a
-  tem (2.8.1), ao começar a rodada o app cria a mesma coluna do botão, a partir da coluna de origem:
-  `abs_x` ou `inverter_x`, monetária. Na Base A, no lugar de `inverter_a_x`, que mantém o sinal, ele
-  usa a própria coluna de origem.
-- **Quando sai uma coluna numerada:** o app nunca grava por cima ao rodar. Uma coluna que já tem o
-  nome só é usada se já tem os mesmos valores; senão a cópia se chama `abs_x_2`, `abs_x_3`... O botão
-  refaz no lugar a cópia velha da mesma coluna e operação. Numera se o nome é de uma coluna da
-  planilha com outros valores, de outra derivada, ou se ele não diz de onde saiu (`abs_total_2`, numa
-  base com `total` e `total_2`).
+- **Coluna que o app cria sozinho:** a regra pode usar uma `ABS`, `Inverter` ou cópia que a base
+  não tem (2.8.1). Se a base ainda não tem coluna de valor, a origem da de valor da rodada (sem
+  conciliação, a da soma do estorno) passa a ser ela, e o app cria a `ABS` e a `Inverter` de sempre:
+  na Base A, `inverter_a_x`. Só para o que isso não cobre o app cria, ao começar a rodada, a mesma
+  coluna do botão a partir da origem (`abs_x` ou `inverter_x`, monetária); no lugar de
+  `inverter_a_x`, na Base A, que mantém o sinal, ele usa a própria `x`.
+- **Quando sai uma coluna numerada:** o app nunca grava por cima ao rodar. Se o nome da cópia é de
+  uma coluna da planilha, ela se chama `abs_x_2`, `abs_x_3`...: os valores da planilha nem são
+  comparados. Se é de outra coluna criada pelo app, esta é usada quando já tem os mesmos valores;
+  senão, a cópia é numerada. Coluna com título igual ao nome interno pode ser cópia antiga do app, e
+  é tratada como criada por ele. O botão também refaz no lugar a cópia velha da mesma coluna e
+  operação; se o nome não diz de onde ela saiu (`abs_total_2`, numa base com `total` e `total_2`),
+  numera.
 - **Limite:** uma coluna trazida por uma atribuição e chamada `abs_x` ou `inverter_x`, numa base que
   tem `x`, é lida como cópia de botão. Ela não serve a uma regra em cuja base a coluna veio da
   planilha, e o botão de `x` pode gravar por cima dela.
@@ -358,10 +362,16 @@ não vale em outra em que ninguém confirmou.
 - **A mesma coluna em dois papéis** pode (valor e soma do estorno, por exemplo), mas não em dois
   lugares da mesma chave ou do mesmo estorno: aí o app pergunta, e recusa a confirmação que repetir.
   Também recusa respostas diferentes para planilhas com os mesmos títulos no mesmo lado.
-- **Nome igual, coluna outra:** uma coluna criada pelo app não é **igual** se, naquela base, saiu de
-  outra coluna ou com outro sinal. Se na base da regra a coluna com certeza veio da planilha (título
-  diferente do nome interno), nenhuma criada pelo app a substitui. Uma coluna trazida por atribuição
-  serve pelo nome, com o limite de 1.6.1.
+- **Nome igual, coluna outra:** a coluna da base com o nome da regra é **igual**, também a que o
+  app criou, menos nestes casos:
+  - na base da regra ela é `ABS`, `Inverter` ou cópia, e a daqui, criada pelo app, não se sabe que
+    saiu da coluna correspondente com o mesmo efeito;
+  - na base da regra não é, mas a daqui é derivada de uma coluna diferente da que alguém confirmou
+    para ela;
+  - na base da regra ela com certeza veio da planilha (título diferente do nome interno), e a daqui é
+    `ABS`, `Inverter` ou cópia do app, que também não se cria para substituí-la.
+
+  Uma coluna trazida por atribuição serve pelo nome, com o limite de 1.6.1.
 - **`ABS`, `Inverter` e cópias:** quem se procura, se mostra e se lembra é a coluna de origem. Achada
   ela, vale a derivada de mesmo efeito: a que o app já marcou; a que a escolha da coluna de valor
   ainda vai criar; para a `Inverter` da Base A, a própria origem; ou uma cópia criada ao rodar

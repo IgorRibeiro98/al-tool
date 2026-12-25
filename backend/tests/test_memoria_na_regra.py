@@ -49,18 +49,32 @@ def _por_titulo(linhas: list[list], trocas: dict[str, str] = {}) -> list[dict[st
 
 
 # ------------------------------------------------------- o mesmo resultado com outros nomes
+@pytest.mark.parametrize("renomeada", [False, True], ids=["mesmo_valor_a", "montante_a"])
 @pytest.mark.parametrize("valor", VALORES)
-def test_o_mesmo_resultado_com_outros_nomes(tmp_path: Path, valor: tuple[str, str]) -> None:
+def test_o_mesmo_resultado_com_outros_nomes(
+    tmp_path: Path, valor: tuple[str, str], renomeada: bool,
+) -> None:
+    """`renomeada`: a coluna de valor da Base A também muda de nome, e com ela as derivadas."""
     m = Meses(tmp_path, valor=valor)
-    _confirmar(m)
+    certas, titulos = Meses.CERTAS_A, TITULOS_NOVOS
+    if renomeada:
+        m.a2 = m.mes("CONTABIL", [*Meses.A2[:2], "Montante", *Meses.A2[3:]], "02/2030")
+        certas = {**certas, "valor": "montante"}
+        titulos = {**titulos, "Valor": "Montante", "inverter_valor": "inverter_montante"}
+    m.confirmar(m.a2, m.b2, m.a2, certas)
+    m.confirmar(m.a2, m.b2, m.b2, Meses.CERTAS_B)
     jan, fev = m.rodar(m.corpo(m.a1, m.b1)), m.rodar(m.corpo(m.a2, m.b2))
+    if renomeada:
+        assert _foto(m, fev)["valor_a"] == valor[0].replace("valor", "montante")
     assert _sem_o_job(m.linhas(fev)) == _sem_o_job(m.linhas(jan))
-    assert {s for lado in m.situacao(jan).values() for s, _ in lado} >= {
-        "01_Conciliado", "02_Encontrado c/Diferença"}  # o cenário exercita mais que o caso fácil
+    status, grupos = zip(*(x for lado in m.situacao(jan).values() for x in lado))
+    # O cenário exercita mais que o caso fácil, também o estorno e o cancelamento.
+    assert set(status) >= {"01_Conciliado", "02_Encontrado c/Diferença"}
+    assert set(grupos) >= {"Conciliado_Estorno", "NF Cancelada"}
     antes, depois = m.exportar(jan), m.exportar(fev)
     assert antes.keys() == depois.keys()
     for arquivo in antes:
-        assert _por_titulo(depois[arquivo]) == _por_titulo(antes[arquivo], TITULOS_NOVOS)
+        assert _por_titulo(depois[arquivo]) == _por_titulo(antes[arquivo], titulos)
 
 
 # ------------------------------------------------------------------ os casos da seção 5
@@ -176,6 +190,9 @@ def _chave(m: Meses, caso: str) -> dict[str, Any]:
         m.configs.update_conciliacao(m.regra, {
             **m.configs.get_conciliacao(m.regra),  # type: ignore[dict-item]
             "keys": [{"contabil_key_id": m.chave_a, "fiscal_key_id": m.chave_b}]})
+        [citada] = m.configs.get_conciliacao(m.regra)["keys"]  # type: ignore[index]
+        assert (citada["keys_pair_id"], citada["contabil_key_id"], citada["fiscal_key_id"]) == (
+            None, m.chave_a, m.chave_b)
     elif caso == "b_sem_colunas":
         KeysService(m.store).update_key(m.chave_b, {"columns": []})
     elif caso == "chave_sumiu":  # só uma versão anterior do app apagava uma chave em uso
