@@ -156,6 +156,22 @@ class BaseLida:
         return colunas_valor.atual(self._store, self.base["id"])
 
 
+def lugar_sem_titulo(
+    store: MetadataStore, base_id: int | None, fonte: str,
+    listadas: Mapping[str, Mapping[str, Any]] | None = None,
+) -> SemTitulo | None:
+    """O lugar da `fonte` na base da regra; None se ela tem título. `listadas`: as da base, se já lidas."""
+    if listadas is None:
+        listadas = _listadas(store, base_id)
+    if fonte not in listadas:  # a base foi excluída, ou lida de novo sem ela: resta o nome
+        return SemTitulo() if nome_de_sem_titulo(fonte) else None
+    if str(listadas[fonte]["excel_name"] or "").strip():
+        return None
+    planilha = colunas_da_planilha(store, base_id or 0)
+    return next((SemTitulo(tuple(c.titulo for c in planilha), i)
+                 for i, c in enumerate(planilha) if c.nome == fonte), None)
+
+
 class Conferencia:
     def __init__(
         self, store: MetadataStore, data: DuckDBStore, fotos: fotografia.Fotografo
@@ -232,7 +248,7 @@ class Conferencia:
             nomes = lembrados(self._store, [x.dono], lado[-1]).get(fonte, [])
             dinheiro = any(n.dinheiro for n in nomes)
         titulo = titulos.get(fonte) or titulo_unico(self._store, fonte)
-        sem_titulo = self._sem_titulo(x.base_id, fonte, listadas)
+        sem_titulo = lugar_sem_titulo(self._store, x.base_id, fonte, listadas)
         if sem_titulo and (sem_titulo.titulos or titulo == fonte):
             titulo = pela_letra(fonte)
         return Uso(
@@ -241,18 +257,6 @@ class Conferencia:
             provada=efeito is not None and x.coluna in listadas,
             da_planilha=fonte in listadas and _veio_da_planilha(fonte, listadas[fonte]),
             sem_titulo=sem_titulo)
-
-    def _sem_titulo(
-        self, base_id: int | None, fonte: str, listadas: Mapping[str, Mapping[str, Any]]
-    ) -> SemTitulo | None:
-        """O lugar da `fonte` na base da regra; None se ela tem título."""
-        if fonte not in listadas:  # a base foi excluída, ou lida de novo sem ela: resta o nome
-            return SemTitulo() if nome_de_sem_titulo(fonte) else None
-        if str(listadas[fonte]["excel_name"] or "").strip():
-            return None
-        planilha = colunas_da_planilha(self._store, base_id or 0)
-        return next((SemTitulo(tuple(c.titulo for c in planilha), i)
-                     for i, c in enumerate(planilha) if c.nome == fonte), None)
 
     # ------------------------------------------------------------- numa base
     def achados(self, job: Any, lado: str, base: dict[str, Any]) -> dict[str, Achado]:

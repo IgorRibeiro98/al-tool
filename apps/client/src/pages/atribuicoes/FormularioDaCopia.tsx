@@ -19,9 +19,9 @@ import { nomeDoPar } from "../regras/chavesDaRegra";
 import { opcoesDeColuna, tituloDaDerivada } from "../regras/useLadoDaRegra";
 import { ChavesDaCopia, type ChaveVista } from "./ChavesDaCopia";
 import { ColunasDaOrigem } from "./ColunasDaOrigem";
-import { colunasDoPar, comABase, comparacao, DE_SAIDA, impedimento, porQueNaoServe, type Coluna, type Escolha, type Modo } from "./escolhaDaCopia";
+import { colunasDoPar, comABase, comparacao, DE_SAIDA, ehAMesma, impedimento, porQueNaoServe, type Coluna, type Escolha, type Modo } from "./escolhaDaCopia";
 import { EscolhaDeBase } from "./EscolhaDeBase";
-import { oQueFalta, oQueVaiAcontecer, porQueNaoAparecem, naoTemMais, sairam, seraoRefeitas, type Pedaco } from "./textosDaCopia";
+import { oQueFalta, oQueVaiAcontecer, porQueNaoAparecem, naoTemMais, podemSerOutras, sairam, seraoRefeitas, type Pedaco } from "./textosDaCopia";
 import { recusaDaCopia, useCopiar } from "./useCopiar";
 import { useTitulosDasChaves } from "./useNovaAtribuicao";
 
@@ -88,13 +88,21 @@ export function FormularioDaCopia({ bases, pares }: { bases: Base[]; pares: Chav
 
     // Gravando, a ABS e a Inverter do destino são recalculadas: o que se copiasse para elas se perderia.
     const refeitas = gravar ? lados[destino].derivadas : [];
-    const daOrigem: Coluna[] = opcoesDeColuna(lados[origem].colunas ?? []).map((o) => ({ nome: o.valor, titulo: o.texto }));
+    const leituras = bases.find((b) => b.id === escolha.bases[origem])?.leituras;
+    const semTitulo = new Set(lados[origem].colunas?.filter((c) => !c.excel_name?.trim()).map((c) => c.sqlite_name));
+    const daOrigem: Coluna[] = opcoesDeColuna(lados[origem].colunas ?? []).map((o) => ({
+        nome: o.valor,
+        titulo: o.texto,
+        ...(semTitulo.has(o.valor) && { de: `${escolha.bases[origem]}/${leituras ?? 0}` }),
+    }));
     const oferecidas = daOrigem.filter((c) => !refeitas.some((r) => r.sqlite_name === c.nome));
     const deFora = daOrigem.filter((c) => !oferecidas.includes(c)).map((c) => c.titulo);
     // Sem as colunas da base, não dá para saber quais das escolhidas ela tem: valem todas.
     const conhecidas = !!lados[origem].colunas;
-    const escolhidas = conhecidas ? escolha.colunas.flatMap((c) => oferecidas.find((o) => o.nome === c.nome) ?? []) : escolha.colunas;
-    const perdidas = conhecidas ? escolha.colunas.filter((c) => !daOrigem.some((o) => o.nome === c.nome)) : [];
+    const escolhidas = conhecidas ? escolha.colunas.flatMap((c) => oferecidas.find((o) => ehAMesma(o, c)) ?? []) : escolha.colunas;
+    const perdidas = conhecidas ? escolha.colunas.filter((c) => !daOrigem.some((o) => ehAMesma(o, c))) : [];
+    const duvidosas = perdidas.filter((c) => daOrigem.some((o) => o.nome === c.nome));
+    const sumidas = perdidas.filter((c) => !duvidosas.includes(c));
     const titulosDoDestino = new Map(opcoesDeColuna(lados[destino].colunas ?? []).map((o) => [o.valor, o.texto]));
     const noDestino = existentes[destino] && new Map(existentes[destino].map((c) => [c, titulosDoDestino.get(c) ?? tituloDaDerivada(c, titulosDoDestino) ?? c]));
     const levaOValor = gravar && refeitas.length > 0 && escolhidas.some((c) => c.nome === lados[destino].colunaDeValor);
@@ -200,6 +208,7 @@ export function FormularioDaCopia({ bases, pares }: { bases: Base[]; pares: Chav
             modeWrite: modo,
             updateOriginalBase: gravar,
             selectedColumns: escolhidas.map((c) => c.nome),
+            leiturasDaOrigem: escolhidas.some((c) => c.de) ? leituras : undefined,
             keysPairs: chaves.map((keysPairId, ordem) => {
                 const { a: contabil, b: fiscal } = colunasDoPar(pares.find((p) => p.id === keysPairId)!);
                 return { keysPairId, keyIdentifier: `CHAVE_${ordem + 1}`, ordem, colunas: { contabil, fiscal } };
@@ -255,7 +264,8 @@ export function FormularioDaCopia({ bases, pares }: { bases: Base[]; pares: Chav
                     aoMarcar={marcar}
                     problema={tentou && falta.colunas ? "Escolha ao menos uma coluna." : undefined}
                     recados={[
-                        ...(perdidas.length > 0 ? [sairam(perdidas.map((c) => c.titulo))] : []),
+                        ...(sumidas.length > 0 ? [sairam(sumidas.map((c) => c.titulo))] : []),
+                        ...(duvidosas.length > 0 ? [podemSerOutras(duvidosas.map((c) => c.titulo))] : []),
                         ...(deFora.length > 0 ? [porQueNaoAparecem(deFora, destino)] : []),
                         ...(levaOValor ? [seraoRefeitas(refeitas.map((c) => c.excel_name?.trim() || c.sqlite_name), destino)] : []),
                     ]}

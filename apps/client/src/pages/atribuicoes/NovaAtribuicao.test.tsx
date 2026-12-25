@@ -654,3 +654,51 @@ it("outra atribuição nova começa limpa", async () => {
     await usuario.click(await screen.findByRole("link", { name: "De novo" }));
     expect(await screen.findByRole("combobox", { name: "Base contábil" })).toHaveTextContent("Escolher base");
 });
+
+// ---------------------------------------------------------------- sem título
+
+const COM_SEM_TITULO = [...DO_LIVRO, coluna("", 5, { sqlite_name: "col_5" })];
+
+it("a chave de coluna sem título diz a letra dela na planilha", async () => {
+    servidor.colunas[5] = COM_SEM_TITULO;
+    servidor.chaves = [chave(1, "Nota", ["nota"], ["col_5"])];
+    const usuario = await abrir();
+    await escolher(usuario, "Base contábil", "Razão 223, 11/2025");
+    await waitFor(() => expect(lista()).toEqual(["1ª Nota"]));
+    expect(within(espinha()).getByText(/Sem título, coluna F/)).toBeVisible();
+    expect(espinha()).not.toHaveTextContent("col_5");
+});
+
+it("a coluna sem título escolhida numa base não passa sozinha para outra", async () => {
+    servidor.bases = servidor.bases.map((b) => ({ ...b, leituras: 3 }));
+    servidor.colunas = { ...servidor.colunas, 4: COM_SEM_TITULO, 5: COM_SEM_TITULO };
+    const usuario = await preenchida();
+    await marcar(usuario, "Sem título, coluna F");
+    await escolher(usuario, "Base fiscal", "Livro de Entradas, 10/2025");
+    expect(await within(fiscal()).findByText("Sem título, coluna F saiu da cópia: a base mudou, e sem título não dá para saber se é a mesma. Confira e marque de novo.")).toBeVisible();
+    expect(caixa("Sem título, coluna F")).not.toBeChecked();
+    expect(caixa("CFOP")).toBeChecked();
+
+    await marcar(usuario, "Sem título, coluna F");
+    expect(within(fiscal()).queryByText(/saiu da cópia/)).toBeNull();
+    await usuario.click(copiar());
+    expect(pedido()).toMatchObject({ baseOrigemId: 4, selectedColumns: ["cfop", "situa__o", "col_5"], leiturasDaOrigem: 3 });
+});
+
+it("lida de novo em outra janela, a base tira a sem título da cópia", async () => {
+    servidor.bases = servidor.bases.map((b) => ({ ...b, leituras: 1 }));
+    servidor.colunas[5] = COM_SEM_TITULO;
+    const usuario = await preenchida();
+    await marcar(usuario, "Sem título, coluna F");
+    servidor.bases = servidor.bases.map((b) => (b.id === 5 ? { ...b, leituras: 2, versao: 2 } : b));
+    voltarAJanela();
+    expect(await within(fiscal()).findByText(/^Sem título, coluna F saiu da cópia/)).toBeVisible();
+    expect(caixa("CFOP")).toBeChecked();
+});
+
+it("se o app recusa por uma coluna sem título, a tela diz o motivo", async () => {
+    const usuario = await preenchida();
+    vi.mocked(createRun).mockRejectedValue(recusa(409, "Não dá para saber se é a mesma.", { codigo: "SEM_TITULO" }));
+    await usuario.click(copiar());
+    expect(await screen.findByRole("alert")).toHaveTextContent("A cópia não foi criada. Não dá para saber se é a mesma.");
+});
