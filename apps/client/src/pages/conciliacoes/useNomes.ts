@@ -26,24 +26,26 @@ export function useNomes(pedido: PedidoDeConciliacao | null) {
         retry,
     });
 
-    /** Depois de gravar sem saber no que deu, a resposta na tela só vale quando outra chegar. */
-    const [revendo, setRevendo] = useState(false);
+    /** O pedido que se gravou sem saber no que deu: a resposta dele na tela só vale quando outra chegar. */
+    const [revendo, setRevendo] = useState<string | null>(null);
 
     /** Enquanto roda, o pedido não pode mudar: quem chama segura as bases e as regras. */
     const confirmar = async (confirmadas: NomeConfirmado[]) => {
         if (!pedido) return;
         try {
             const resposta = await confirmarNomes({ ...pedido, confirmadas });
-            // Uma conferência pedida antes de gravar, não pode chegar por cima desta.
+            // Uma conferência pedida antes de gravar não pode chegar por cima desta.
             await cache.cancelQueries({ queryKey: [CHAVE] });
             cache.setQueryData<ConferenciaDeNomes>(chave, resposta.data);
             // As de outras bases e regras podem ter as mesmas colunas.
             cache.removeQueries({ queryKey: [CHAVE], type: "inactive" });
+            // Quem saiu e voltou enquanto se gravava já pode estar perguntando por outra.
+            void cache.invalidateQueries({ queryKey: [CHAVE], predicate: (q) => q.queryKey[1] !== texto });
         } catch (erro) {
             await recarregarSeAtrasada(cache, erro);
             if (!naoCriou(erro)) {
-                setRevendo(true);
-                void cache.invalidateQueries({ queryKey: [CHAVE] }).finally(() => setRevendo(false));
+                setRevendo(texto);
+                void cache.invalidateQueries({ queryKey: [CHAVE] }).finally(() => setRevendo((atual) => (atual === texto ? null : atual)));
             }
             throw erro;
         }
@@ -52,7 +54,7 @@ export function useNomes(pedido: PedidoDeConciliacao | null) {
     return {
         nomes: pedido ? data : undefined,
         /** `nomes` são os do pedido anterior, ou os de antes de uma gravação que não se sabe se valeu. */
-        deAntes: isPlaceholderData || revendo,
+        deAntes: isPlaceholderData || (!!pedido && revendo === texto),
         confirmar,
     };
 }

@@ -1507,6 +1507,57 @@ describe("colunas com outro nome", () => {
         expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
 
+    it.each([
+        ["ainda por chegar", false],
+        ["já respondida", true],
+    ])("a gravação que termina depois de sair da tela refaz a conferência de outra base: %s", async (_, respondida) => {
+        const gravacao = adiada();
+        const antiga = adiada();
+        vi.mocked(confirmarNomes).mockReturnValueOnce(gravacao.promessa);
+        const { usuario } = await abrir("?a=2&b=5");
+        const painel = await painelDosNomes();
+        await escolherColuna(usuario, painel, "VL_ICMS_ST", "Valor do ICMS ST");
+        await usuario.click(usarELembrar(painel));
+        await usuario.click(screen.getByRole("link", { name: "Cancelar" }));
+
+        await usuario.click(screen.getByRole("link", { name: "Nova conciliação" }));
+        await screen.findByRole("button", { name: "Conciliar" });
+        const daOutra: ConferenciaDeNomes = { ...NOMES, bases: [nomesDe(LIVRO_10)] };
+        vi.mocked(conferirNomes).mockReturnValue(respondida ? Promise.resolve(resposta(daOutra)) : antiga.promessa);
+        await usuario.click(opcao(contabil(), /^11\/2025/));
+        await usuario.click(opcao(fiscal(), /^10\/2025/));
+        expect(conferirNomes).toHaveBeenCalledTimes(2);
+        if (respondida) await painelDosNomes();
+
+        // As mesmas colunas, agora gravadas, menos uma.
+        vi.mocked(conferirNomes).mockResolvedValue(resposta({ ...NOMES, bases: [nomesDe(LIVRO_10, [PERIODO])] }));
+        await act(async () => gravacao.responder(resposta(NADA_MUDOU)));
+        await painelDosNomes("1 coluna mudou de nome nesta base");
+        expect(conferirNomes).toHaveBeenCalledTimes(3);
+    });
+
+    it("a conferência repetida que não responde só trava a pergunta dela", async () => {
+        vi.mocked(confirmarNomes).mockRejectedValueOnce(new Error("Network Error"));
+        const { usuario } = await abrir("?a=2&b=5");
+        const painel = await painelDosNomes();
+        await escolherColuna(usuario, painel, "VL_ICMS_ST", "Valor do ICMS ST");
+        vi.mocked(conferirNomes).mockReturnValue(adiada().promessa);
+        await usuario.click(usarELembrar(painel));
+        await waitFor(() => expect(conferirNomes).toHaveBeenCalledTimes(2));
+        expect(usarELembrar(painel)).toHaveAttribute("aria-disabled", "true");
+
+        vi.mocked(conferirNomes).mockResolvedValue(resposta({ ...NOMES, bases: [nomesDe(LIVRO_10)] }));
+        await usuario.click(opcao(fiscal(), /^10\/2025/));
+        await usuario.click(opcao(fiscal(), /^11\/2025/));
+        const daOutra = await painelDosNomes();
+        await waitFor(() => expect(usarELembrar(daOutra)).toHaveAttribute("aria-disabled", "false"));
+
+        // De volta à primeira, ela continua sem resposta.
+        await usuario.click(opcao(fiscal(), /^11\/2025/));
+        await usuario.click(opcao(fiscal(), /^10\/2025/));
+        await waitFor(() => expect(usarELembrar(within(fiscal()).getByRole("group", { name: DUAS_COLUNAS }))).toHaveAttribute("aria-disabled", "true"));
+    });
+
     describe("já conferidas", () => {
         const lembrada = (coluna: ColunaComOutroNome, usar = coluna.usar, tituloUsar = coluna.tituloUsar): ColunaComOutroNome => ({
             ...coluna,
