@@ -79,8 +79,8 @@ export function PainelFormato({ base, aberto, aoFechar }: { base: Base; aberto: 
         >
             {servem.length > 0 ? (
                 <p className="mb-3 leading-5">
-                    As colunas que são dinheiro lá passam a ser dinheiro aqui, pelo nome ou, sem nome, pelo lugar na planilha. Se um nome se repete e não dá
-                    para saber qual é qual, nenhuma delas muda.
+                    As colunas que são dinheiro lá passam a ser dinheiro aqui, pelo nome. A coluna sem título só entra se as duas planilhas têm
+                    exatamente os mesmos títulos. Se um nome se repete e não dá para saber qual é qual, nenhuma delas muda.
                 </p>
             ) : (
                 <p className="mb-3 leading-5">
