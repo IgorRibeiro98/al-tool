@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ..domain.chaves import colunas_na_b
 from ..engine.uniao import TITULO_ORIGEM, TITULO_PERIODO, colunas_extras
 from ..metadata.store import MetadataStore
 from . import verificacao
@@ -219,7 +220,7 @@ def _chaves(
     monetarias_b = {c["nome"] for c in base_b["colunas"] if c["monetaria"]}
     out = []
     for kid, cols_a in chaves_a.items():
-        cols_b = chaves_b.get(kid) or cols_a
+        cols_b = colunas_na_b(cols_a, chaves_b.get(kid))
         if cols_a and cols_b:
             out.append({"id": kid, "a": cols_a, "b": cols_b, "valores": [
                 a in monetarias_a or b in monetarias_b for a, b in zip(cols_a, cols_b)]})

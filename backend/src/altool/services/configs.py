@@ -12,6 +12,7 @@ import json
 import math
 from typing import Any
 
+from ..domain.chaves import colunas_na_b
 from ..metadata.store import MetadataStore
 from .keys import KeysService, exigir_chave, exigir_par
 from .nomes_de_coluna import limpar, manter, outros_nomes
@@ -105,21 +106,31 @@ class ConfigsService:
             d["inverter_sinal_fiscal"] = bool(d["inverter_sinal_fiscal"])
             d["keys"], _ = self._expanded_keys(config_id, como_antes=como_antes)
             d["outrosNomes"] = outros_nomes(
-                self._store, ("conciliacao", config_id), self._usadas_na_conciliacao(config_id))
+                self._store, ("conciliacao", config_id),
+                # As chaves lidas "como antes" têm outros nomes: aí se lê de novo.
+                self._usadas_na_conciliacao(config_id, None if como_antes else d))
             return d
 
-    def _usadas_na_conciliacao(self, config_id: int) -> dict[str, list[str]]:
+    def _usadas_na_conciliacao(
+        self, config_id: int, lida: dict[str, Any] | None = None
+    ) -> dict[str, list[str]]:
         """As colunas que são da própria regra: as de valor e as de chave sem chave cadastrada.
 
-        As outras são das chaves, e os nomes delas ficam com elas.
+        As outras são das chaves, e os nomes delas ficam com elas. `lida`: a regra já com
+        `chaves_contabil`, `chaves_fiscal` e `keys`, para não as ler de novo.
         """
+        if lida is None:
+            a, b = self.chaves_atuais(config_id)
+            keys = self._expanded_keys(config_id)[0]
+        else:
+            a, b, keys = lida["chaves_contabil"], lida["chaves_fiscal"], lida["keys"]
         row = self._store.query_one(
             "SELECT coluna_conciliacao_contabil a, coluna_conciliacao_fiscal b "
             "FROM configs_conciliacao WHERE id=?", (config_id,))
         usadas = {"a": [row["a"]], "b": [row["b"]]}  # type: ignore[index]
-        chaves = dict(zip(("a", "b"), self.chaves_atuais(config_id)))
-        cadastradas = {k["key_identifier"]: k["keys_pair"] or k
-                       for k in self._expanded_keys(config_id)[0]}
+        em_b = {kid: colunas_na_b(a.get(kid, []), b.get(kid)) for kid in {**a, **b}}
+        chaves = {"a": a, "b": em_b}
+        cadastradas = {k["key_identifier"]: k["keys_pair"] or k for k in keys}
         for lado, campo in (("a", "contabil_key"), ("b", "fiscal_key")):
             for kid, colunas in chaves[lado].items():
                 if not (cadastradas.get(kid, {}).get(campo) or {}).get("columns"):

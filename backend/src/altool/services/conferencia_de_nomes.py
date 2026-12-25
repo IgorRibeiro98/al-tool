@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from ..domain.chaves import colunas_na_b
 from ..engine.data_store import DuckDBStore
 from ..metadata.store import MetadataStore
 from . import colunas_valor, fotografia
@@ -92,7 +93,7 @@ class Conferencia:
         cadastradas = {k["key_identifier"]: (k["keys_pair"] or k).get(chave)
                        for k in regra["keys"]}
         for kid, de_a in regra["chaves_contabil"].items():
-            de_b = regra["chaves_fiscal"].get(kid) or de_a
+            de_b = colunas_na_b(de_a, regra["chaves_fiscal"].get(kid))
             if not (de_a and de_b):  # como em `fotografia`, essa chave não entra
                 continue
             cadastrada = cadastradas.get(kid)

@@ -218,3 +218,22 @@ def test_colunas_da_planilha_sem_as_do_app(c: Cenario) -> None:
 def test_origens_possiveis() -> None:
     assert origens_possiveis("inverter_a_valor_2") == {
         "inverter_a_valor_2", "inverter_a_valor", "a_valor_2", "a_valor", "valor_2", "valor"}
+
+
+def test_chave_so_no_lado_a_o_nome_da_fiscal_e_da_regra_e_fica(c: Cenario) -> None:
+    keys = KeysService(c.store)
+    a, b = (int(keys.create_key(nome="Nota", base_tipo=tipo, base_subtipo="x", columns=cols)["id"])
+            for tipo, cols in (("CONTABIL", ["numeronf"]), ("FISCAL", [])))
+    corpo = {"nome": "antiga", "coluna_conciliacao_contabil": "valor",
+             "coluna_conciliacao_fiscal": "vl",
+             "keys": [{"contabil_key_id": a, "fiscal_key_id": b}]}
+    regra = int(c.configs.create_conciliacao_from_body(corpo)["id"])
+    with c.store.tx() as tx:
+        lembrar(tx, [("conciliacao", regra)], "b", "numeronf", titulos=("Nota",), titulo="Nota",
+                nome="nota", dinheiro=False, visto_em="Livro, 02/2030")
+
+    salva = c.configs.update_conciliacao(regra, corpo)
+
+    assert _contar(c)["nomes_de_coluna"] == 1
+    assert [(n["lado"], n["coluna"], n["titulo"]) for n in salva["outrosNomes"]] == [
+        ("b", "numeronf", "Nota")]
