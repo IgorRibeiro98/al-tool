@@ -246,6 +246,25 @@ it("o que deixou de valer enquanto a pessoa estava fora também é dito", () => 
     expect(fora(undefined, { url: new URLSearchParams("a=77") })).toEqual([]);
 });
 
+it("a que ficou de fora sem estar na tela não é dita: ali estava a que servia", () => {
+    const p = { regras: regras({ conciliacao: [regra(11, "Razão x Saídas")] }), url: new URLSearchParams("a=1&b=4") };
+    const { decisoes } = guardada();
+    const daUltima = { ...decisoes, conciliacao: { marcada: true, id: 10 }, mapeamento: { marcada: true, id: 40 } };
+    const aviso = ["A regra de conciliação foi excluída e ficou de fora. Entrou Razão x Saídas, a única ativa."];
+    expect(fora(undefined, { ...p, guardada: guardada({ decisoes: daUltima, tocadas: [], trocadas: ["conciliacao"] }) })).toEqual([]);
+    // Era ela que estava na tela.
+    expect(fora(undefined, { ...p, guardada: guardada({ decisoes: daUltima, tocadas: [], trocadas: [] }) })).toEqual(aviso);
+    expect(fora(undefined, { ...p, guardada: guardada({ decisoes: daUltima, tocadas: ["conciliacao"] }) })).toEqual(aviso);
+});
+
+it("só está por vir a regra que a resposta pode trocar", () => {
+    const servem = { conciliacao: [11] };
+    expect(seguir({ servem }).porVir).toEqual(["conciliacao"]);
+    expect(seguir({ servem, tocadas: ["conciliacao"] }).porVir).toEqual([]);
+    expect(seguir({ servem, enviadas: { conciliacao: 10 } }).porVir).toEqual([]);
+    expect(seguir({ servem, enviadas: { conciliacao: 99 } }).porVir).toEqual(["conciliacao"]);
+});
+
 it("se a repetida foi excluída no meio do caminho, valem as bases guardadas", () => {
     const some = { id: 77, nome: "Razão antigo", periodo: "09/2025", periodoChave: "2025-09" };
     const p = { guardada: guardada({ bases: { a: [de(1), some], b: [de(4)] } }) };

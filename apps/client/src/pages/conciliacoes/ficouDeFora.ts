@@ -49,10 +49,12 @@ function basesDeFora(partida: Partida, lado: Lado): Aviso[] {
 
 /** O que já estava escolhido e não vale mais: uma frase por lado ou por tipo de regra, para sobrar tela. */
 export function ficouDeFora(partida: Partida): Aviso[] {
-    const { regras } = partida;
+    const { regras, guardada } = partida;
     const antes = decididas(partida);
     const escolha = escolhaInicial(partida);
     const regraDeFora = (tipo: TipoDeRegra): Aviso[] => {
+        // Quem não a viu na tela não tem por que saber dela.
+        if (guardada?.trocadas?.some((etapa) => etapa === tipo)) return [];
         const decidida = antes[tipo];
         if (!decidida?.marcada || !decidida.id || ativas(regras, tipo).some((r) => r.id === decidida.id)) return [];
         const inativa = (regras[tipo] as Regra[]).find((r) => r.id === decidida.id);

@@ -5,6 +5,7 @@ import { RazoneteCabecalho } from "@/components/razonete/Razonete";
 import { basesQueryKey } from "@/hooks/useBases";
 import { mensagemDoErro } from "@/hooks/useNotas";
 import { LADOS, lendo, linhasDaBase, type Lado } from "@/lib/bases";
+import { ETAPAS } from "@/lib/etapas";
 import { naoCriou, novoIdentificador } from "@/lib/envio";
 import { createConciliacao, type FaltaDeColuna, type PedidoDeConciliacao } from "@/services/conciliacaoService";
 import type { NomeConfirmado, QueServem } from "@/services/nomesService";
@@ -104,7 +105,7 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
     const escolha = vigente(seguida.escolha, regras);
     const { etapas } = escolha;
     /** A regra de uma etapa marcada ainda pode ser trocada pela resposta. */
-    const regraPorVir = !gravandoNomes && resposta.esperando && seguem.some((etapa) => etapas.includes(etapa) && !enviadas[etapa]);
+    const regraPorVir = !gravandoNomes && resposta.esperando && seguida.porVir.some((etapa) => etapas.includes(etapa));
     const sugerido = sugestaoDeNome(etapas, marcadas);
     const temRegra = PASSOS.some((p) => ativas(regras, p.id).length > 0);
     const problemas = problemasDe(escolha, marcadas, temRegra);
@@ -164,7 +165,8 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
     // do histórico. Em texto, para o efeito só agir quando algo muda de verdade.
     const mexeuNasBases = LADOS.some((lado) => escolhida[lado] !== inicial.escolha[lado]);
     const busca = mexeuNasBases ? comAsBases(inicial.busca, escolhida) : inicial.busca;
-    const guardada = JSON.stringify({ ...paraGuardar({ ...escolhida, nome: escrito ?? "" }, regras, marcadas), nomes: nomesEscolhidos, tocadas });
+    const trocadas = ETAPAS.map((e) => e.id).filter((etapa) => seguida.escolha[etapa] !== escolhida[etapa]);
+    const guardada = JSON.stringify({ ...paraGuardar({ ...escolhida, nome: escrito ?? "" }, regras, marcadas), nomes: nomesEscolhidos, tocadas, trocadas });
     useEffect(() => {
         navegar({ search: busca }, { replace: true, state: { nova: JSON.parse(guardada) } });
     }, [busca, guardada, navegar]);
@@ -201,6 +203,12 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
     /** O identificador de cada pedido já feito nesta tela, com o que ela mostrava. */
     const envios = useRef(new Map<string, string>());
 
+    /** As faltas de um pedido têm lugar na tela de agora, e não vão sair dela com a regra. */
+    const temLugar = useRef<(novas: Falta[]) => boolean>(() => true);
+    useEffect(() => {
+        temLugar.current = (novas) => !regraPorVir && dasRegras(novas, escolha).length > 0;
+    });
+
     const conciliar = (e: FormEvent) => {
         e.preventDefault();
         // Com uma troca a caminho, a conciliação poderia sair com a coluna de antes.
@@ -229,8 +237,10 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
                 onError: (erro) => {
                     enviando.current = false;
                     const ausentes = (erro as { response?: { data?: { faltas?: FaltaDeColuna[] } } }).response?.data?.faltas;
-                    if (ausentes?.length) {
-                        setFaltas(comAsRegras(ausentes, escolha));
+                    const novas = comAsRegras(ausentes ?? [], escolha);
+                    // Com o pedido a caminho, as bases e a regra podem ter mudado: aí, quem diz o motivo é o rodapé.
+                    if (ausentes?.length && temLugar.current(novas)) {
+                        setFaltas(novas);
                         // Se a base tem painel, é ele que aparece no lugar da falta.
                         setCobradas(ausentes.map((f) => f.baseId));
                         setRecusados((n) => n + 1);

@@ -46,7 +46,7 @@ export function useQueServem({ marcadas, regras, ativa, temBases }: ParaSaberQue
     ];
     const cache = useQueryClient();
     const chave = [QUE_SERVEM, temBases && JSON.stringify(assunto)];
-    const { data, isPending, isPlaceholderData, isSuccess } = useQuery<QueServem | null>({
+    const { data, isPending, isPlaceholderData } = useQuery<QueServem | null>({
         queryKey: chave,
         queryFn: async () => {
             if (!temBases) return NENHUMA;
@@ -69,8 +69,8 @@ export function useQueServem({ marcadas, regras, ativa, temBases }: ParaSaberQue
     });
     return {
         servem: (ativa && data) || undefined,
-        /** `servem` é destas bases, e não das de antes. */
-        destas: ativa && isSuccess && !isPlaceholderData,
+        /** `servem` é destas bases, e não das de antes. Continua sendo se perguntar de novo falha. */
+        destas: ativa && !!data && !isPlaceholderData,
         esperando: ativa && temBases && (isPending || isPlaceholderData),
     };
 }

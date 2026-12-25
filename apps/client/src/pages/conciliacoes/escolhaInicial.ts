@@ -127,13 +127,18 @@ type ParaSeguir = AsBases & {
 
 /**
  * A regra que serve para as bases marcadas: a da última conciliação ou, se ela não serve, a usada por último das que
- * servem. A única ativa vale sempre. Não mexe na que a pessoa escolheu.
+ * servem. A única ativa vale sempre. Não mexe na que a pessoa escolheu. `porVir`: as etapas em que outra resposta pode
+ * trocar a regra.
  */
-export function seguirAsBases(escolha: Escolha, { ultima, servem, enviadas, ...de }: ParaSeguir): { escolha: Escolha; porServir: EtapaConciliacao[] } {
+export function seguirAsBases(
+    escolha: Escolha,
+    { ultima, servem, enviadas, ...de }: ParaSeguir,
+): { escolha: Escolha; porServir: EtapaConciliacao[]; porVir: EtapaConciliacao[] } {
     const costume = ultima ? decisoesDaRodada(ultima) : {};
     const seguem = queSeguem(escolha, de);
     const nova = { ...escolha };
     const porServir: EtapaConciliacao[] = [];
+    const porVir: EtapaConciliacao[] = [];
     for (const { id: etapa } of ETAPAS) {
         if (de.tocadas.includes(etapa)) continue;
         const opcoes = ativas(de.regras, etapa).map((r) => r.id);
@@ -143,8 +148,9 @@ export function seguirAsBases(escolha: Escolha, { ultima, servem, enviadas, ...d
         const enviada = opcoes.find((id) => id === enviadas?.[etapa]);
         nova[etapa] = enviada ?? melhor ?? (opcoes.length === 1 ? opcoes[0] : escolha[etapa]);
         if (melhor && !daUltima && nova[etapa] === melhor) porServir.push(etapa);
+        if (seguem.includes(etapa) && !enviada) porVir.push(etapa);
     }
-    return { escolha: nova, porServir };
+    return { escolha: nova, porServir, porVir };
 }
 
 /** Com o que a tela abre: o que já estava decidido ou, sem isso, o costume da última conciliação. */

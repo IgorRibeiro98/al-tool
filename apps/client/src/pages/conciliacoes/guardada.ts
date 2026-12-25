@@ -20,6 +20,8 @@ export type Guardada = {
     nomes?: NomesEscolhidos;
     /** As etapas cuja regra não segue mais as bases. Sem isto (entrada de antes de elas seguirem), nenhuma segue. */
     tocadas?: EtapaConciliacao[];
+    /** As etapas em que a tela mostrava outra regra, e não a de `decisoes`, porque segue as bases. */
+    trocadas?: EtapaConciliacao[];
 };
 
 export function paraGuardar(escolha: Escolha, regras: Regras, marcadas: Record<Lado, Base[]>): Guardada {
