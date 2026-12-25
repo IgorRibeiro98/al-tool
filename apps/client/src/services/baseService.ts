@@ -59,6 +59,11 @@ export function reuseMonetaryFlags(baseId: number, body: { targetBaseIds?: numbe
     return api.post(`/bases/${baseId}/reuse-monetary`, body);
 }
 
+/** A base de que sugerir copiar o formato. Nula se não há, ou se esta já tem referência. `periodo`: como foi digitado. */
+export function getBaseParecida(id: number) {
+    return api.get<{ data: Pick<Base, 'id' | 'nome' | 'periodo'> | null }>(`/bases/${id}/parecida`);
+}
+
 /** O nome, o período ou a base de referência. */
 export function patchBase(id: number, corpo: Partial<Pick<Base, 'nome' | 'periodo' | 'reference_base_id'>>) {
     return api.patch(`/bases/${id}`, corpo);

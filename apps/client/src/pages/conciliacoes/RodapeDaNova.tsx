@@ -12,8 +12,8 @@ type RodapeDaNovaProps = {
     /** Quando não é coluna que falta. */
     recusa: Recusa | null;
     enviando: boolean;
-    /** Conciliar espera, e o rodapé diz por quê. */
-    gravandoNomes: boolean;
+    /** O que ainda se grava. Conciliar espera, e o rodapé diz por quê. */
+    gravando: string | null;
 };
 
 const comeco = ({ incerto, dosNomes }: Recusa) => {
@@ -21,7 +21,7 @@ const comeco = ({ incerto, dosNomes }: Recusa) => {
     return incerto ? "Não dá para saber se a conciliação começou." : "A conciliação não começou.";
 };
 
-export function RodapeDaNova({ frase, recusa, enviando, gravandoNomes }: RodapeDaNovaProps) {
+export function RodapeDaNova({ frase, recusa, enviando, gravando }: RodapeDaNovaProps) {
     return (
         <>
             {recusa && (
@@ -43,7 +43,7 @@ export function RodapeDaNova({ frase, recusa, enviando, gravandoNomes }: RodapeD
             <RodapeAcoes
                 resumo={
                     <p role="status" className="text-pretty leading-5">
-                        {(gravandoNomes ? "Gravando os nomes…" : frase).split(/(\d[\d.]*\d|\d)/).map((parte, i) => (i % 2 ? <b key={i}>{parte}</b> : parte))}
+                        {(gravando ?? frase).split(/(\d[\d.]*\d|\d)/).map((parte, i) => (i % 2 ? <b key={i}>{parte}</b> : parte))}
                     </p>
                 }
             >
@@ -51,7 +51,7 @@ export function RodapeDaNova({ frase, recusa, enviando, gravandoNomes }: RodapeD
                     <Link to="/">Cancelar</Link>
                 </Button>
                 {/* Travado de verdade, ele perderia o foco no clique que o travou. */}
-                <Button type="submit" aria-disabled={enviando || gravandoNomes} className="h-9 px-3 aria-disabled:cursor-default aria-disabled:opacity-50">
+                <Button type="submit" aria-disabled={enviando || !!gravando} className="h-9 px-3 aria-disabled:cursor-default aria-disabled:opacity-50">
                     Conciliar
                 </Button>
             </RodapeAcoes>

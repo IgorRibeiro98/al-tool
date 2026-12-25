@@ -25,9 +25,15 @@ _ROTULO = "CASE WHEN titulo = '' THEN posicao ELSE titulo END"
 
 
 def colunas_da_planilha(store: MetadataStore, base_id: int) -> list[Coluna]:
-    """As da base que vieram do arquivo: as que o app criou não têm letra."""
+    """As da base que vieram do arquivo."""
+    return da_planilha(store.query_all(
+        "SELECT * FROM base_columns WHERE base_id=? ORDER BY col_index", (base_id,)))
+
+
+def da_planilha(linhas: Iterable[sqlite3.Row]) -> list[Coluna]:
+    """Das `linhas` de `base_columns` de uma base, as que não foi o app que criou."""
     return [Coluna(str(c["sqlite_name"]), str(c["excel_name"] or "").strip())
-            for c in titulos_das_colunas.colunas(store, base_id) if c["letra"]]
+            for c in linhas if not titulos_das_colunas.criada_pelo_app(c)]
 
 
 def lembrar(

@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { RazoneteCabecalho } from "@/components/razonete/Razonete";
@@ -9,6 +9,7 @@ import { ETAPAS } from "@/lib/etapas";
 import { naoCriou, novoIdentificador } from "@/lib/envio";
 import { createConciliacao, type FaltaDeColuna, type PedidoDeConciliacao } from "@/services/conciliacaoService";
 import type { NomeConfirmado, QueServem } from "@/services/nomesService";
+import { COPIAS_DE_FORMATO } from "../bases/formato";
 import { AvisosDaNova } from "./AvisosDaNova";
 import { basesDoLado, podeUsar } from "./basesDaNova";
 import {
@@ -141,6 +142,7 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
 
     // Como `enviando`, logo abaixo: não espera a próxima renderização.
     const enviandoNomes = useRef(false);
+    const copiandoFormato = useIsMutating(COPIAS_DE_FORMATO) > 0;
 
     /** A regra que está na tela fica: a pessoa já fez algo com ela. */
     const fixar = (quais: EtapaConciliacao[]) => {
@@ -200,8 +202,8 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
     });
     // O estado só chega na próxima renderização, e o segundo clique de um duplo vem antes dela.
     const enviando = useRef(false);
-    /** O identificador de cada pedido já feito nesta tela, com o que ela mostrava. */
-    const envios = useRef(new Map<string, string>());
+    /** O identificador e as bases de cada pedido já feito nesta tela, com o que ela mostrava. */
+    const envios = useRef(new Map<string, { identificador: string; bases: number[] }>());
 
     /** As faltas de um pedido têm lugar na tela de agora, e não vão sair dela com a regra. */
     const temLugar = useRef<(novas: Falta[]) => boolean>(() => true);
@@ -211,8 +213,9 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
 
     const conciliar = (e: FormEvent) => {
         e.preventDefault();
-        // Com uma troca a caminho, a conciliação poderia sair com a coluna de antes.
-        if (enviando.current || enviandoNomes.current) return;
+        // Com uma troca a caminho, a conciliação poderia sair com a coluna de antes. Com uma cópia de formato, com
+        // ou sem as marcas de dinheiro, que mudam como as chaves comparam, e nada na tela diria qual das duas saiu.
+        if (enviando.current || enviandoNomes.current || cache.isMutating(COPIAS_DE_FORMATO) > 0) return;
         setRecusa(null);
         if (noRodape) setNomesRecusados(null);
         if (Object.keys(problemas).length > 0 || faltaConferir) {
@@ -228,8 +231,8 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
         setFaltas([]);
         const { mostrado, ...escolhido } = pedido;
         const texto = JSON.stringify([escolhido, oQueMudaOResultado(mostrado!)]);
-        const identificador = envios.current.get(texto) ?? novoIdentificador();
-        envios.current.set(texto, identificador);
+        const identificador = envios.current.get(texto)?.identificador ?? novoIdentificador();
+        envios.current.set(texto, { identificador, bases: [...pedido.basesContabeis, ...pedido.basesFiscais] });
         envio.mutate(
             { ...pedido, identificador },
             {
@@ -262,7 +265,8 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
     };
 
     const confirmarNomes = async (confirmadas: NomeConfirmado[], daLinha?: string) => {
-        if (enviandoNomes.current) return;
+        // A resposta de uma gravação feita junto da cópia do formato podia ser de antes das marcas.
+        if (enviandoNomes.current || cache.isMutating(COPIAS_DE_FORMATO) > 0) return;
         enviandoNomes.current = true;
         setCongeladas({ bases, regras, servem, destas });
         const gravadas = nomes?.bases.flatMap((b) => b.colunas.filter((c) => confirmadas.some((x) => x.baseId === b.baseId && x.coluna === c.coluna)));
@@ -285,6 +289,15 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
         setFaltas([]);
     };
 
+    /** O mesmo pedido com esta base, agora, dá outro resultado: repetir o de antes traria a conciliação feita sem as marcas. */
+    const formatoMudou = (baseId: number) => {
+        const comEla = [...envios.current].filter(([, { bases }]) => bases.includes(baseId));
+        if (comEla.length === 0) return;
+        comEla.forEach(([texto]) => envios.current.delete(texto));
+        setRecusa(null);
+    };
+    const enviada = envio.isPending || envio.isSuccess;
+
     const lado = (qual: Lado) => (
         <LadoDaNova
             lado={qual}
@@ -300,12 +313,13 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
             nomes={{
                 escolhidos: nomesEscolhidos,
                 cobradas,
-                esperando: deAntes,
+                esperando: deAntes || copiandoFormato,
                 recusados: noLugar ?? null,
                 aoEscolher: escolherNome,
                 aoConfirmar: confirmarNomes,
                 regras: etapas.flatMap((tipo) => (escolha[tipo] ? [{ tipo, id: escolha[tipo] }] : [])),
             }}
+            formato={{ travada: gravandoNomes || enviada, aoMudar: formatoMudou }}
         />
     );
 
@@ -337,8 +351,8 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
             <RodapeDaNova
                 frase={oQueVaiAcontecer(etapas, { a: linhas("a"), b: linhas("b") }, problemas)}
                 recusa={recusa ?? noRodape ?? null}
-                enviando={envio.isPending || envio.isSuccess}
-                gravandoNomes={gravandoNomes}
+                enviando={enviada}
+                gravando={gravandoNomes ? "Gravando os nomes…" : copiandoFormato ? "Copiando o formato…" : null}
             />
         </form>
     );
