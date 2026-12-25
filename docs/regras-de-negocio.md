@@ -155,6 +155,14 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
   - **Sem título:** só a do mesmo lugar na planilha (`col_5`), e se lá ela também não tem título.
   - As que o app cria (`ABS` e `Inverter`) não contam, de nenhum dos lados: vêm da coluna de valor
     (1.6.1).
+- **De que base copiar:** para uma base lida e sem referência (ou com a referência excluída), o app acha a
+  base cujo formato sugerir, e só copia se a pessoa pedir (`GET /api/bases/{id}/parecida`). Ela já foi
+  lida, é do mesmo lado e do mesmo subtipo, se a base tem um, e tem pelo menos 80% dos títulos do maior
+  dos dois layouts em comum, pela comparação acima; as colunas criadas pelo app não contam. Só entra a que
+  marcaria ao menos uma coluna que aqui está sem marca, pelas mesmas regras da cópia. Vale a de período
+  mais novo (o que não é mês e ano fica por último) e, no empate, a importada por último. Base sem título
+  nenhum não recebe sugestão. A que está sendo lida de novo, ou cuja releitura falhou, vale com os
+  dados que tinha.
 - **Ler de novo** refaz as marcas: valem as da referência e a da coluna de valor, e as feitas à mão
   se perdem. O mesmo vale sem referência, ou se ela foi excluída: aí só fica a da coluna de valor.
 - **Colunas lembradas** (2.8.1): ao começar cada rodada, o app marca como monetária, na base, a
@@ -1168,6 +1176,7 @@ Ver a seção 1.1.
 | 25/12/2026 | 1.5 | Exportação: a coluna de valor mantém o sinal original, e a `Inverter` é a que zera |
 | 25/12/2026 | 1.6 | Colunas que mudaram de nome: confirmação, memória na chave e na regra, e cópias criadas ao rodar (1.6.1, 1.7 e 2.8.1) |
 | 25/12/2026 | 1.7 | Quais regras servem para as bases marcadas (2.8.1) |
+| 25/12/2026 | 1.8 | A base de que sugerir copiar o formato (1.7) |
 
 ---
 

@@ -12,6 +12,7 @@ import math
 import os
 import sqlite3
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from math import ceil
 from pathlib import Path
 from typing import Any, Callable
@@ -20,6 +21,7 @@ import duckdb
 
 from ..engine.data_store import DuckDBStore
 from ..domain.avisos import ALERTA, INFO, Aviso, numero
+from ..domain.nomes_de_coluna import parecidos
 from ..domain.periodo import normalizar_periodo
 from ..domain.valores import ler_valor
 from ..engine.ingest import IngestSpec, ResultadoIngestao, ingest
@@ -28,6 +30,7 @@ from ..metadata.store import MetadataStore
 from . import colunas_valor, titulos, versoes
 from .avisos import AvisosService
 from .jobs import EM_ANDAMENTO, enqueue_ingest
+from .nomes_de_coluna import da_planilha
 
 _log = logging.getLogger(__name__)
 _DERIVED_SYNC_MAX = 10_000  # acima disso, derivação vira job assíncrono (igual à v1)
@@ -110,31 +113,42 @@ def numeros_das_celulas(
     return out
 
 
-def _por_titulo(tx: sqlite3.Connection, base_id: int) -> dict[tuple[str, str], list[sqlite3.Row]]:
+_PorTitulo = Mapping[tuple[str, str], list[sqlite3.Row]]
+
+
+def _agrupar(colunas: Iterable[sqlite3.Row]) -> _PorTitulo:
     """As colunas da planilha, na ordem dela, pelo título. Sem título, cada uma fica sozinha."""
     grupos: dict[tuple[str, str], list[sqlite3.Row]] = defaultdict(list)
-    for c in tx.execute(
-        "SELECT id, excel_name, sqlite_name, is_monetary FROM base_columns "
-        "WHERE base_id=? AND derivada IS NULL ORDER BY col_index", (base_id,)):
-        titulo = str(c["excel_name"] or "").strip().casefold()
-        grupos[titulo, "" if titulo else c["sqlite_name"]].append(c)
+    for c in colunas:
+        if c["derivada"] is None:
+            titulo = str(c["excel_name"] or "").strip().casefold()
+            grupos[titulo, "" if titulo else c["sqlite_name"]].append(c)
     return grupos
 
 
+def _por_titulo(tx: sqlite3.Connection, base_id: int) -> _PorTitulo:
+    return _agrupar(tx.execute(
+        "SELECT * FROM base_columns WHERE base_id=? ORDER BY col_index", (base_id,)))
+
+
 def _dinheiro_pelo_titulo(tx: sqlite3.Connection, de: int, para: int) -> list[int]:
-    """As colunas de `para` que em `de` são dinheiro.
+    """As colunas de `para` que em `de` são dinheiro."""
+    return [c["id"] for c in _que_viram_dinheiro(_por_titulo(tx, de), _por_titulo(tx, para))]
+
+
+def _que_viram_dinheiro(la: _PorTitulo, daqui: _PorTitulo) -> list[sqlite3.Row]:
+    """As colunas `daqui` que em `la` são dinheiro, já marcadas aqui ou não.
 
     Título repetido as mesmas vezes: a primeira com a primeira. Em número diferente não dá para saber
     qual é qual, e só vale o que vale para todas de lá. Marca na coluna errada muda a conciliação.
     """
-    la = _por_titulo(tx, de)
-    ids: list[int] = []
-    for chave, aqui in _por_titulo(tx, para).items():
+    achadas: list[sqlite3.Row] = []
+    for chave, aqui in daqui.items():
         marcas = [bool(c["is_monetary"]) for c in la.get(chave, [])]
         if len(marcas) != len(aqui):
             marcas = [bool(marcas) and all(marcas)] * len(aqui)
-        ids += [c["id"] for c, dinheiro in zip(aqui, marcas) if dinheiro]
-    return ids
+        achadas += [c for c, dinheiro in zip(aqui, marcas) if dinheiro]
+    return achadas
 
 
 def _coluna_pelo_titulo(tx: sqlite3.Connection, de: int, para: int, coluna: str) -> str | None:
@@ -400,6 +414,42 @@ class BasesService:
                     versoes.mudou(con, tid)
                 details.append({"baseId": tid, "updated": updated})
         return {"success": True, "details": details}
+
+    def parecida(self, base_id: int) -> dict[str, Any] | None:
+        """A base de que sugerir copiar o formato: {id, nome, periodo}. None se não há, ou se a base
+        não existe, não foi lida ou já tem referência.
+
+        É a de período mais novo entre as do mesmo lado e subtipo, de layout parecido, cuja cópia
+        marcaria aqui alguma coluna. Não grava nada nem abre o DuckDB.
+        """
+        with self._store.tx():  # uma versão só entre as consultas
+            base = self._store.query_one(
+                "SELECT * FROM bases WHERE id=? AND tabela_sqlite IS NOT NULL", (base_id,))
+            if base is None or self.existe(base["reference_base_id"]):
+                return None
+            servem = "tipo=? AND id<>? AND tabela_sqlite IS NOT NULL AND (?='' OR subtype=?)"
+            quais = (base["tipo"], base_id, base["subtype"] or "", base["subtype"])
+            outras = self._store.query_all(
+                f"SELECT id, nome, periodo FROM bases WHERE {servem}", quais)
+            # Numa consulta só: `base_columns` não tem índice, e cada uma a lê inteira.
+            linhas = self._store.query_all(
+                "SELECT * FROM base_columns WHERE base_id=? OR base_id IN "
+                f"(SELECT id FROM bases WHERE {servem}) ORDER BY col_index", (base_id, *quais))
+        colunas: dict[int, list[sqlite3.Row]] = defaultdict(list)
+        for c in linhas:
+            colunas[c["base_id"]].append(c)
+
+        layout = [c.titulo for c in da_planilha(colunas[base_id])]
+        if not any(layout):  # sem título nenhum, nada diz que as colunas são as mesmas
+            return None
+        aqui = _agrupar(colunas[base_id])
+        for outra in sorted(outras, reverse=True,
+                            key=lambda b: (normalizar_periodo(b["periodo"]) or "", b["id"])):
+            la = colunas[outra["id"]]
+            if (any(c["is_monetary"] == 0 for c in _que_viram_dinheiro(_agrupar(la), aqui))
+                    and parecidos([c.titulo for c in da_planilha(la)], layout)):
+                return dict(outra)
+        return None
 
     # ------------------------------------------------------------------ derived columns
     def create_derived(self, base_id: int, source_column: str, op: str) -> dict[str, Any]:
