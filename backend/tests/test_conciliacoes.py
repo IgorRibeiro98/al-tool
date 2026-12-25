@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import os
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -879,3 +880,32 @@ def test_zip_que_nao_se_deixa_ver_nao_quebra_o_download(c, monkeypatch) -> None:
 
     assert c.concil.download_info(jid) is None
     assert c.concil.exportar(jid)[0] == 202
+
+
+@pytest.mark.parametrize("quando", ["esperando a trava", "ao terminar"])
+def test_excluida_assim_que_saiu_da_fila_nao_deixa_nada(c, monkeypatch, quando) -> None:  # type: ignore[no-untyped-def]
+    config = c.store.query_one("SELECT id FROM configs_conciliacao")["id"]
+    jid = c.concil.create_job({"configConciliacaoId": config})["id"]
+    original = c.data.use
+    entradas = 0
+
+    @contextmanager
+    def use():  # type: ignore[no-untyped-def]
+        nonlocal entradas
+        entradas += 1
+        primeira = entradas == 1
+        if primeira and quando == "esperando a trava":
+            c.concil.delete(jid)
+        with original() as con:
+            yield con
+        if primeira and quando == "ao terminar":
+            c.concil.delete(jid)
+
+    monkeypatch.setattr(c.data, "use", use)
+    assert process_pending_once(c.store, "jobs_conciliacao", c.concil.process)
+
+    assert c.store.query_one("SELECT 1 FROM jobs_conciliacao") is None
+    assert c.store.query_all("SELECT * FROM avisos WHERE escopo='conciliacao'") == []
+    with original() as con:
+        tabelas = [t for (t,) in con.execute("SELECT table_name FROM information_schema.tables").fetchall()]
+    assert [t for t in tabelas if t.startswith("conciliacao_")] == []

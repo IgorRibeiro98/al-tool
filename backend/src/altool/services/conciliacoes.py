@@ -183,6 +183,8 @@ class ConciliacaoService:
         result_table = f"conciliacao_result_{job_id}"
         # A trava começa antes de ver quais são as tabelas: outra janela pode trocá-las ou apagá-las.
         with self._data.use() as con:
+            if not self.existe(job_id):  # excluída enquanto se esperava: ninguém apagaria o que se criasse
+                raise ValueError("A conciliação foi excluída.")
             bases = self._fotos.bases(job)
             previa = self._fotos.montar(job, bases)
             self._conferir_colunas(job, previa, bases)
@@ -224,13 +226,14 @@ class ConciliacaoService:
                 _log.warning("Conciliação %s: contagem não gravada (%s)",
                              job_id, type(erro).__name__)
                 resumo = None
-        self._avisos.registrar("conciliacao", job_id, [*feito.avisos, *avisos])
-        with self._store.tx() as con:
-            con.execute(
-                f"UPDATE {TABLE} SET pipeline_stage='done', pipeline_progress=100, "
-                "result_table_name=?, resumo=?, updated_at=datetime('now') WHERE id=?",
-                (result_table, resumo, job_id),
-            )
+            # Ainda com a trava: a exclusão, que espera por ela, apaga também os avisos.
+            self._avisos.registrar("conciliacao", job_id, [*feito.avisos, *avisos])
+            with self._store.tx() as tx:
+                tx.execute(
+                    f"UPDATE {TABLE} SET pipeline_stage='done', pipeline_progress=100, "
+                    "result_table_name=?, resumo=?, updated_at=datetime('now') WHERE id=?",
+                    (result_table, resumo, job_id),
+                )
 
     # ------------------------------------------------------------------ read
     def list_jobs(self, *, page: int = 1, page_size: int = 20, status: str | None = None) -> dict:
