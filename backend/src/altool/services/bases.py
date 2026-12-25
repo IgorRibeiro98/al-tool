@@ -22,7 +22,7 @@ import duckdb
 
 from ..engine.data_store import DuckDBStore
 from ..domain.avisos import ALERTA, INFO, Aviso, numero
-from ..domain.nomes_de_coluna import parecidos
+from ..domain.nomes_de_coluna import dobrar, parecidos
 from ..domain.periodo import normalizar_periodo
 from ..domain.valores import ler_valor
 from ..engine.ingest import IngestSpec, ResultadoIngestao, ingest
@@ -440,8 +440,9 @@ class BasesService:
         """A base de que sugerir copiar o formato: {id, nome, periodo}. None se não há, ou se a base
         não existe, não foi lida ou já tem referência.
 
-        É a de período mais novo entre as do mesmo lado e subtipo, de layout parecido, cuja cópia
-        marcaria aqui alguma coluna. Não grava nada nem abre o DuckDB.
+        Entre as do mesmo lado e subtipo, de layout parecido, cuja cópia marcaria aqui alguma coluna:
+        primeiro as de mesmo nome, que costumam ser do mesmo cliente, e nelas a de período mais novo.
+        Não grava nada nem abre o DuckDB.
         """
         with self._store.tx():  # uma versão só entre as consultas
             base = self._store.query_one(
@@ -463,8 +464,13 @@ class BasesService:
         aqui = _planilha(colunas[base_id])
         if not any(aqui.layout):  # sem título nenhum, nada diz que as colunas são as mesmas
             return None
-        for outra in sorted(outras, reverse=True,
-                            key=lambda b: (normalizar_periodo(b["periodo"]) or "", b["id"])):
+        nome = dobrar(base["nome"] or "")
+
+        def ordem(b: sqlite3.Row) -> tuple[bool, str, int]:
+            mesmo_nome = nome != "" and dobrar(b["nome"] or "") == nome
+            return mesmo_nome, normalizar_periodo(b["periodo"]) or "", b["id"]
+
+        for outra in sorted(outras, key=ordem, reverse=True):
             la = _planilha(colunas[outra["id"]])
             if (any(c["is_monetary"] == 0 for c in _que_viram_dinheiro(la, aqui))
                     and parecidos(la.layout, aqui.layout)):

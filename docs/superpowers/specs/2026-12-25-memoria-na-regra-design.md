@@ -279,8 +279,9 @@ redesign decidiu não escolher a referência sozinho, porque ela muda a coluna d
 
 - **Quando:** base lida e sem referência, e copiar o formato da parecida marcaria ao menos uma coluna que aqui está
   sem marca. Marcas que já existem, como a da coluna de valor, não escondem a sugestão.
-- **Parecida:** do mesmo lado e do mesmo subtipo, se houver, com layout parecido (seção 5). Vale a de período mais
-  novo; no empate, a importada por último.
+- **Parecida:** do mesmo lado e do mesmo subtipo, se houver, com layout parecido (seção 5). As de mesmo nome
+  vêm primeiro (sem contar acento, maiúscula, espaço nem pontuação; vazio não é igual a nenhum), porque dois
+  clientes podem ter o mesmo layout. Depois, vale a de período mais novo; no empate, a importada por último.
 - **Onde:** na tela da base e embaixo dela em Nova conciliação: "Tem as mesmas colunas de Livro de Entradas,
   01/2030. **Usar o formato dela**".
 - **O que faz:** o mesmo que "Usar formato de outra base" faz hoje: guarda a referência e copia as marcas de

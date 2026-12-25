@@ -103,6 +103,44 @@ def test_a_marca_da_coluna_de_valor_nao_esconde_as_outras(c: Cenario) -> None:
     assert _sugerida(c, fev) is None
 
 
+# ------------------------------------------------------------------ a de mesmo nome
+def test_com_dois_clientes_de_mesmo_layout_cada_um_recebe_a_sua(c: Cenario) -> None:
+    jan_a = _base(c, "01/2030", nome="Livro A", dinheiro=["valor", "icms"])
+    jan_b = _base(c, "01/2030", nome="Livro B", dinheiro=["valor"])
+    fev_a, fev_b = (_base(c, "02/2030", nome=f"Livro {x}") for x in "AB")
+    assert (_sugerida(c, fev_a), _sugerida(c, fev_b)) == (jan_a, jan_b)
+    # A de fevereiro que copiou passa a ser a mais nova com marca, mas é de outro cliente.
+    c.bases.patch_base(fev_a, {"reference_base_id": jan_a})
+    assert _copiadas(c, jan_a, fev_a) == 2
+    assert _sugerida(c, fev_b) == jan_b
+
+
+def test_a_de_mesmo_nome_vale_mais_que_a_de_periodo_mais_novo(c: Cenario) -> None:
+    _base(c, "11/2029", nome="Livro A", dinheiro=["valor"])
+    dez = _base(c, "12/2029", nome="Livro A", dinheiro=["valor"])
+    _base(c, "01/2030", nome="Livro B", dinheiro=["valor"])
+    assert _sugerida(c, _base(c, "02/2030", nome="Livro A")) == dez
+
+
+@pytest.mark.parametrize("la, aqui, mesmo", [
+    ("Serviços Tomados", " SERVICOS  tomados", True), ("Livro-A", "livro a", True),
+    ("Livro A 01/2030", "Livro A 02/2030", False),
+    (None, None, False), ("", "", False), (None, "", False), ("--", "...", False),
+])
+def test_o_nome_se_compara_sem_acento_maiuscula_espaco_nem_pontuacao(
+    c: Cenario, la: str | None, aqui: str | None, mesmo: bool
+) -> None:
+    dez = _base(c, "12/2029", nome=la, dinheiro=["valor"])
+    jan = _base(c, "01/2030", nome="Outra", dinheiro=["valor"])
+    assert _sugerida(c, _base(c, "02/2030", nome=aqui)) == (dez if mesmo else jan)
+
+
+def test_a_de_mesmo_nome_que_nao_marcaria_nada_nao_esconde_a_outra(c: Cenario) -> None:
+    outra = _base(c, "12/2029", nome="Livro B", dinheiro=["valor"])
+    _base(c, "01/2030", nome="Livro A")
+    assert _sugerida(c, _base(c, "02/2030", nome="Livro A")) == outra
+
+
 # ------------------------------------------------------------------ quando não há
 @pytest.mark.parametrize("outra", [
     {"tipo": "CONTABIL"}, {"subtype": "y"}, {"subtype": None},

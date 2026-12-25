@@ -165,9 +165,11 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
   lida, é do mesmo lado e do mesmo subtipo, se a base tem um, e tem pelo menos 80% dos títulos do maior
   dos dois layouts em comum, pela comparação acima; nessa conta do layout, as colunas criadas pelo app não
   entram, mas a marca de uma cópia de botão (`abs_x`) ainda pode ser copiada para a de mesmo nome. Só entra a que
-  marcaria ao menos uma coluna que aqui está sem marca, pelas mesmas regras da cópia. Vale a de período
-  mais novo (o que não é mês e ano fica por último) e, no empate, a importada por último. Base sem título
-  nenhum não recebe sugestão. A que está sendo lida de novo, ou cuja releitura falhou, vale com os
+  marcaria ao menos uma coluna que aqui está sem marca, pelas mesmas regras da cópia. Entre elas,
+  as de mesmo nome vêm primeiro, porque clientes diferentes podem ter o mesmo layout: o nome se compara sem
+  acento, maiúscula, espaço nem pontuação, e um nome vazio não é igual a nenhum. Depois, vale a de período
+  mais novo (o que não é mês e ano fica por último) e, no empate, a importada por último. Sem uma de mesmo
+  nome que marcaria algo, vale a de outro nome. Base sem título nenhum não recebe sugestão. A que está sendo lida de novo, ou cuja releitura falhou, vale com os
   dados que tinha.
 - **Ler de novo** refaz as marcas: valem as da referência e a da coluna de valor, e as feitas à mão
   se perdem. O mesmo vale sem referência, ou se ela foi excluída: aí só fica a da coluna de valor.
@@ -1182,7 +1184,7 @@ Ver a seção 1.1.
 | 25/12/2026 | 1.5 | Exportação: a coluna de valor mantém o sinal original, e a `Inverter` é a que zera |
 | 25/12/2026 | 1.6 | Colunas que mudaram de nome: confirmação, memória na chave e na regra, e cópias criadas ao rodar (1.6.1, 1.7 e 2.8.1) |
 | 25/12/2026 | 1.7 | Quais regras servem para as bases marcadas (2.8.1) |
-| 25/12/2026 | 1.8 | A base de que sugerir copiar o formato; a coluna sem título só recebe a marca entre planilhas de mesmos títulos (1.6.1 e 1.7) |
+| 25/12/2026 | 1.8 | A base de que sugerir copiar o formato, a de mesmo nome primeiro; a coluna sem título só recebe a marca entre planilhas de mesmos títulos (1.6.1 e 1.7) |
 
 ---
 
