@@ -312,6 +312,15 @@ _MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE atribuicao_runs ADD COLUMN identificador TEXT",
     # A planilha não a tem: é uma derivada, a de um botão da tela ou a que uma cópia trouxe.
     "ALTER TABLE base_columns ADD COLUMN do_app INTEGER NOT NULL DEFAULT 0",
+    # As que a versão anterior criou, a cada abertura: dá para voltar a ela. Só as que é certo. As da
+    # planilha são gravadas em sequência, numa transação só; a que foge da sequência entrou depois.
+    # O nome não prova: a planilha exportada pelo app, importada, tem uma coluna "abs_valor".
+    """
+    UPDATE base_columns SET do_app = 1 WHERE id IN (
+        SELECT c.id FROM base_columns c
+        JOIN base_columns primeira ON primeira.base_id = c.base_id AND primeira.col_index = 0
+        WHERE c.do_app = 0 AND c.id - c.col_index <> primeira.id)
+    """,
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_atribuicao_identificador "
     "ON atribuicao_runs (identificador)",
     "ALTER TABLE jobs_conciliacao ADD COLUMN identificador TEXT",  # como o de atribuicao_runs

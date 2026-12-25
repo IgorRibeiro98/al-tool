@@ -450,7 +450,8 @@ outro número de linhas. Todas são contadas a cada abertura, em segundo plano.
 - A busca olha o que a tela mostra, como ela escreve (`03/05/2024`, `1.034,00`) e como está guardado
   (`2024-05-03`, `1034`): as copiadas, inteiras ou em parte; as chaves; o nome da chave que casou; e, para
   um número inteiro, com ou sem ponto de milhar, a linha com exatamente esse número.
-- Copiadas de mesmo título na planilha dizem também a letra da coluna: "Valor, coluna C".
+- Copiadas de mesmo título na planilha dizem também a letra da coluna: "Valor, coluna C". A coluna
+  que o app criou não tem letra; a criada pela versão anterior, só quando é certo que não veio da planilha.
 - Sem nenhum par, a cópia que grava ainda cria na base as colunas que ela não tinha, vazias. A tela diz quais.
 
 ### 3.9 Colunas Reservadas

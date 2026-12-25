@@ -943,6 +943,28 @@ def test_coluna_que_o_app_criou_nao_tem_letra(c: Copias) -> None:
         ("nota", "A"), ("valor", "B"), ("abs_valor", None), ("cfop", None)]
 
 
+def test_coluna_criada_pela_versao_antiga_perde_a_letra_so_quando_e_certo(c: Copias) -> None:
+    """Ao ler, as colunas são gravadas em sequência: a que foge dela entrou depois, e é do app."""
+    planilha = [["Valor", "abs_valor"], ["-1", "1"]]
+    certa, duvida = c.base("CONTABIL", RAZAO), c.base("CONTABIL", RAZAO)
+    c.base("CONTABIL", planilha)
+    colunas_valor.criar_manual(c.store, c.data, certa, "valor", "ABS")
+    c.copiar("cfop", baseDestinoId=certa)
+    ultima = c.base("CONTABIL", planilha)  # exportada pelo app e importada: a planilha a tem
+    colunas_valor.criar_manual(c.store, c.data, ultima, "valor", "INVERTER")
+    with c.store.tx() as con:
+        con.execute("UPDATE base_columns SET do_app=0")
+    c.store.bootstrap()
+
+    def letras(base: int) -> list[str | None]:
+        return [x["letra"] for x in c.bases.get_columns(base)]
+
+    assert letras(certa) == ["A", "B", None, None]
+    assert letras(duvida) == ["A", "B"]
+    # Nada foi gravado entre a leitura e a cópia: não dá para saber, e fica como está.
+    assert letras(ultima) == ["A", "B", "C"]
+
+
 def test_copiadas_de_mesmo_titulo_dizem_a_coluna_da_planilha(c: Copias) -> None:
     c.fiscal = c.base("FISCAL", [["Nota", "Valor", "CFOP", "Valor"], ["1", "10", "1101", "11"]])
     run = c.copiar("valor", "valor_2", "cfop")
