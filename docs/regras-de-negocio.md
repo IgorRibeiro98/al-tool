@@ -111,6 +111,9 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
 
 - **Quem define:** a base de referência na importação, a tela da base, ou a primeira conciliação
   que usar a base. Vale o que vier primeiro, e a tela pode trocar depois.
+- **Pela referência:** é a coluna com o mesmo título da de lá, pela regra das monetárias (1.7), e não a de
+  mesmo nome interno: "Valor R$" e "Valor R%" dão o mesmo. Se o título não está na planilha, ou se repete
+  numa das duas, nenhuma é escolhida, e o aviso `COLUNA_VALOR_AUSENTE` pede para escolher.
 - As três colunas ficam monetárias.
 - Se a planilha já tem uma coluna com esse nome, a do app se chama `ABS (AL-Tool)`; a original não
   muda.

@@ -169,6 +169,33 @@ def test_referencia_com_coluna_que_nao_existe_avisa(c: Cenario) -> None:
     assert {a["codigo"] for a in c.avisos(fev, "base")} == {"LINHAS_LIDAS"}
 
 
+@pytest.mark.parametrize(("la", "aqui", "herdada"), [
+    # "Valor R$" e "Valor R%" dão o mesmo nome interno.
+    (["Nota", "Valor R$"], ["Nota", "Valor R%", "Valor R$"], "Valor R$"),
+    (["Nota", "Valor R$"], ["Nota", "Valor R%"], None),
+    (["Nota", "Valor"], ["Nota", "X", " VALOR "], " VALOR "),
+    (["Nota", "Valor"], ["Nota", "Valor", "Valor"], None),
+    (["Nota", "Valor", "Valor"], ["Nota", "Valor"], None),
+    (["Nota", "Valor", "Valor"], ["Nota", "Valor", "Valor"], None),
+    (["Nota", "", "Fim"], ["Outra", "", "Fim"], ""),
+    (["Nota", "", "Fim"], ["", "Nota", "Fim"], None),
+])
+def test_a_coluna_de_valor_da_referencia_vale_pelo_titulo(
+    c: Cenario, la: list[str], aqui: list[str], herdada: str | None
+) -> None:
+    jan = c.base("CONTABIL", [la, list(range(1, len(la) + 1))], ext="csv")
+    c.bases.definir_coluna_valor(jan, c.bases.get_columns(jan)[1]["sqlite_name"])
+    fev = c.base("CONTABIL", [aqui, list(range(1, len(aqui) + 1))], ext="csv", reference_base_id=jan)
+    escolhida = c.bases.get_base(fev)["coluna_valor"]
+    titulos = {x["sqlite_name"]: x["excel_name"] for x in c.bases.get_columns(fev)}
+    assert titulos.get(escolhida) == herdada
+    avisos = [a["mensagem"] for a in c.avisos(fev, "base") if a["codigo"] == "COLUNA_VALOR_AUSENTE"]
+    assert len(avisos) == (herdada is None)
+    if herdada is None:
+        assert "ABS" not in titulos.values()
+        assert la[1] in avisos[0]
+
+
 def _dinheiro(c: Cenario, base_id: int) -> dict[str, int]:
     """{nome interno: marca}, com as que o app criou."""
     return {x["sqlite_name"]: x["is_monetary"] for x in c.bases.get_columns(base_id)}

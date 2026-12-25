@@ -137,6 +137,16 @@ def _dinheiro_pelo_titulo(tx: sqlite3.Connection, de: int, para: int) -> list[in
     return ids
 
 
+def _coluna_pelo_titulo(tx: sqlite3.Connection, de: int, para: int, coluna: str) -> str | None:
+    """A de `para` com o título que `coluna` tem em `de`, pela regra do dinheiro. None se não há, ou se
+    ele se repete num dos lados: o nome interno serviria a outra ("Valor R$" e "Valor R%" dão o mesmo)."""
+    for chave, la in _por_titulo(tx, de).items():
+        if coluna in [c["sqlite_name"] for c in la]:
+            aqui = _por_titulo(tx, para).get(chave, [])
+            return str(aqui[0]["sqlite_name"]) if len(la) == len(aqui) == 1 else None
+    return None
+
+
 def _dinheiro_pelo_nome_interno(tx: sqlite3.Connection, de: int, para: int) -> list[int]:
     return [r["id"] for r in tx.execute(
         "SELECT id FROM base_columns WHERE base_id=? AND derivada IS NULL AND sqlite_name IN "
@@ -315,8 +325,10 @@ class BasesService:
         versoes.limpar(self._store, self._data, base_id)
         avisos = _avisos_da_leitura(lido)
         # Reimportação mantém a escolha; base nova herda a do modelo de referência.
-        avisos += self._herdar_coluna_valor(base_id, base["coluna_valor"] or (
-            colunas_valor.atual(self._store, int(referencia)) if referencia else None))
+        if base["coluna_valor"] or not referencia:
+            avisos += self._herdar_coluna_valor(base_id, base["coluna_valor"])
+        else:
+            avisos += self._herdar_da_referencia(base_id, int(referencia))
         self._avisos.registrar("base", base_id, avisos)
 
     # ------------------------------------------------------------------ patch
@@ -449,6 +461,23 @@ class BasesService:
                 f"A coluna de valor esperada ({coluna}) não existe nesta planilha. Escolha a "
                 "coluna de valor para criar ABS e Inverter.", 1)]
         colunas_valor.definir(self._store, self._data, base_id, coluna)
+        return []
+
+    def _herdar_da_referencia(self, base_id: int, referencia: int) -> list[Aviso]:
+        coluna = colunas_valor.atual(self._store, referencia)
+        if not coluna:
+            return []
+        with self._store.tx() as tx:
+            aqui = _coluna_pelo_titulo(tx, referencia, base_id, coluna)
+        if aqui is None:
+            titulo = next((str(c["excel_name"] or "").strip() for c in self.get_columns(referencia)
+                           if c["sqlite_name"] == coluna), "") or coluna
+            return [Aviso(
+                "COLUNA_VALOR_AUSENTE", ALERTA,
+                f'A coluna de valor da base de referência, "{titulo}", não existe nesta planilha, ou '
+                "aparece mais de uma vez numa das duas. Escolha a coluna de valor para criar ABS e "
+                "Inverter.", 1)]
+        colunas_valor.definir(self._store, self._data, base_id, aqui)
         return []
 
     def list_derived_jobs(self, base_id: int) -> list[dict[str, Any]]:
