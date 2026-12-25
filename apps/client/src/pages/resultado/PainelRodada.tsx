@@ -7,6 +7,7 @@ import { LADOS, type Lado } from "@/lib/bases";
 import { erroDaRodada } from "@/lib/conciliacaoStatus";
 import { ETAPAS } from "@/lib/etapas";
 import { data } from "@/lib/formato";
+import { emLista } from "@/lib/periodo";
 import { quantasDoGrupo, SITUACOES } from "@/lib/situacao";
 import { descreverBases } from "./bases";
 import { gruposContados, NOMES_DOS_LADOS } from "./filtros";
@@ -73,9 +74,19 @@ function fatosDe(job: JobConciliacao, notas: NotasContadas | null): Fato[] {
             nome: "Mapeamento",
             ditos: fez("conciliacao") && job.config_mapeamento_id ? [job.config_mapeamento_nome ?? "O mapeamento foi excluído"] : [],
         },
+        { nome: "Colunas com outro nome", ditos: comOutroNome(job) },
         { nome: "Grupos", ditos: notas ? contagem(notas, fez("conciliacao")) : [] },
         { nome: "Criada", ditos: [data(job.created_at)].filter(Boolean) },
     ];
+}
+
+/** "Período no lugar de Periodo, em Livro de Entradas, 02/2030". Uma coluna e a cópia ABS dela dizem o mesmo: uma vez basta. */
+function comOutroNome({ nomes = [], bases }: JobConciliacao): string[] {
+    const ditos = nomes.map(({ lado, titulo, tituloUsada }) => {
+        const onde = emLista(descreverBases(bases?.[lado] ?? []));
+        return `${tituloUsada} no lugar de ${titulo}${onde && `, em ${onde}`}`;
+    });
+    return [...new Set(ditos)];
 }
 
 /** "77 com contábil maior, 1.585 conciliadas", na ordem das situações; sem comparação, os grupos de cada base. */

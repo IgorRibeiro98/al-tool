@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { naoCriou } from "@/lib/envio";
 import { retry } from "@/hooks/useNotas";
@@ -8,6 +8,9 @@ import { oQueMudaOResultado } from "./pedido";
 import { recarregarSeAtrasada } from "./useNova";
 
 const CHAVE = "nomesDeColuna";
+
+/** Para quem muda os nomes guardados em outra tela: na volta, Nova conciliação pergunta de novo, sem mostrar a resposta de antes. */
+export const esquecerConferencias = (cache: QueryClient) => cache.removeQueries({ queryKey: [CHAVE], type: "inactive" });
 
 /** As colunas que mudaram de nome nas bases do pedido. `pedido`: nulo enquanto falta base ou regra. */
 export function useNomes(pedido: PedidoDeConciliacao | null) {
@@ -38,7 +41,7 @@ export function useNomes(pedido: PedidoDeConciliacao | null) {
             await cache.cancelQueries({ queryKey: [CHAVE] });
             cache.setQueryData<ConferenciaDeNomes>(chave, resposta.data);
             // As de outras bases e regras podem ter as mesmas colunas.
-            cache.removeQueries({ queryKey: [CHAVE], type: "inactive" });
+            esquecerConferencias(cache);
             // Quem saiu e voltou enquanto se gravava já pode estar perguntando por outra.
             void cache.invalidateQueries({ queryKey: [CHAVE], predicate: (q) => q.queryKey[1] !== texto });
         } catch (erro) {

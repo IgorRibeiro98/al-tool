@@ -55,6 +55,18 @@ const apagarLados = (par: Registro | undefined) => {
     servidor.listas["/keys"] = servidor.listas["/keys"].filter((k) => !ladosDe(par).includes(k.id) || usadas.includes(k.id));
 };
 
+/** Como o de verdade: o nome sai de todas as que o têm para a mesma coluna. */
+const esquecer = (id: number) => {
+    const daquela = (r: Registro) => (r.outrosNomes as OutroNome[] | undefined) ?? [];
+    const nome = Object.values(servidor.listas).flat().flatMap(daquela).find((n) => n.id === id);
+    if (!nome) throw recusa(404, "Esse nome já não existe.");
+    const outro = (n: OutroNome) => n.lado !== nome.lado || n.coluna !== nome.coluna || n.titulo !== nome.titulo;
+    for (const [caminho, regras] of Object.entries(servidor.listas)) {
+        servidor.listas[caminho] = regras.map((r) => (r.outrosNomes ? { ...r, outrosNomes: daquela(r).filter(outro) } : r));
+    }
+    return { data: "" };
+};
+
 export async function atender(pedido: Pedido): Promise<{ data: unknown }> {
     const { metodo, url, corpo } = pedido;
     servidor.pedidos.push(pedido);
@@ -63,6 +75,8 @@ export async function atender(pedido: Pedido): Promise<{ data: unknown }> {
     if (url === "/bases") return { data: { data: servidor.bases, total: servidor.bases.length } };
     const deColunas = /^\/bases\/(\d+)\/columns$/.exec(url);
     if (deColunas) return { data: { data: servidor.colunas[Number(deColunas[1])] ?? [] } };
+    const doNome = /^\/nomes-de-coluna\/(\d+)$/.exec(url);
+    if (doNome) return esquecer(Number(doNome[1]));
     const caminho = Object.keys(servidor.listas).find((c) => url === c || url.startsWith(`${c}/`));
     if (!caminho) return { data: { data: [], total: 0, totalPages: 0 } };
 

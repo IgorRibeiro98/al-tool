@@ -142,6 +142,42 @@ it("em uso: diz onde, com o caminho de cada uma, e não oferece excluir", async 
     semBotao("Excluir");
 });
 
+const outroNome = (id: number, l: "a" | "b", coluna: string, titulo: string): OutroNome => ({ id, lado: l, coluna, titulo, vistoEm: "Razão, 02/2030", tambemEm: ["Estorno por documento"] });
+const comOutrosNomes = () => {
+    mudarNoServidor("/keys", 500, { outrosNomes: [outroNome(1, "a", "valor", "Total"), outroNome(2, "a", "nota", "Nº da nota")] });
+    mudarNoServidor("/keys", 501, { outrosNomes: [outroNome(3, "b", "nota", "NF")] });
+};
+const TOTAL = "Também aceita Total, como em Razão, 02/2030. Vale também em Estorno por documento.";
+
+it("os outros nomes ficam sob a coluna de cada lado, e Remover leva o foco às colunas do lado", async () => {
+    comOutrosNomes();
+    const { usuario } = await abrir(EM_USO);
+    const [nota, valor] = within(screen.getByRole("list", { name: "Colunas, contábil" })).getAllByText(/^(Nota Fiscal|Valor)$/).map((e) => e.closest("li")!);
+    expect(within(valor).getByText(TOTAL)).toBeInTheDocument();
+    expect(within(nota).getByText(/^Também aceita Nº da nota,/)).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "Colunas, fiscal" })).getByText(/^Também aceita NF,/)).toBeInTheDocument();
+    await escrever(usuario, "Descrição", "Não salva");
+
+    await usuario.click(botao("Remover Total de Valor"));
+    await waitFor(() => expect(screen.queryByText(TOTAL)).not.toBeInTheDocument());
+    expect(botao("Mudar colunas, contábil")).toHaveFocus();
+    expect(screen.getAllByText(/^Também aceita/)).toHaveLength(2);
+    expect(texto("Descrição")).toHaveValue("Não salva");
+    expect(situacao()).toBe("Mudanças não salvas");
+});
+
+it("com a lista aberta, os outros nomes ficam sob a linha da coluna, e as marcadas e não salvas continuam", async () => {
+    comOutrosNomes();
+    const { usuario } = await abrir(EM_USO);
+    await mudarColunas(usuario, "contábil");
+    await marcar(usuario, "contábil", "Documento");
+    expect(screen.getAllByText(/^Também aceita/)).toHaveLength(3);
+    await usuario.click(botao("Remover Total de Valor"));
+    await waitFor(() => expect(screen.queryByText(TOTAL)).not.toBeInTheDocument());
+    expect(painel("contábil")).toHaveFocus();
+    expect(escolhidas("contábil")).toEqual(["Nota Fiscal", "Valor", "Documento"]);
+});
+
 // ---------------------------------------------------------------- criar
 
 const preencherNova = async (usuario: Usuario) => {

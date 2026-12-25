@@ -49,6 +49,7 @@ const Estorno: FormularioRegra = (props) => {
                             nome="Documento estornado"
                             lado={contabil}
                             valor={campos.coluna_a}
+                            outrosNomes={form.gravada?.outrosNomes}
                             aoEscolher={(coluna_a) => mudar({ coluna_a })}
                         />
                     }
@@ -61,6 +62,7 @@ const Estorno: FormularioRegra = (props) => {
                             nome="Número do documento"
                             lado={contabil}
                             valor={campos.coluna_b}
+                            outrosNomes={form.gravada?.outrosNomes}
                             aoEscolher={(coluna_b) => mudar({ coluna_b })}
                         />
                     }
@@ -74,6 +76,7 @@ const Estorno: FormularioRegra = (props) => {
                             nome="Valor"
                             lado={contabil}
                             valor={campos.coluna_soma}
+                            outrosNomes={form.gravada?.outrosNomes}
                             aoEscolher={(coluna_soma) => mudar({ coluna_soma })}
                         />
                     }

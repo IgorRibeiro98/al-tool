@@ -10,7 +10,16 @@ import type { Gravada } from "./tipos";
  */
 
 /** As colunas de um lado, como o app as guarda. */
-export type ChaveDoLado = { id: number; nome?: string | null; descricao?: string | null; base_tipo?: string | null; base_subtipo?: string | null; columns: string[]; created_at?: string | null };
+export type ChaveDoLado = {
+    id: number;
+    nome?: string | null;
+    descricao?: string | null;
+    base_tipo?: string | null;
+    base_subtipo?: string | null;
+    columns: string[];
+    outrosNomes?: OutroNome[];
+    created_at?: string | null;
+};
 
 /** Quem usa um par. */
 export type Uso = { tipo: "conciliacao" | "atribuicao"; id: number; nome: string };

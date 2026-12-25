@@ -1,7 +1,14 @@
+import type { Lado } from "@/lib/bases";
 import { inteiro } from "@/lib/formato";
 import { emLista } from "@/lib/periodo";
 import type { Uso } from "./chavesCadastradas";
 import { comGenero, esteTipo, type Tipo } from "./tipos";
+
+export const nomesDaColuna = (nomes: OutroNome[] | undefined, lado: Lado, coluna: string) => (nomes ?? []).filter((n) => n.lado === lado && n.coluna === coluna);
+
+/** Diz todas em que ele também está: Remover o tira delas. */
+export const tambemAceita = ({ titulo, vistoEm, tambemEm }: OutroNome) =>
+    `Também aceita ${titulo || "uma coluna sem título"}${vistoEm ? `, como em ${vistoEm}` : ""}.${tambemEm.length > 0 ? ` Vale também em ${emLista(tambemEm)}.` : ""}`;
 
 const contar = (n: number, um: string, varios: string) => `${inteiro(n)} ${n === 1 ? um : varios}`;
 

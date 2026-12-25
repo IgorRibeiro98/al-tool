@@ -75,6 +75,7 @@ const CONCILIACAO: Definicao<RegraDeConciliacao, CamposDaConciliacao> = {
 const Conciliacao: FormularioRegra = (props) => {
     const formulario = useFormulario(CONCILIACAO, props);
     const { campos, regra } = formulario;
+    const outrosNomes = formulario.gravada?.outrosNomes;
     const [dito, setDito] = useState("");
     // O que se anunciou vale até a próxima ação.
     const mudar: typeof formulario.mudar = (novos) => {
@@ -172,6 +173,8 @@ const Conciliacao: FormularioRegra = (props) => {
                         chegando={pares.isPending}
                         refCampo={form.refDe(campoDaChave(chave.linha))}
                         ditos={form.ditos(campoDaChave(chave.linha), problemas)}
+                        outrosNomes={outrosNomes}
+                        focarCampo={() => form.focar(campoDaChave(chave.linha))}
                         aoEscolher={(par) => escolher(chave.linha, par)}
                         acoes={
                             chaves.length > 1 && (
@@ -213,6 +216,7 @@ const Conciliacao: FormularioRegra = (props) => {
                             nome="Valor comparado"
                             lado={contabil}
                             valor={campos.coluna_conciliacao_contabil}
+                            outrosNomes={outrosNomes}
                             aoEscolher={(coluna_conciliacao_contabil) => mudar({ coluna_conciliacao_contabil })}
                         />
                     }
@@ -222,6 +226,7 @@ const Conciliacao: FormularioRegra = (props) => {
                             nome="Valor comparado"
                             lado={fiscal}
                             valor={campos.coluna_conciliacao_fiscal}
+                            outrosNomes={outrosNomes}
                             aoEscolher={(coluna_conciliacao_fiscal) => mudar({ coluna_conciliacao_fiscal })}
                             recado={
                                 jaInvertida &&

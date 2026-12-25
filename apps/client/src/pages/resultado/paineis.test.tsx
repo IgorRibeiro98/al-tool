@@ -748,6 +748,42 @@ it("regra excluída depois da rodada não some calada", async () => {
     expect(ditos.Mapeamento).toEqual(["O mapeamento foi excluído"]);
 });
 
+type Troca = NonNullable<JobConciliacao["nomes"]>[number];
+const PERIODO: Troca = { lado: "b", coluna: "periodo", titulo: "Periodo", usada: "per_odo", tituloUsada: "Período" };
+const nomesNosDetalhes = async (campos: Partial<JobConciliacao>) => {
+    servidor.job = conciliacao({ bases: { a: [{ id: 1, nome: "Razão 223", periodo: "02/2030" }], b: [{ id: 3, nome: "Livro de Entradas", periodo: "02/2030" }] }, ...campos });
+    const { usuario } = abrir();
+    return fatos(await abrirDetalhes(usuario)).find(([nome]) => nome === "Colunas com outro nome");
+};
+
+it("diz que coluna foi usada no lugar de qual, com as bases do lado, e a cópia ABS não repete a linha", async () => {
+    const valor: Troca = { lado: "a", coluna: "valor", titulo: "Valor", usada: "total", tituloUsada: "Total" };
+    const nomes = [PERIODO, valor, { ...valor, coluna: "abs_valor", usada: "abs_total" }];
+    expect(await nomesNosDetalhes({ nomes })).toEqual([
+        "Colunas com outro nome",
+        "Período no lugar de Periodo, em Livro de Entradas, 02/2030",
+        "Total no lugar de Valor, em Razão 223, 02/2030",
+    ]);
+});
+
+it("com mais de uma base no lado, a troca diz todas", async () => {
+    const b = [
+        { id: 3, nome: "Livro de Entradas", periodo: "02/2030" },
+        { id: 4, nome: "Livro de Saídas", periodo: "02/2030" },
+    ];
+    expect(await nomesNosDetalhes({ nomes: [PERIODO], bases: { a: [], b } })).toEqual([
+        "Colunas com outro nome",
+        "Período no lugar de Periodo, em Livro de Entradas, 02/2030 e Livro de Saídas, 02/2030",
+    ]);
+});
+
+it.each([
+    ["de antes de o app guardar", undefined],
+    ["sem nenhuma", []],
+])("rodada %s não fala de colunas com outro nome", async (_, nomes) => {
+    expect(await nomesNosDetalhes({ nomes })).toBeUndefined();
+});
+
 it.each<[string, Partial<JobConciliacao>, string[], string[]]>([
     [
         "de quem não rodou, só se sabe quantas",

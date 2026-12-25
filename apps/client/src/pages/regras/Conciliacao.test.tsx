@@ -149,6 +149,29 @@ it("subir a 2ª chave troca a ordem no envio, leva o foco junto e diz o lugar no
     });
 });
 
+const outroNome = (id: number, lado: "a" | "b", coluna: string, titulo: string): OutroNome => ({ id, lado, coluna, titulo, vistoEm: "Razão, 02/2030", tambemEm: [] });
+
+it("os outros nomes dos dois valores ficam sob cada um, e não sob a chave cadastrada com a mesma coluna", async () => {
+    mudarRegra({ inverter_sinal_fiscal: true, outrosNomes: [outroNome(1, "a", "valor", "Total"), outroNome(2, "b", "valor_contabil", "Total da nota")] });
+    const { usuario } = await abrir(ABERTA);
+    expect(screen.getAllByText(/^Também aceita/)).toHaveLength(2);
+    expect(campo(VALOR_A)).toHaveAccessibleDescription(/Também aceita Total, como em Razão, 02\/2030\./);
+    expect(campo(VALOR_B)).toHaveAccessibleDescription(/Também aceita Total da nota,/);
+    await usuario.click(botao("Remover Total da nota de Valor Contábil"));
+    await waitFor(() => expect(screen.getAllByText(/^Também aceita/)).toHaveLength(1));
+    expect(campo(VALOR_B)).toHaveFocus();
+});
+
+it("a coluna de chave que é só da regra, sem chave cadastrada, também mostra os nomes dela", async () => {
+    mudarRegra({ keys: [], outrosNomes: [outroNome(1, "a", "nota", "Nº da nota")] });
+    const { usuario } = await abrir(ABERTA);
+    const dela = within(screen.getByRole("list", { name: "Colunas da 1ª chave, contábil" }));
+    expect(dela.getByText("Também aceita Nº da nota, como em Razão, 02/2030.")).toBeInTheDocument();
+    await usuario.click(dela.getByRole("button", { name: "Remover Nº da nota de Nota Fiscal" }));
+    await waitFor(() => expect(screen.queryByText(/^Também aceita/)).not.toBeInTheDocument());
+    expect(screen.getByRole("combobox", { name: "1ª chave" })).toHaveFocus();
+});
+
 it("subir e descer de volta não é mudança", async () => {
     const { usuario } = await abrir(ABERTA);
     await usuario.click(botao("Descer a 1ª chave"));

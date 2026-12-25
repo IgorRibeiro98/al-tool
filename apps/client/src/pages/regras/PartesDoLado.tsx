@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { Acao, Aviso, LadoSemUso } from "./CamposDaRegra";
 import { ladoCerto, type ChaveDoLado } from "./chavesCadastradas";
 import { AcoesDaLinha, Fichas } from "./LinhaDaChave";
+import { OutrosNomes } from "./OutrosNomes";
 import { PainelDeColunas } from "./PainelDeColunas";
 import { algunsNomes } from "./textos";
 import type { LadoDaChave } from "./useLadoDaChave";
@@ -34,11 +35,14 @@ export type LadoNaTela = {
     idDoErro: string;
     /** A chave deste lado, quando ela é do tipo do outro. */
     trocada?: ChaveDoLado;
+    /** Os que a chave deste lado guarda. */
+    outrosNomes?: OutroNome[];
     /** As outras chaves que também usam a deste lado. */
     deQuem: string[];
     tituloDa: (coluna: string) => string;
     /** O painel ou, fechado, o botão que o abre. */
     refColunas: Ref;
+    focarColunas: () => void;
     refDaAcao: (coluna: Coluna, qual: string) => Ref;
     aoEscolherSubtipo: (subtipo: string) => void;
     aoAbrir: (aberto: boolean) => void;
@@ -112,7 +116,7 @@ function BotaoDasColunas({ l, falta, colunas, erro, idDoErro, refColunas, aoAbri
 
 /** As colunas em etiquetas, quando nenhum lado está com a lista aberta. */
 export function ColunasEscolhidas(props: LadoNaTela) {
-    const { l, lado, falta, colunas, linhas } = props;
+    const { l, lado, falta, colunas, linhas, outrosNomes, focarColunas } = props;
     return (
         <>
             {falta ? (
@@ -120,7 +124,14 @@ export function ColunasEscolhidas(props: LadoNaTela) {
             ) : colunas.length === 0 ? (
                 <LadoSemUso>Nenhuma coluna escolhida</LadoSemUso>
             ) : (
-                <Fichas numeradas={linhas > 2} rotulo={`Colunas, ${NOME_DO_LADO[l]}`} lado={lado} colunas={colunas.map((c) => c.coluna)} />
+                <Fichas
+                    numeradas={linhas > 2}
+                    rotulo={`Colunas, ${NOME_DO_LADO[l]}`}
+                    lado={lado}
+                    colunas={colunas.map((c) => c.coluna)}
+                    outrosNomes={outrosNomes}
+                    focarCampo={focarColunas}
+                />
             )}
             <Erro {...props} />
             <Recados {...props} />
@@ -166,30 +177,33 @@ export function EscolhaDasColunas(props: LadoNaTela) {
 
 /** A coluna que este lado tem numa linha do T, ao lado da que se compara com ela. */
 export function ColunaNaLinha({ i, ...props }: LadoNaTela & { i: number }) {
-    const { l, lado, falta, aberto, colunas, linhas, tituloDa, refDaAcao, aoMover, aoRemover } = props;
+    const { l, lado, falta, aberto, colunas, linhas, tituloDa, outrosNomes, focarColunas, refDaAcao, aoMover, aoRemover } = props;
     const atual = colunas[i];
     const oQue = `${i + 1}ª coluna`;
     if (falta) return null;
     if (!atual) return <LadoSemUso>{linhas === 0 ? "Nenhuma coluna escolhida" : `Falta a ${oQue}`}</LadoSemUso>;
     return (
-        <div className="flex flex-wrap items-center gap-x-3">
-            <p className={cn("my-1", ficha(lado.faltam([atual.coluna]).length > 0))}>
-                <span className="sr-only">
-                    {oQue} {NOME_DO_LADO[l]}:{" "}
-                </span>
-                {tituloDa(atual.coluna)}
-            </p>
-            {aberto && (
-                <AcoesDaLinha
-                    oQue={`a ${oQue} ${NOME_DO_LADO[l]}`}
-                    lugar={i + 1}
-                    quantas={colunas.length}
-                    refDe={(qual) => refDaAcao(atual, qual)}
-                    aoMover={(passo) => aoMover(i, passo)}
-                    aoRemover={() => aoRemover(i)}
-                    className="-ml-1"
-                />
-            )}
-        </div>
+        <>
+            <div className="flex flex-wrap items-center gap-x-3">
+                <p className={cn("my-1", ficha(lado.faltam([atual.coluna]).length > 0))}>
+                    <span className="sr-only">
+                        {oQue} {NOME_DO_LADO[l]}:{" "}
+                    </span>
+                    {tituloDa(atual.coluna)}
+                </p>
+                {aberto && (
+                    <AcoesDaLinha
+                        oQue={`a ${oQue} ${NOME_DO_LADO[l]}`}
+                        lugar={i + 1}
+                        quantas={colunas.length}
+                        refDe={(qual) => refDaAcao(atual, qual)}
+                        aoMover={(passo) => aoMover(i, passo)}
+                        aoRemover={() => aoRemover(i)}
+                        className="-ml-1"
+                    />
+                )}
+            </div>
+            <OutrosNomes nomes={outrosNomes} lado={lado} coluna={atual.coluna} focarCampo={focarColunas} />
+        </>
     );
 }

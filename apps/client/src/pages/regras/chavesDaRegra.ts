@@ -63,6 +63,8 @@ export type Chave = {
     /** Vazio enquanto nada foi escolhido. */
     nome: string;
     colunas: Record<Lado, string[]>;
+    /** O lado cujas colunas são as que a regra guarda, por não haver chave cadastrada: os outros nomes delas também são da regra. */
+    daRegra: Record<Lado, boolean>;
     /** Falta ela, ou a de um dos lados. */
     excluida: boolean;
 };
@@ -89,6 +91,7 @@ export function chaveDaLinha(linha: KeyRow, pares: Par[] | undefined, regra: Cha
         linha,
         nome: nome(),
         colunas: { a: colunas(a, regra?.chaves_contabil), b: colunas(b, regra?.chaves_fiscal) },
+        daRegra: { a: !a?.columns.length, b: !b?.columns.length },
         excluida: !semCadastro && !!(keys_pair_id || contabil_key_id) && !(a && b),
     };
 }

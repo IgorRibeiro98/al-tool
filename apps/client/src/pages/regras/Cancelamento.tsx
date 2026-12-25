@@ -61,6 +61,7 @@ const Cancelamento: FormularioRegra = (props) => {
                             nome="Coluna que indica"
                             lado={fiscal}
                             valor={campos.coluna_indicador}
+                            outrosNomes={form.gravada?.outrosNomes}
                             aoEscolher={(coluna_indicador) => mudar({ coluna_indicador })}
                         />
                     }
