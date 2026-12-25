@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
+import duckdb
 import pytest
 from cenario import Cenario
 from fastapi.testclient import TestClient
@@ -118,17 +120,26 @@ def test_estorno_e_cancelamento_inativos_nao_entram(m: Meses) -> None:
     assert m.concil.regras_que_servem([m.a1], [m.b1]) == _todas(m)
 
 
+def test_sem_dizer_se_e_ativa_a_regra_vale(m: Meses) -> None:  # como na tela
+    _executar(m, "UPDATE configs_estorno SET ativa=NULL")
+    _executar(m, "UPDATE configs_cancelamento SET ativa=NULL")
+    assert m.concil.regras_que_servem([m.a1], [m.b1]) == _todas(m)
+
+
 @pytest.mark.parametrize("estrago", [
     "UPDATE keys_definitions SET columns='[]'",
     "DELETE FROM configs_conciliacao_keys",
     "UPDATE configs_conciliacao SET coluna_conciliacao_fiscal=NULL",
     "UPDATE configs_conciliacao SET coluna_conciliacao_contabil=''",
 ])
-def test_regra_incompleta_nao_entra(m: Meses, estrago: str) -> None:
+def test_regra_incompleta_nao_entra(
+    m: Meses, estrago: str, caplog: pytest.LogCaptureFixture
+) -> None:
     if "keys" in estrago:  # sem as chaves, valeriam as colunas gravadas na regra
         _executar(m, "UPDATE configs_conciliacao SET chaves_contabil='{}', chaves_fiscal='{}'")
     _executar(m, estrago)
     assert m.concil.regras_que_servem([m.a1], [m.b1]) == {**_todas(m), "conciliacao": []}
+    assert not caplog.records  # não há nada errado, e a tela pergunta a cada base marcada
 
 
 def test_estorno_sem_uma_das_colunas_nao_entra(m: Meses) -> None:
@@ -143,6 +154,24 @@ def test_regra_estragada_nao_derruba_as_outras(
     _executar(m, "UPDATE configs_conciliacao SET chaves_contabil='{segredo' WHERE id=?", ruim)
     assert m.concil.regras_que_servem([m.a1], [m.b1]) == _todas(m)
     assert f"Regra de conciliacao {ruim}" in caplog.text and "segredo" not in caplog.text
+
+
+@pytest.mark.parametrize(("erro", "status"), [
+    (duckdb.OutOfMemoryException("sem memória"), 507),
+    (duckdb.IOException("disco"), 500),
+    (sqlite3.OperationalError("banco ocupado"), 500),
+])
+def test_falha_do_banco_nao_vira_lista_pela_metade(
+    m: Meses, monkeypatch: pytest.MonkeyPatch, erro: Exception, status: int
+) -> None:
+    def falhar(*_: Any) -> bool:
+        raise erro
+
+    monkeypatch.setattr(m.concil.nomes.__class__, "serve", falhar)
+    with pytest.raises(type(erro)):
+        m.concil.regras_que_servem([m.a1], [m.b1])
+    api = TestClient(create_app(m.store, m.data), raise_server_exceptions=False)
+    assert api.get(ROTA, params={"a": m.a1, "b": m.b1}).status_code == status
 
 
 def test_regra_excluida_sai_e_as_outras_ficam(m: Meses) -> None:
@@ -169,6 +198,12 @@ def test_primeiro_a_usada_mais_recentemente(m: Meses) -> None:
     assert ordem() == [m.regra, segunda, quarta, terceira]
     m.concil.create_job(m.corpo(m.a1, m.b1, configConciliacaoId=quarta))  # não terminou
     assert ordem() == [m.regra, segunda, quarta, terceira]
+    falhou = m.concil.create_job(m.corpo(m.a1, m.b1, configConciliacaoId=terceira))
+    _executar(m, "UPDATE jobs_conciliacao SET status='FAILED' WHERE id=?", falhou["id"])
+    assert ordem() == [m.regra, segunda, quarta, terceira]
+    [ultima] = m.store.query_all("SELECT max(id) AS id FROM jobs_conciliacao WHERE status='DONE'")
+    m.concil.delete(ultima["id"])  # vale a mais recente das que ficaram
+    assert ordem() == [segunda, m.regra, quarta, terceira]
 
 
 def test_so_conta_o_uso_naquela_etapa(m: Meses) -> None:

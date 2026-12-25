@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import re
+import sqlite3
 import unicodedata
 
 import duckdb
@@ -184,22 +185,30 @@ class ConciliacaoService:
             f"SELECT id, etapas, {', '.join(f'config_{e}_id' for e in fotografia.ETAPAS)} "
             f"FROM {TABLE} WHERE status = 'DONE' ORDER BY id")
             if etapa in _etapas_gravadas(j := dict(r))}
-        ativa = "" if etapa == fotografia.CONCILIACAO else " WHERE ativa"
+        ativa = "" if etapa == fotografia.CONCILIACAO else " WHERE coalesce(ativa, 1)"
         ids = [int(r["id"]) for r in self._store.query_all(
             f"SELECT id FROM configs_{etapa}{ativa}")]
         return sorted(ids, key=lambda i: (usos.get(i, 0), i), reverse=True)
 
     def _serve(self, etapa: str, regra: int, bases: dict[str, list[BaseLida]]) -> bool:
-        """A regra, sozinha, serve a estas bases? A estragada não serve, e não derruba as outras."""
+        """A regra, sozinha, serve a estas bases? A estragada não serve, e não derruba as outras.
+
+        Falha do banco sobe: a lista sairia pela metade, como se as outras regras não servissem.
+        """
         try:
             job = self._fotos.com_regra({
                 "etapas": json.dumps([etapa]),
                 **{f"config_{e}_id": regra if e == etapa else None for e in fotografia.ETAPAS},
                 "config_mapeamento_id": None})
-            self._conferir_regras(job)
+            try:
+                self._conferir_regras(job)
+            except ValueError:  # incompleta: não há o que registrar
+                return False
             if etapa == fotografia.CONCILIACAO and not job["regra"]["chaves_contabil"]:
                 return False
             return self.nomes.serve(job, bases)
+        except (duckdb.Error, sqlite3.Error):
+            raise
         except Exception as e:  # a mensagem pode ter dado do cliente
             _log.warning("Regra de %s %s fora das que servem (%s)", etapa, regra, type(e).__name__)
             return False

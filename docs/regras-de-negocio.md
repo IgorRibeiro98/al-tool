@@ -429,8 +429,11 @@ conciliação, estorno e cancelamento acham todas as colunas nelas.
   uma cópia que o app cria ao rodar. Com várias bases num lado, tem de servir a todas.
 - **Lados:** a de conciliação precisa de base nos dois; a de estorno só olha a Base A, e a de
   cancelamento, a B. Sem base no lado, nenhuma serve. Base que não existe ou não foi lida não conta.
+- **Limite:** com duas bases num lado, a que serve ainda pode ser recusada ao criar, se a regra usa
+  `inverter_a_valor` e as bases têm colunas de valor diferentes, como se diz acima.
 - **Ficam de fora** as regras inativas, as sem chave, com chave sem colunas ou sem alguma das colunas, e
-  as que não se consegue ler, que não atrapalham as outras.
+  as que não se consegue ler, que não atrapalham as outras. Se é o banco que falha, a chamada falha, e não
+  sai uma lista pela metade.
 - **Ordem:** primeiro a da conciliação terminada mais recente que a usou naquela etapa; as nunca usadas
   no fim, da mais nova à mais antiga.
 - Só confere nomes: não grava nada, não lê valores da planilha nem calcula sugestões.
