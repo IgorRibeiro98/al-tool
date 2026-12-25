@@ -497,3 +497,44 @@ def test_o_nome_previsto_que_e_da_planilha_nao_serve(c: Cenario) -> None:
     assert de() == ("abs_valor", "ABS")
     c.bases.definir_coluna_valor(a, "valor")
     assert de() == ("abs_valor_2", None)
+
+
+COPIA_2 = {"total": DA_PLANILHA, "total_2": DA_PLANILHA}
+
+
+@pytest.mark.parametrize("coluna,lado,ocupado,esperado", [
+    # "abs_total" é da planilha: `abs_total_2` pode ser a cópia de `total` que ganhou número, ou a
+    # de `total_2`. O nome não diz, e escolher uma poria o valor errado.
+    ("abs_total_2", "a", DA_PLANILHA, ("abs_total_2", None)),
+    ("inverter_total_2", "b", DA_PLANILHA, ("inverter_total_2", None)),
+    ("abs_total_2", "a", None, ("total_2", "ABS")),
+    ("inverter_total_2", "b", None, ("total_2", "INVERTER")),
+    ("abs_total_2", "a", APP, ("total_2", "ABS")),
+    ("inverter_total_2", "b", APP, ("total_2", "INVERTER")),
+])
+def test_copia_de_nome_ambiguo(coluna, lado, ocupado, esperado) -> None:  # type: ignore[no-untyped-def]
+    listadas = {**COPIA_2, coluna: APP}
+    if ocupado:
+        listadas[coluna.removesuffix("_2")] = ocupado
+    assert colunas_valor.origem(coluna, lado, listadas, None) == esperado
+
+
+def test_inverter_a_de_nome_ambiguo() -> None:
+    """Só a do app é `inverter_a_`: aqui, a marcada sem coluna de valor para dizer a fonte."""
+    marcada = {"do_app": 1, "derivada": "INVERTER"}
+    listadas = {**COPIA_2, "inverter_a_total": DA_PLANILHA, "inverter_a_total_2": marcada}
+    assert colunas_valor.origem("inverter_a_total_2", "a", listadas, None) == (
+        "inverter_a_total_2", None)
+    del listadas["inverter_a_total"]
+    assert colunas_valor.origem("inverter_a_total_2", "a", listadas, None) == ("total_2", "MESMO")
+
+
+@pytest.mark.parametrize("op,ocupado", [("ABS", "ABS Total"), ("INVERTER", "Inverter Total")])
+def test_a_copia_ambigua_nao_serve_a_nenhuma_das_fontes(c: Cenario, op: str, ocupado: str) -> None:
+    b = c.base("FISCAL", [["Total", "Total", ocupado], [-10, -20, "do Excel"]])
+    nome, _ = colunas_valor.criar_manual(c.store, c.data, b, "total", op)
+    assert nome == f"{op.lower()}_total_2"
+    for fonte in ("total", "total_2"):
+        # Só pode vir com a operação a criar, que confere os valores; nunca como a que já existe.
+        assert colunas_valor.derivada_de(c.store, b, "b", fonte, op, None) == (
+            f"{op.lower()}_{fonte}", op)

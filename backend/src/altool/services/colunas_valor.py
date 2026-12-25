@@ -191,7 +191,8 @@ def origem(
 ) -> tuple[str, str | None]:
     """De que coluna `coluna` sai, e como: ABS, INVERTER (sinal trocado) ou MESMO.
 
-    `listadas` e `coluna_valor` são os da base em que ela está. (`coluna`, None) se não é derivada.
+    `listadas` e `coluna_valor` são os da base em que ela está. (`coluna`, None) se não é derivada,
+    ou se o nome não diz de qual das duas ela saiu.
     """
     col = listadas.get(coluna)
     if col is not None and not col["do_app"]:
@@ -212,10 +213,16 @@ def origem(
         return [(nome.removeprefix(p), marca or efeitos[p])
                 for p in _PREFIXOS if p in efeitos and nome.startswith(p)]
 
-    achadas = fontes(coluna)
-    for fonte, efeito in achadas + fontes(_sem_numero(coluna)):
-        if fonte in listadas:
-            return fonte, efeito
+    achadas, sem_numero = fontes(coluna), _sem_numero(coluna)
+    inteiras = [x for x in achadas if x[0] in listadas]
+    cortadas = [x for x in fontes(sem_numero) if x[0] in listadas]
+    # O `_2` é do título repetido (`total_2`) ou da cópia de `total`, que achou o nome ocupado
+    # pela planilha? Havendo as duas e o ocupado, não dá para saber, e quem decide é a pessoa.
+    ocupado = sem_numero != coluna and sem_numero in listadas and not listadas[sem_numero]["do_app"]
+    if inteiras and cortadas and ocupado:
+        return coluna, None
+    if inteiras or cortadas:
+        return (inteiras or cortadas)[0]
     return achadas[0] if achadas else (coluna, None)
 
 
