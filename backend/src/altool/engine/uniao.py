@@ -65,11 +65,12 @@ def unir_bases(
         return ref
 
     con.execute(f'DROP TABLE IF EXISTS "{destino}"')
+    # A ordem se mantém sem ORDER BY, que não cabe na memória com 200 colunas.
     for i, p in enumerate(partes):
         campos = ", ".join(campo(p, c) for c in todas)
         con.execute(
             f'{"INSERT INTO" if i else "CREATE TABLE"} "{destino}" {"" if i else "AS"} '
             f'SELECT {campos}, {_literal(p.nome)} AS "{origem}", {_literal(p.periodo)} AS "{periodo}" '
-            f'FROM "{p.tabela}" ORDER BY rowid')
+            f'FROM "{p.tabela}"')
     return {c: fora for c in todas
             if (fora := [p.nome for p in partes if c not in colunas[p.tabela]])}

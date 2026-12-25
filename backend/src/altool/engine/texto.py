@@ -121,11 +121,15 @@ def ler_texto(
         aspas = True
         try:
             ler(aspas)
+        except duckdb.OutOfMemoryException:
+            raise
         except duckdb.Error:
             # Aspas soltas ('"ABC" LTDA'): aí elas são parte do texto.
             aspas = False
             try:
                 ler(aspas)
+            except duckdb.OutOfMemoryException:
+                raise
             except duckdb.Error as e:
                 sobra = _linha_com_sobra(utf8, header_row, separador, colunas, aspas)
                 m = re.search(r"Line: (\d+)", str(e))

@@ -72,7 +72,8 @@ def alterar(
         return
     _apagar_sobras(store, con, base_id)  # a cópia de quando o app foi fechado no meio
     nova = proxima_tabela(con, base_id)
-    con.execute(f'CREATE TABLE "{nova}" AS SELECT * FROM "{atual}" ORDER BY rowid')
+    # A ordem se mantém sem ORDER BY, que não cabe na memória com 200 colunas.
+    con.execute(f'CREATE TABLE "{nova}" AS SELECT * FROM "{atual}"')
     try:
         yield nova
     except BaseException:

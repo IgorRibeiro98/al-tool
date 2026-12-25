@@ -122,9 +122,11 @@ def _ingerir(
             f"WHERE rowid > 0 AND NOT COALESCE({cheia}, false)"
         )
         con.execute(f'DROP TABLE IF EXISTS "{table}"')
+        # Só leitura e filtro: o DuckDB mantém a ordem da planilha (preserve_insertion_order) sem
+        # ORDER BY, que com 200 colunas não cabe na memória. Uma junção com _vazias a perderia.
         con.execute(
             f'CREATE TABLE "{table}" AS SELECT {select} FROM _lidas '
-            "WHERE rowid > 0 AND rowid NOT IN (SELECT n FROM _vazias) ORDER BY rowid"
+            f"WHERE rowid > 0 AND COALESCE({cheia}, false)"
         )
         linhas = con.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]  # type: ignore[index]
         ultima = con.execute(

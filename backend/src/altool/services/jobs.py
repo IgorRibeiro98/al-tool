@@ -14,10 +14,23 @@ import sqlite3
 import threading
 from typing import Any, Callable, Sequence
 
+import duckdb
+
 from ..metadata.store import MetadataStore
 
 JobProcessor = Callable[[sqlite3.Row], None]
 EM_ANDAMENTO = ("PENDING", "RUNNING")
+
+
+SEM_MEMORIA = (
+    "Faltou memória ou espaço em disco para esta operação. Feche outros programas, libere espaço no "
+    "disco e tente de novo. Se continuar, divida o arquivo em partes menores, por exemplo por mês.")
+
+
+def _faltou_memoria(erro: Exception) -> bool:
+    """O DuckDB usa o disco quando a memória acaba; com o disco cheio, a falha é de gravação."""
+    return isinstance(erro, duckdb.OutOfMemoryException) or (
+        isinstance(erro, duckdb.IOException) and "could not write" in str(erro).lower())
 
 
 # --------------------------------------------------------------- fila genérica
@@ -65,7 +78,8 @@ def process_pending_once(store: MetadataStore, table: str, process: JobProcessor
         process(job)
         mark(store, table, int(job["id"]), "DONE")
     except Exception as e:
-        mark(store, table, int(job["id"]), "FAILED", str(e) or "erro")
+        mark(store, table, int(job["id"]), "FAILED",
+             SEM_MEMORIA if _faltou_memoria(e) else str(e) or "erro")
     return True
 
 

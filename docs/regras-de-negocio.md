@@ -799,6 +799,16 @@ uma regra inativa roda com ela.
 O `.xlsx` é escrito por `engine/xlsx_escrita.py`: o DuckDB monta o XML das linhas em lotes, e o
 Python compacta e grava. O DuckDB trabalha com até 1 GB de memória e usa o disco além disso.
 
+Juntar e ordenar milhões de linhas de uma vez não cabe nesse limite nem com o disco. Por isso o
+resultado da conciliação é gravado um lado por vez, em partes de até 8 milhões de células
+(`CELULAS_POR_PARTE`, em `engine/db.py`), na mesma ordem e com o mesmo conteúdo. Com 200 mil linhas por
+lado, vai de uma vez só. A importação, a cópia e a união de bases
+gravam as linhas na ordem em que leem, sem ordenar.
+
+Se ainda assim faltar memória ou disco temporário, a operação falha com uma mensagem que pede para
+fechar outros programas, liberar espaço no disco e, se continuar, dividir o arquivo. A tabela da
+base e a do resultado não ficam pela metade.
+
 As seções 9.1 em diante descrevem a v1.
 
 ### 9.1 Perfis de Hardware
