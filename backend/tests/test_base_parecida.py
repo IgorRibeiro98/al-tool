@@ -1,4 +1,4 @@
-"""A base de que o app sugere copiar o formato: a mais nova que marcaria alguma coluna."""
+"""A base de que o app sugere copiar o formato: a de mesmo nome ou, sem ela, a mais nova que marcaria alguma coluna."""
 
 from __future__ import annotations
 
@@ -113,6 +113,18 @@ def test_com_dois_clientes_de_mesmo_layout_cada_um_recebe_a_sua(c: Cenario) -> N
     c.bases.patch_base(fev_a, {"reference_base_id": jan_a})
     assert _copiadas(c, jan_a, fev_a) == 2
     assert _sugerida(c, fev_b) == jan_b
+
+
+def test_com_o_mes_em_cada_nome_cada_cliente_recebe_a_sua(c: Cenario) -> None:
+    """Ao importar, o nome é o do arquivo, e quase sempre traz o mês."""
+    jan_a = _base(c, "01/2030", nome="A_Livro_Entradas_012030", dinheiro=["valor", "icms"])
+    jan_b = _base(c, "01/2030", nome="B_Livro_Entradas_2030_01", dinheiro=["valor"])
+    fev_a = _base(c, "02/2030", nome="A_Livro_Entradas_022030")
+    fev_b = _base(c, "02/2030", nome="B_Livro_Entradas_2030_02")
+    assert (_sugerida(c, fev_a), _sugerida(c, fev_b)) == (jan_a, jan_b)
+    # Quem só tem o mês no nome não tem nome igual ao de ninguém: vale a mais nova.
+    _base(c, "12/2029", nome="12-2029", dinheiro=["valor"])
+    assert _sugerida(c, _base(c, "03/2030", nome="03-2030")) == jan_b
 
 
 def test_a_de_mesmo_nome_vale_mais_que_a_de_periodo_mais_novo(c: Cenario) -> None:

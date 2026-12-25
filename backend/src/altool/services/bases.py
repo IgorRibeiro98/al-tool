@@ -23,7 +23,7 @@ import duckdb
 from ..engine.data_store import DuckDBStore
 from ..domain.avisos import ALERTA, INFO, Aviso, numero
 from ..domain.nomes_de_coluna import dobrar, parecidos
-from ..domain.periodo import normalizar_periodo
+from ..domain.periodo import normalizar_periodo, sem_o_periodo
 from ..domain.valores import ler_valor
 from ..engine.ingest import IngestSpec, ResultadoIngestao, ingest
 from ..engine.sql_valores import usa_ponto_milhar
@@ -464,11 +464,13 @@ class BasesService:
         aqui = _planilha(colunas[base_id])
         if not any(aqui.layout):  # sem título nenhum, nada diz que as colunas são as mesmas
             return None
-        nome = dobrar(base["nome"] or "")
+        def nome_de(b: sqlite3.Row) -> str:  # o nome do arquivo costuma trazer o mês
+            return dobrar(sem_o_periodo(b["nome"] or "", b["periodo"]))
+
+        nome = nome_de(base)
 
         def ordem(b: sqlite3.Row) -> tuple[bool, str, int]:
-            mesmo_nome = nome != "" and dobrar(b["nome"] or "") == nome
-            return mesmo_nome, normalizar_periodo(b["periodo"]) or "", b["id"]
+            return nome != "" and nome_de(b) == nome, normalizar_periodo(b["periodo"]) or "", b["id"]
 
         for outra in sorted(outras, key=ordem, reverse=True):
             la = _planilha(colunas[outra["id"]])
