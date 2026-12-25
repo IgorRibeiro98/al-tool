@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import genericpath
 import io
 import os
 import zipfile
@@ -853,6 +854,8 @@ def _negar_stat(monkeypatch, caminho: Path, erro: type[OSError] = PermissionErro
         return original(alvo, *args, **kwargs)
 
     monkeypatch.setattr(os, "stat", stat)
+    # No Windows, `os.path.exists` pergunta direto ao sistema, sem passar pelo `os.stat`.
+    monkeypatch.setattr(os.path, "exists", genericpath.exists)
 
 
 @pytest.mark.parametrize("erro,esquece", [

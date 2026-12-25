@@ -92,7 +92,7 @@ def test_export_com_origem_e_periodo(c: Cenario) -> None:
     assert [x[i - 1:i + 1] for x in linhas] == [["FISCAL 2", "2025-01"], ["FISCAL 3", "2025-03"], ["FISCAL 3", "2025-03"]]
     assert [x[cab.index("Obs")] for x in linhas] == ["NULL", "mar", "mar"]
     comp = antes["Base_Comparativo.xlsx"]
-    assert sum(x[comp[0].index("Valor")] for x in comp[1:]) == -5
+    assert sum(x[comp[0].index("Inverter")] for x in comp[1:]) == -5
     # Reimportar ou excluir uma das bases não altera o que já foi conciliado.
     c.bases.delete_base(mar)
     assert c.exportar(job) == antes

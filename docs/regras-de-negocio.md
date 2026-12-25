@@ -716,16 +716,24 @@ em outro programa não impede a exclusão: fica no disco, e a resposta traz a co
 
 - A coluna de valor, `ABS`, `Inverter` e as marcadas como monetárias são números, `#,##0.00`.
   Vazio vira 0,00; o que não é número sai com o texto original.
-- **Sinal da coluna de valor da Base B:** × −1 com "Inverter Sinal" desligado, original com ele
-  ligado. Assim **a soma do Comparativo é a diferença A − B**, e é zero no que conciliou. Uma
-  devolução continua com o sinal contrário ao das outras notas.
+- **O contador usa duas colunas, e as duas saem sempre:**
+  - **a de valor**, com o sinal original nas duas bases, para mostrar ao cliente que o material dele
+    foi usado como veio;
+  - **a `Inverter`**, para mostrar que zera. Na Base A é o valor; na Base B, o valor × −1 com
+    "Inverter Sinal" desligado, e o original com ele ligado. Assim **a soma da `Inverter` no
+    Comparativo é a diferença A − B**, e é zero no que conciliou. Uma devolução continua com o sinal
+    contrário ao das outras notas.
+- A `Inverter` exportada sai da coluna **conciliada**, e não da gravada na base: as duas só diferem com
+  "Inverter Sinal" ligado, ou se a conciliação usou outra coluna que não a de valor da base (1.6.1).
+  Uma conciliação feita antes de o app criar a coluna ganha uma no fim das colunas da base. Só com
+  estorno ou só com cancelamento, ela sai como está na base.
 - As demais colunas saem como texto, com datas em `dd/mm/aaaa` e `NULL` nos vazios. Nota e documento
   não perdem zeros, e um texto iniciado por `=` não vira fórmula.
 
 ### 7.3 Colunas do Comparativo
 
-Cada coluna da Base A recebe a correspondente da B, nesta ordem de prioridade: a de valor; as das
-chaves; `ABS` e `Inverter`; o mapeamento do usuário; as de mesmo nome. Sem correspondência, sai
+Cada coluna da Base A recebe a correspondente da B, nesta ordem de prioridade: a de valor e a
+`Inverter` (7.2); as das chaves; `ABS`; o mapeamento do usuário; as de mesmo nome. Sem correspondência, sai
 `NULL`, ou 0,00 nas numéricas.
 
 ---
@@ -1110,7 +1118,8 @@ Ver a seção 1.1.
 | 23/12/2026 | 1.2 | Exportação: números, sinal da Base B, coluna chave e limite de linhas |
 | 24/12/2026 | 1.3 | Subtipos: nome único, e renomear leva junto bases e chaves |
 | 24/12/2026 | 1.4 | Regra inativa; chaves e pares: nomes podem se repetir |
-| 25/12/2026 | 1.5 | Colunas que mudaram de nome: confirmação, memória na chave e na regra, e cópias criadas ao rodar (1.6.1, 1.7 e 2.8.1) |
+| 25/12/2026 | 1.5 | Exportação: a coluna de valor mantém o sinal original, e a `Inverter` é a que zera |
+| 25/12/2026 | 1.6 | Colunas que mudaram de nome: confirmação, memória na chave e na regra, e cópias criadas ao rodar (1.6.1, 1.7 e 2.8.1) |
 
 ---
 

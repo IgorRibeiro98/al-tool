@@ -26,6 +26,7 @@
     "build": {
         "appId": "com.altool.desktop",
         "productName": "AL-Tool",
+        "publish": null,
         "files": [
             "dist/*.js"
         ],

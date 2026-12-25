@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 import duckdb
@@ -303,13 +303,16 @@ def _escolher(
     # O aviso pede para escolher, e isso acabou de ser feito.
     tx.execute("DELETE FROM avisos WHERE escopo='base' AND escopo_id=? "
                "AND codigo='COLUNA_VALOR_AUSENTE'", (base_id,))
-    usados = {str(x["excel_name"] or "").strip().casefold()
-              for x in _listadas(store, base_id).values() if x["sqlite_name"] not in nomes.values()}
+    usados = [str(x["excel_name"] or "") for x in _listadas(store, base_id).values()
+              if x["sqlite_name"] not in nomes.values()]
     for op, nome in nomes.items():
-        titulo = _TITULOS[op]
-        if titulo.casefold() in usados:
-            titulo += " (AL-Tool)"
-        _listar(tx, base_id, nome, titulo, op)
+        _listar(tx, base_id, nome, titulo(op, usados), op)
+
+
+def titulo(op: str, usados: Iterable[str]) -> str:
+    """O título da coluna do app, sem repetir um dos `usados` pela planilha."""
+    t = _TITULOS[op]
+    return f"{t} (AL-Tool)" if t.casefold() in {u.strip().casefold() for u in usados} else t
 
 
 def atual(store: MetadataStore, base_id: int) -> str | None:

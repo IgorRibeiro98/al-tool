@@ -35,7 +35,6 @@ concurrency:
 env:
   VERSAO: ${{ inputs.versao }}
   NOTAS: ${{ inputs.o_que_mudou }}
-  GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
 
 defaults:
@@ -49,6 +48,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Conferir a versão
         run: |
@@ -104,8 +105,11 @@ jobs:
         with:
           versao: ${{ inputs.versao }}
 
+      # O token só aqui: o build roda código de terceiros, e o electron-builder muda de
+      # comportamento quando o encontra.
       - name: Subir para o rascunho
         env:
+          GH_TOKEN: ${{ github.token }}
           ARQUIVO: ${{ steps.montar.outputs.arquivo }}
         run: gh release upload "v$VERSAO" "$ARQUIVO" --clobber
 
@@ -115,6 +119,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Publicar a release
         run: |
@@ -134,6 +140,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       # Só rascunho: release que já ficou pública nunca é apagada.
       - name: Apagar o rascunho
