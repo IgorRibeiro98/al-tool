@@ -439,8 +439,9 @@ conciliação, estorno e cancelamento acham todas as colunas nelas.
 - Só confere nomes: não grava nada, não lê valores da planilha nem calcula sugestões.
 - **Em Nova conciliação**, com mais de uma regra ativa de um tipo, vem a da última conciliação, se ela
   serve; senão, a primeira da lista, e a tela diz por quê. Se nenhuma serve, ou se a resposta não vem em
-  5 segundos, fica a da última. A regra deixa de seguir as bases quando a pessoa a escolhe, responde
-  por uma coluna dela, ou clica em Conciliar, e também quando vem de uma conciliação repetida.
+  5 segundos, fica a da última. A regra deixa de seguir as bases quando a pessoa a escolhe ou responde
+  por uma coluna dela, e também quando vem de uma conciliação repetida. Conciliar não a prende: se o app
+  recusa, a regra enviada fica na tela até as bases mudarem.
 
 ### 2.9 Uso de Workers
 

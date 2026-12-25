@@ -114,20 +114,35 @@ export const semDono = ({ regras, tocadas }: AsBases): EtapaConciliacao[] =>
 export const queSeguem = (escolha: Escolha, de: AsBases): EtapaConciliacao[] =>
     semDono(de).filter((etapa) => LADOS.every((lado) => !usaLado([etapa], lado) || escolha[lado].length > 0));
 
-/** A regra que serve para as bases marcadas: a da última conciliação ou, se ela não serve, a usada por último das que servem. */
-export function seguirAsBases(
-    escolha: Escolha,
-    { ultima, servem, ...de }: AsBases & { ultima?: JobConciliacao; /** Sem resposta, nada muda. */ servem?: QueServem },
-): { escolha: Escolha; porServir: EtapaConciliacao[] } {
+/** A regra que foi no último pedido, em cada etapa. */
+export type Enviadas = Partial<Record<EtapaConciliacao, number>>;
+
+type ParaSeguir = AsBases & {
+    ultima?: JobConciliacao;
+    /** Sem resposta, nada muda. */
+    servem?: QueServem;
+    /** Ficam no lugar da que serve: é delas que a recusa fala. */
+    enviadas?: Enviadas;
+};
+
+/**
+ * A regra que serve para as bases marcadas: a da última conciliação ou, se ela não serve, a usada por último das que
+ * servem. A única ativa vale sempre. Não mexe na que a pessoa escolheu.
+ */
+export function seguirAsBases(escolha: Escolha, { ultima, servem, enviadas, ...de }: ParaSeguir): { escolha: Escolha; porServir: EtapaConciliacao[] } {
     const costume = ultima ? decisoesDaRodada(ultima) : {};
+    const seguem = queSeguem(escolha, de);
     const nova = { ...escolha };
     const porServir: EtapaConciliacao[] = [];
-    for (const etapa of servem ? queSeguem(escolha, de) : []) {
-        const boas = servem![etapa].filter((id) => ativas(de.regras, etapa).some((r) => r.id === id));
-        if (boas.length === 0) continue;
+    for (const { id: etapa } of ETAPAS) {
+        if (de.tocadas.includes(etapa)) continue;
+        const opcoes = ativas(de.regras, etapa).map((r) => r.id);
+        const boas = seguem.includes(etapa) ? (servem?.[etapa] ?? []).filter((id) => opcoes.includes(id)) : [];
         const daUltima = boas.find((id) => costume[etapa]?.marcada && id === costume[etapa]?.id);
-        nova[etapa] = daUltima ?? boas[0];
-        if (!daUltima) porServir.push(etapa);
+        const melhor = daUltima ?? boas[0];
+        const enviada = opcoes.find((id) => id === enviadas?.[etapa]);
+        nova[etapa] = enviada ?? melhor ?? (opcoes.length === 1 ? opcoes[0] : escolha[etapa]);
+        if (melhor && !daUltima && nova[etapa] === melhor) porServir.push(etapa);
     }
     return { escolha: nova, porServir };
 }

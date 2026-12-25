@@ -1330,7 +1330,6 @@ describe("colunas com outro nome", () => {
         expect(screen.queryByText(/A coluna "VL_ICMS_ST"/)).not.toBeInTheDocument();
     });
 
-    /** Uma promessa que o teste responde quando quiser. */
     it("a conferência pedida antes de gravar não traz a pergunta de volta", async () => {
         const antiga = adiada();
         const { usuario, cache } = await abrir("?a=2&b=5");
@@ -2143,6 +2142,106 @@ describe("a regra que vem escolhida", () => {
         expect(regraAtual()).toBe("Razão x Saídas");
     });
 
+    it("recusado o Conciliar, a regra volta a seguir as bases quando elas mudam", async () => {
+        recusar(falta(LIVRO_10, "Nota Fiscal", ["conciliacao"]));
+        const { usuario } = await abrir("?a=2&b=4");
+        await waitFor(() => expect(nomesPedidosPara()).toEqual([10]));
+        await usuario.click(botao());
+        await within(fiscal()).findByText(/A coluna "Nota Fiscal"/);
+        expect(regraAtual()).toBe("Razão x Livro");
+        await usuario.click(opcao(fiscal(), /^10\/2025/));
+        await usuario.click(opcao(fiscal(), /^11\/2025/));
+        expect(await within(regras()).findByText(SERVE)).toBeInTheDocument();
+        expect(regraAtual()).toBe("Razão x Saídas");
+    });
+
+    it("a falta sai com a regra de que ela fala, quando outra entra por servir", async () => {
+        servePara[4] = [];
+        recusar(falta(RAZAO_11, "Documento", ["conciliacao"]));
+        const { usuario } = await abrir("?a=2&b=4&b=5");
+        await waitFor(() => expect(nomesPedidosPara()).toEqual([10]));
+        await usuario.click(botao());
+        await within(contabil()).findByText(/A coluna "Documento"/);
+        await usuario.click(opcao(fiscal(), /^10\/2025/));
+        await within(regras()).findByText(SERVE);
+        expect(screen.queryByText(/A coluna "Documento"/)).not.toBeInTheDocument();
+    });
+
+    it("recusado antes da resposta, a regra enviada fica até as bases mudarem", async () => {
+        const servem = adiada();
+        vi.mocked(fetchRegrasQueServem).mockReturnValueOnce(servem.promessa);
+        recusar(falta(LIVRO_11, "Nota Fiscal", ["conciliacao"]));
+        const { usuario } = await abrir("?a=2&b=5");
+        await usuario.click(botao());
+        await within(fiscal()).findByText(/A coluna "Nota Fiscal"/);
+        await act(async () => servem.responder(resposta({ ...NENHUMA_SERVE, conciliacao: [11] })));
+        expect(regraAtual()).toBe("Razão x Livro");
+        expect(screen.queryByText(SERVE)).not.toBeInTheDocument();
+        // Mexer numa etapa não é mexer nas bases.
+        await usuario.click(etapa("Separar notas canceladas"));
+        expect(regraAtual()).toBe("Razão x Livro");
+        await usuario.click(opcao(fiscal(), /^11\/2025/));
+        await usuario.click(opcao(fiscal(), /^11\/2025/));
+        await waitFor(() => expect(regraAtual()).toBe("Razão x Saídas"));
+        expect(within(regras()).getByText(SERVE)).toBeInTheDocument();
+    });
+
+    it("recusada a que serve, a explicação e a falta continuam, e sair e voltar não a prende", async () => {
+        recusar(falta(LIVRO_11, "Nota Fiscal", ["conciliacao"]));
+        const { usuario } = await abrir("?a=2&b=5");
+        await within(regras()).findByText(SERVE);
+        await usuario.click(botao());
+        await within(fiscal()).findByText(/A coluna "Nota Fiscal"/);
+        expect(within(regras()).getByText(SERVE)).toBeInTheDocument();
+        await usuario.click(etapa("Separar notas canceladas"));
+        expect(within(fiscal()).getByText(/A coluna "Nota Fiscal"/)).toBeInTheDocument();
+        await sairEVoltar(usuario, irCorrigir(usuario), () => (servePara[5] = [12]));
+        await waitFor(() => expect(regraAtual()).toBe("Razão x Serviços"));
+    });
+
+    it("se a base enviada some da lista, a regra segue as que ficaram", async () => {
+        servidor.bases = [RAZAO_11, LIVRO_10, LIVRO_11];
+        servePara = { 4: [10, 11], 5: [11] };
+        vi.mocked(createConciliacao).mockRejectedValueOnce(recusa(409, { error: "A base mudou.", codigo: "TELA_ATRASADA" }));
+        const { usuario } = await abrir("?a=2&b=4&b=5");
+        await within(regras()).findByText(SERVE);
+        servidor.bases = [RAZAO_11, LIVRO_10];
+        await usuario.click(botao());
+        await waitFor(() => expect(regraAtual()).toBe("Razão x Livro"));
+    });
+
+    it("se sobra uma regra ativa só, é ela que fica", async () => {
+        servidor.conciliacao = [regra(10, "Razão x Livro"), regra(11, "Razão x Saídas")];
+        const { cache } = await abrir("?a=2&b=5");
+        await within(regras()).findByText(SERVE);
+        servidor.conciliacao = [regra(11, "Razão x Saídas")];
+        await recarregar(cache, "configsConciliacao");
+        expect(regraAtual()).toBe("Razão x Saídas");
+    });
+
+    it("depois de uma falha, a espera seguinte não traz a regra de uma resposta mais antiga", async () => {
+        const { usuario } = await abrir("?a=2&b=5");
+        await within(regras()).findByText(SERVE);
+        vi.mocked(fetchRegrasQueServem).mockRejectedValueOnce(new Error("timeout of 5000ms exceeded"));
+        await usuario.click(opcao(fiscal(), /^10\/2025/));
+        await waitFor(() => expect(regraAtual()).toBe("Razão x Livro"));
+        vi.mocked(fetchRegrasQueServem).mockReturnValue(adiada().promessa);
+        await usuario.click(opcao(contabil(), /^10\/2025/));
+        await waitFor(() => expect(fetchRegrasQueServem).toHaveBeenCalledTimes(3));
+        expect(regraAtual()).toBe("Razão x Livro");
+        await usuario.click(botao());
+        expect(pedido()).toMatchObject({ configConciliacaoId: 10 });
+    });
+
+    it("se perguntar de novo pelas mesmas bases falha, a regra não muda", async () => {
+        const { cache } = await abrir("?a=2&b=5");
+        await within(regras()).findByText(SERVE);
+        vi.mocked(fetchRegrasQueServem).mockRejectedValueOnce(new Error("Network Error"));
+        await recarregar(cache, "regrasQueServem");
+        expect(fetchRegrasQueServem).toHaveBeenCalledTimes(2);
+        expect(regraAtual()).toBe("Razão x Saídas");
+    });
+
     describe("e as colunas com outro nome", () => {
         const RECONHECIDA: ConferenciaDeNomes = { bases: [nomesDe(LIVRO_11, [PERIODO])], impedimentos: [] };
         const UMA = "1 coluna mudou de nome nesta base";
@@ -2209,6 +2308,17 @@ describe("a regra que vem escolhida", () => {
             await act(async () => gravacao.responder(resposta(NADA_MUDOU)));
             await waitFor(() => expect(escolhaDe("Regra de estorno")).toHaveTextContent("Por valor"));
             expect(regraAtual()).toBe("Razão x Saídas");
+        });
+
+        it("sem saber se os nomes foram gravados, também pergunta de novo que regras servem", async () => {
+            servidor.estorno = [regra(20, "Por documento", 1), regra(21, "Por valor", 1)];
+            vi.mocked(confirmarNomes).mockRejectedValueOnce(new Error("Network Error"));
+            const { usuario } = await abrir("?a=2&b=5");
+            const painel = await painelDosNomes(UMA);
+            vi.mocked(fetchRegrasQueServem).mockResolvedValue(resposta({ ...NENHUMA_SERVE, estorno: [21] }));
+            await usuario.click(usarELembrar(painel));
+            await waitFor(() => expect(escolhaDe("Regra de estorno")).toHaveTextContent("Por valor"));
+            expect(fetchRegrasQueServem).toHaveBeenCalledTimes(2);
         });
 
         it("gravados os nomes, pergunta de novo que regras servem, e a resposta pedida antes não vale", async () => {

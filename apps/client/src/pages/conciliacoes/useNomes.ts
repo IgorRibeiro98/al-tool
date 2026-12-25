@@ -44,9 +44,21 @@ export function useQueServem({ marcadas, regras, ativa, temBases }: ParaSaberQue
         LADOS.map((lado) => emOrdem(lado).map((b) => [b.id, lendo(b) ? null : b.leituras])),
         ETAPAS.map(({ id }) => ativas(regras, id).map((r) => [r.id, conteudoDaRegra(r)])),
     ];
-    const { data, isPending, isPlaceholderData, isSuccess } = useQuery({
-        queryKey: [QUE_SERVEM, temBases && JSON.stringify(assunto)],
-        queryFn: async () => (temBases ? (await fetchRegrasQueServem(ids("a"), ids("b"))).data : NENHUMA),
+    const cache = useQueryClient();
+    const chave = [QUE_SERVEM, temBases && JSON.stringify(assunto)];
+    const { data, isPending, isPlaceholderData, isSuccess } = useQuery<QueServem | null>({
+        queryKey: chave,
+        queryFn: async () => {
+            if (!temBases) return NENHUMA;
+            try {
+                return (await fetchRegrasQueServem(ids("a"), ids("b"))).data;
+            } catch (erro) {
+                // Já havia uma resposta para estas bases: fica ela.
+                if (cache.getQueryData(chave)) throw erro;
+                // Como erro, a espera pelas próximas bases mostraria a resposta de outras, mais antiga que a falha.
+                return null;
+            }
+        },
         enabled: ativa,
         // A cada visita à tela pergunta de novo: na volta de Regras, a de antes traria a regra errada por um instante.
         gcTime: 0,
@@ -56,7 +68,7 @@ export function useQueServem({ marcadas, regras, ativa, temBases }: ParaSaberQue
         retry: false,
     });
     return {
-        servem: ativa ? data : undefined,
+        servem: (ativa && data) || undefined,
         /** `servem` é destas bases, e não das de antes. */
         destas: ativa && isSuccess && !isPlaceholderData,
         esperando: ativa && temBases && (isPending || isPlaceholderData),

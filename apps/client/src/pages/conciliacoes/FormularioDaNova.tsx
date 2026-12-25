@@ -20,11 +20,12 @@ import {
     tocadasAoAbrir,
     usaLado,
     vigente,
+    type Enviadas,
     type Escolha,
     type Partida,
 } from "./escolhaInicial";
 import { ficouDeFora } from "./ficouDeFora";
-import { aindaFaltam, comAsRegras, type Falta } from "./faltas";
+import { aindaFaltam, comAsRegras, dasRegras, type Falta } from "./faltas";
 import { GravandoNomesProvider } from "./gravandoNomes";
 import { paraGuardar, type Guardada } from "./guardada";
 import { LadoDaNova } from "./LadoDaNova";
@@ -79,6 +80,8 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
     const [escolhida, setEscolhida] = useState(inicial.escolha);
     /** As etapas cuja regra não segue mais as bases. */
     const [tocadas, setTocadas] = useState(inicial.tocadas);
+    /** As regras do último pedido, e as bases dele. Valem enquanto as bases são as mesmas. */
+    const [envioFeito, setEnvioFeito] = useState<{ bases: string; regras: Enviadas } | null>(null);
     const [escrito, setEscrito] = useState<string | null>(inicial.escolha.nome || null);
     const [faltas, setFaltas] = useState<Falta[]>([]);
     const [recusa, setRecusa] = useState<Recusa | null>(null);
@@ -94,12 +97,14 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
     const seguem = queSeguem(escolhida, { regras, tocadas });
     const resposta = useQueServem({ marcadas, regras, ativa: semDono({ regras, tocadas }).length > 0, temBases: seguem.length > 0 });
     const { servem, destas } = congeladas ?? resposta;
+    const basesDeAgora = JSON.stringify(LADOS.map((lado) => marcadas[lado].map((b) => b.id)));
+    const enviadas = envioFeito?.bases === basesDeAgora ? envioFeito.regras : {};
     // Só ao desenhar: em `escolhida` fica a de antes, para quando nenhuma servir.
-    const seguida = seguirAsBases(escolhida, { regras, tocadas, ultima: inicial.ultima, servem });
+    const seguida = seguirAsBases(escolhida, { regras, tocadas, ultima: inicial.ultima, servem, enviadas });
     const escolha = vigente(seguida.escolha, regras);
     const { etapas } = escolha;
     /** A regra de uma etapa marcada ainda pode ser trocada pela resposta. */
-    const regraPorVir = !gravandoNomes && resposta.esperando && seguem.some((etapa) => etapas.includes(etapa));
+    const regraPorVir = !gravandoNomes && resposta.esperando && seguem.some((etapa) => etapas.includes(etapa) && !enviadas[etapa]);
     const sugerido = sugestaoDeNome(etapas, marcadas);
     const temRegra = PASSOS.some((p) => ativas(regras, p.id).length > 0);
     const problemas = problemasDe(escolha, marcadas, temRegra);
@@ -147,7 +152,9 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
         const nova = { ...escolhida, ...campos };
         setEscolhida(nova);
         setTocadas((antes) => [...new Set([...antes, ...PASSOS.map((p) => p.id).filter((etapa) => etapa in campos)])]);
-        setFaltas((antes) => aindaFaltam(antes, nova));
+        if ("a" in campos || "b" in campos) setEnvioFeito(null);
+        // A falta fala da regra que está na tela, que pode não ser a de `escolhida`.
+        setFaltas((antes) => aindaFaltam(antes, { ...escolha, ...campos }));
         setCobradas((antes) => antes.filter((i) => nova.a.includes(i) || nova.b.includes(i)));
         setNomesRecusados(null);
         setRecusa(null);
@@ -208,7 +215,7 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
         }
         enviando.current = true;
         // Uma resposta que chegue agora não pode trocar a regra que foi no pedido, e de que a recusa vai falar.
-        fixar(etapas);
+        setEnvioFeito({ bases: basesDeAgora, regras: Object.fromEntries(etapas.map((etapa) => [etapa, escolha[etapa]])) });
         setTentou(false);
         setFaltas([]);
         const { mostrado, ...escolhido } = pedido;
@@ -276,7 +283,7 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
             semUso={motivoDoLado(etapas, qual)}
             problema={visiveis[qual]}
             impedimento={impedimento(qual)}
-            faltas={faltas.filter((f) => f.lado === qual)}
+            faltas={dasRegras(faltas, escolha).filter((f) => f.lado === qual)}
             grupos={grupos[qual]}
             nomes={{
                 escolhidos: nomesEscolhidos,

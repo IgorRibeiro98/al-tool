@@ -275,6 +275,22 @@ it("a que a pessoa escolheu não segue as bases", () => {
     expect(seguir({ servem: { conciliacao: [11] }, tocadas: ["conciliacao"] })).toMatchObject({ escolha: { conciliacao: 10 }, porServir: [] });
 });
 
+it("a única ativa que sobra vale para quem não tinha escolhido, e não para quem escolheu a que saiu", () => {
+    const de = { regras: regras({ conciliacao: [regra(10, "Razão x Livro", 0), regra(11, "Razão x Saídas")] }), ultima: job() };
+    const antes = { ...escolher("a=1&b=4", { regras: regras(DUAS), ultima: job() }) };
+    expect(seguirAsBases(antes, { ...de, tocadas: [] })).toMatchObject({ escolha: { conciliacao: 11 }, porServir: [] });
+    expect(seguirAsBases(antes, { ...de, tocadas: ["conciliacao"] }).escolha.conciliacao).toBe(10);
+});
+
+it("a enviada fica, com a explicação se é a que serve; se saiu da lista, volta a seguir as bases", () => {
+    const servem = { conciliacao: [11] };
+    expect(seguir({ servem, enviadas: { conciliacao: 10 } })).toMatchObject({ escolha: { conciliacao: 10 }, porServir: [] });
+    expect(seguir({ servem, enviadas: { conciliacao: 11 } })).toMatchObject({ escolha: { conciliacao: 11 }, porServir: ["conciliacao"] });
+    expect(seguir({ servem: undefined, enviadas: { conciliacao: 11 } })).toMatchObject({ escolha: { conciliacao: 11 }, porServir: [] });
+    expect(seguir({ servem, enviadas: { conciliacao: 99 } }).escolha.conciliacao).toBe(11);
+    expect(seguir({ servem, enviadas: { conciliacao: 11 }, tocadas: ["conciliacao"] }).escolha.conciliacao).toBe(10);
+});
+
 it("sem nenhuma conciliação feita, vem a usada mais recentemente das que servem", () => {
     expect(seguir({ ultima: undefined, servem: { conciliacao: [11, 10] } })).toMatchObject({ escolha: { conciliacao: 11 }, porServir: ["conciliacao"] });
 });
