@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Layout } from "@/components/Layout";
 import { pegarArquivos } from "@/lib/arquivosPendentes";
 import { fetchBases } from "@/services/baseService";
@@ -830,6 +830,52 @@ it("tentar de novo o que ficou sem resposta é o mesmo pedido, também depois de
     expect(b).toBe(a);
     expect(c).not.toBe(a);
     expect(d).toBe(a);
+});
+
+describe("depois de uma resposta que se perdeu, tentar de novo", () => {
+    /** Os identificadores de antes e de depois de a tela mostrar o que `mudar` deixa. */
+    const antesEDepois = async (mudar: () => void) => {
+        servidor.bases = [{ ...RAZAO_11, leituras: 1 }, { ...LIVRO_11, leituras: 1 }];
+        servidor.conciliacao = [{ ...regra(10, "Razão x Livro"), chaves_contabil: { CHAVE_1: ["nota"] }, keys: [{ key_identifier: "CHAVE_1", usos: 1 }], usos: 1, updated_at: "1" }];
+        servidor.estorno = [{ ...regra(20, "Estorno por documento", 1), coluna_a: "doc" }];
+        vi.mocked(createConciliacao).mockRejectedValue(new Error("Network Error"));
+        const { usuario, cache } = await abrir("?a=2&b=5");
+        await usuario.click(botao());
+        await screen.findByRole("alert");
+        mudar();
+        await act(() => cache.invalidateQueries());
+        await usuario.click(botao());
+        await waitFor(() => expect(pedidos()).toHaveLength(2));
+        return pedidos().map((p) => p.identificador);
+    };
+    const muda = (qual: "conciliacao" | "estorno" | "mapeamento", campos: object) => () => {
+        servidor[qual] = servidor[qual].map((r) => ({ ...(r as object), ...campos }));
+    };
+
+    it.each<[string, () => void]>([
+        ["uma base foi lida de novo", () => (servidor.bases = servidor.bases.map((b) => (b.id === 5 ? { ...b, leituras: 2 } : b)))],
+        ["uma base está sendo lida", () => (servidor.bases = servidor.bases.map((b) => (b.id === 5 ? { ...b, ingest_status: "RUNNING", ingest_in_progress: true } : b)))],
+        ["o período de uma base mudou", () => (servidor.bases = servidor.bases.map((b) => (b.id === 5 ? { ...b, periodo: "12/2025", periodoChave: "2025-12" } : b)))],
+        ["as colunas de uma chave mudaram", muda("conciliacao", { chaves_contabil: { CHAVE_1: ["doc"] } })],
+        ["a diferença aceita mudou", muda("conciliacao", { limite_diferenca_imaterial: 5 })],
+        ["a ordem das chaves mudou", muda("conciliacao", { keys: [{ key_identifier: "CHAVE_2" }, { key_identifier: "CHAVE_1" }] })],
+        ["uma coluna do estorno mudou", muda("estorno", { coluna_a: "numero" })],
+        ["os pares do mapeamento mudaram", muda("mapeamento", { mapeamentos: [{ coluna_contabil: "a", coluna_fiscal: "b" }] })],
+    ])("é outro pedido se %s", async (_, mudar) => {
+        const [antes, depois] = await antesEDepois(mudar);
+        expect(antes).toBeTruthy();
+        expect(depois).toBeTruthy();
+        expect(depois).not.toBe(antes);
+    });
+
+    it("é o mesmo pedido se só mudou o que muda sozinho", async () => {
+        const [antes, depois] = await antesEDepois(() => {
+            muda("conciliacao", { usos: 2, usos_sem_copia: 1, updated_at: "2", keys: [{ key_identifier: "CHAVE_1", usos: 2 }] })();
+            muda("estorno", { usos: 9, updated_at: "2" })();
+            servidor.bases = servidor.bases.map((b) => ({ ...b, updated_at: "2", versao: 7, pode_mudar: true }));
+        });
+        expect(depois).toBe(antes);
+    });
 });
 
 it("o pedido diz as regras e as bases como a tela as mostrou, só as que vão ser usadas", async () => {

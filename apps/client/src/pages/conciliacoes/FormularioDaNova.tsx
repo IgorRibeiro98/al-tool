@@ -25,6 +25,32 @@ const COLUNAS = "minmax(0,1fr) minmax(320px,1.15fr) minmax(0,1fr)";
 /** Uma regra ou uma base não é mais a que a tela mostrou, e por isso o app recusou. */
 const telaAtrasada = (erro: unknown) => (erro as { response?: { data?: { codigo?: string } } }).response?.data?.codigo === "TELA_ATRASADA";
 
+/** Os campos das regras que o app compara com o que a tela mostrou (`tela_atrasada.py`). Outros, como `usos`, mudam sozinhos. */
+const COMPARADOS = [
+    "chaves_contabil",
+    "chaves_fiscal",
+    "coluna_conciliacao_contabil",
+    "coluna_conciliacao_fiscal",
+    "inverter_sinal_fiscal",
+    "limite_diferenca_imaterial",
+    "coluna_a",
+    "coluna_b",
+    "coluna_soma",
+    "coluna_indicador",
+    "valor_cancelado",
+    "valor_nao_cancelado",
+    "mapeamentos",
+];
+
+/** Com isto diferente, o mesmo pedido é outro: repetir o de antes traria a conciliação feita com os dados antigos. */
+const oQueMudaOResultado = ({ regras, bases }: NonNullable<PedidoDeConciliacao["mostrado"]>) => [
+    Object.values(regras).map((r) => {
+        const regra = (r ?? {}) as Record<string, unknown> & { keys?: { key_identifier: string }[] };
+        return [...COMPARADOS.map((campo) => regra[campo]), regra.keys?.map((k) => k.key_identifier)];
+    }),
+    bases.map((b) => [b.id, b.periodo, b.leituras]),
+];
+
 /** Lado vazio fica vazio, e não ausente: ausente, voltariam as bases da conciliação repetida. */
 function comAsBases(busca: string, escolha: Record<Lado, number[]>): string {
     const url = new URLSearchParams(busca);
@@ -119,7 +145,7 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
     });
     // O estado só chega na próxima renderização, e o segundo clique de um duplo vem antes dela.
     const enviando = useRef(false);
-    /** O identificador de cada pedido já feito nesta tela. */
+    /** O identificador de cada pedido já feito nesta tela, com o que ela mostrava. */
     const envios = useRef(new Map<string, string>());
 
     const conciliar = (e: FormEvent) => {
@@ -146,9 +172,6 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
             basesContabeis: enviadas("a"),
             basesFiscais: enviadas("b"),
         };
-        const texto = JSON.stringify(pedido);
-        const identificador = envios.current.get(texto) ?? novoIdentificador();
-        envios.current.set(texto, identificador);
         const usadas = [...etapas, ...(pedido.configMapeamentoId ? (["mapeamento"] as const) : [])];
         const mostrado = {
             regras: Object.fromEntries(usadas.map((tipo) => [tipo, regras[tipo].find((r) => r.id === escolha[tipo])])),
@@ -156,6 +179,9 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
                 .flatMap((l) => marcadas[l])
                 .map((b) => ({ id: b.id, nome: b.nome, periodo: b.periodo, leituras: lendo(b) ? undefined : b.leituras })),
         };
+        const texto = JSON.stringify([pedido, oQueMudaOResultado(mostrado)]);
+        const identificador = envios.current.get(texto) ?? novoIdentificador();
+        envios.current.set(texto, identificador);
         envio.mutate(
             { ...pedido, mostrado, identificador },
             {
