@@ -6,6 +6,7 @@ import { CarregandoPagina, Layout } from "@/components/Layout";
 import { ENDERECO, situacaoDaLicenca, useLicenca } from "@/hooks/useLicenca";
 import { novoQueryClient } from "@/lib/queryClient";
 import { SoSemLicenca } from "@/pages/licenca/SoSemLicenca";
+import { PaginaQuebrada } from "@/pages/PaginaQuebrada";
 import { enderecoDaRegra, TIPOS, type Tipo } from "@/pages/regras/tipos";
 import { ThemeProvider } from "next-themes";
 
@@ -87,7 +88,7 @@ export const Rotas = () => (
 
 const App = () => {
     // Um roteador de dados, com as rotas de sempre dentro: só ele deixa perguntar antes de voltar (`useSairSemSalvar`).
-    const [roteador] = useState(() => createBrowserRouter([{ path: "*", element: <Rotas /> }]));
+    const [roteador] = useState(() => createBrowserRouter([{ path: "*", element: <Rotas />, errorElement: <PaginaQuebrada /> }]));
     return (
         <ThemeProvider attribute="class" defaultTheme="system">
             <QueryClientProvider client={queryClient}>
