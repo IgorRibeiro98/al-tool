@@ -179,18 +179,31 @@ def test_base_que_nao_existe(c: Cenario) -> None:
 @pytest.mark.parametrize("la, dinheiro, aqui, marca", [
     (["Nota", "", "Valor"], ["col_1"], ["Nota", "", "Valor"], True),
     (["Nota", "", "Valor", "X"], ["col_1"], ["Nota", "Valor", "", "X"], False),
+    (["Nota", "Data", "", "", "CFOP", "ICMS"], ["col_3"],
+     ["Nota", "Data", "Serie", "", "", "CFOP", "ICMS"], False),
     (["Nota", "", "Valor"], ["col_1"], ["Nota", "Valor"], False),
     (["Nota", "Valor", "Valor"], ["valor_2"], [" nota", "VALOR", "Valor "], True),
     ([*CAB, "Valor"], ["valor"], CAB, False),
     ([*CAB, "Valor"], ["valor", "valor_2"], CAB, True),
     ([*CAB, "ICMS ST"], ["icms_st"], CAB, False),
-], ids=["sem título", "sem título, outro lugar", "sem título, só lá", "repetido", "repetido só lá",
+], ids=["sem título", "sem título, outro lugar", "sem título, andou",
+        "sem título, só lá", "repetido", "repetido só lá",
         "repetido só lá, todas marcadas", "a marcada não existe aqui"])
 def test_so_sugere_se_a_copia_marcaria(  # type: ignore[no-untyped-def]
         c: Cenario, la, dinheiro, aqui, marca) -> None:
     jan, fev = _base(c, "01/2030", cab=la, dinheiro=dinheiro), _base(c, "02/2030", cab=aqui)
     assert _sugerida(c, fev) == (jan if marca else None)
     assert (_copiadas(c, jan, fev) > 0) == marca
+
+
+def test_com_os_mesmos_titulos_a_sem_titulo_vale_pelo_lugar(c: Cenario) -> None:
+    jan = _base(c, "01/2030", cab=["Nota", "", "", "Fim"], dinheiro=["col_2"])
+    fev = _base(c, "02/2030", cab=["", "Nota", "", "", "Fim"], header_coluna_inicial=2)
+    c.marcar_monetaria(fev, "col_2")  # a primeira sem título, e não a de lá
+    assert _sugerida(c, fev) == jan
+    assert _copiadas(c, jan, fev) == 1
+    assert [x["is_monetary"] for x in c.bases.get_columns(fev)] == [0, 1, 1, 0]
+    assert _sugerida(c, fev) is None
 
 
 def test_as_colunas_do_app_nao_contam_no_layout_nem_na_copia(c: Cenario) -> None:

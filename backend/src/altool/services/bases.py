@@ -12,7 +12,8 @@ import math
 import os
 import sqlite3
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from math import ceil
 from pathlib import Path
 from typing import Any, Callable
@@ -113,50 +114,70 @@ def numeros_das_celulas(
     return out
 
 
-_PorTitulo = Mapping[tuple[str, str], list[sqlite3.Row]]
+@dataclass(frozen=True)
+class _Planilha:
+    """As colunas de uma base, para achar as de outra que são as mesmas. Sem a `ABS` e a `Inverter`."""
+
+    layout: tuple[str, ...]  # os títulos, na ordem; as que o app criou não entram
+    por_titulo: Mapping[str, list[sqlite3.Row]]
+    sem_titulo: list[sqlite3.Row]
 
 
-def _agrupar(colunas: Iterable[sqlite3.Row]) -> _PorTitulo:
-    """As colunas da planilha, na ordem dela, pelo título. Sem título, cada uma fica sozinha."""
-    grupos: dict[tuple[str, str], list[sqlite3.Row]] = defaultdict(list)
+def _planilha(colunas: Sequence[sqlite3.Row]) -> _Planilha:
+    """`colunas` são as linhas de `base_columns` da base, na ordem."""
+    por_titulo: dict[str, list[sqlite3.Row]] = defaultdict(list)
     for c in colunas:
         if c["derivada"] is None:
-            titulo = str(c["excel_name"] or "").strip().casefold()
-            grupos[titulo, "" if titulo else c["sqlite_name"]].append(c)
-    return grupos
+            por_titulo[str(c["excel_name"] or "").strip().casefold()].append(c)
+    sem_titulo = por_titulo.pop("", [])
+    return _Planilha(tuple(c.titulo for c in da_planilha(colunas)), por_titulo, sem_titulo)
 
 
-def _por_titulo(tx: sqlite3.Connection, base_id: int) -> _PorTitulo:
-    return _agrupar(tx.execute(
-        "SELECT * FROM base_columns WHERE base_id=? ORDER BY col_index", (base_id,)))
+def _ler_planilha(tx: sqlite3.Connection, base_id: int) -> _Planilha:
+    return _planilha(tx.execute(
+        "SELECT * FROM base_columns WHERE base_id=? ORDER BY col_index", (base_id,)).fetchall())
+
+
+def _mesmas_colunas(
+    la: _Planilha, daqui: _Planilha
+) -> Iterator[tuple[list[sqlite3.Row], list[sqlite3.Row]]]:
+    """Os grupos (de lá, daqui) de mesmo título. Mais de uma num grupo: o título se repete.
+
+    A sem título só tem par se as planilhas têm exatamente os mesmos títulos, e é a do mesmo lugar:
+    uma coluna que entra antes dela desloca o nome interno (`col_4`), que passa a ser de outra.
+    """
+    for titulo, aqui in daqui.por_titulo.items():
+        yield la.por_titulo.get(titulo, []), aqui
+    if any(la.layout) and la.layout == daqui.layout:
+        for de_la, deste in zip(la.sem_titulo, daqui.sem_titulo):
+            yield [de_la], [deste]
 
 
 def _dinheiro_pelo_titulo(tx: sqlite3.Connection, de: int, para: int) -> list[int]:
     """As colunas de `para` que em `de` são dinheiro."""
-    return [c["id"] for c in _que_viram_dinheiro(_por_titulo(tx, de), _por_titulo(tx, para))]
+    return [c["id"] for c in _que_viram_dinheiro(_ler_planilha(tx, de), _ler_planilha(tx, para))]
 
 
-def _que_viram_dinheiro(la: _PorTitulo, daqui: _PorTitulo) -> list[sqlite3.Row]:
+def _que_viram_dinheiro(la: _Planilha, daqui: _Planilha) -> list[sqlite3.Row]:
     """As colunas `daqui` que em `la` são dinheiro, já marcadas aqui ou não.
 
     Título repetido as mesmas vezes: a primeira com a primeira. Em número diferente não dá para saber
     qual é qual, e só vale o que vale para todas de lá. Marca na coluna errada muda a conciliação.
     """
     achadas: list[sqlite3.Row] = []
-    for chave, aqui in daqui.items():
-        marcas = [bool(c["is_monetary"]) for c in la.get(chave, [])]
+    for de_la, aqui in _mesmas_colunas(la, daqui):
+        marcas = [bool(c["is_monetary"]) for c in de_la]
         if len(marcas) != len(aqui):
             marcas = [bool(marcas) and all(marcas)] * len(aqui)
         achadas += [c for c, dinheiro in zip(aqui, marcas) if dinheiro]
     return achadas
 
 
-def _coluna_pelo_titulo(tx: sqlite3.Connection, de: int, para: int, coluna: str) -> str | None:
-    """A de `para` com o título que `coluna` tem em `de`, pela regra do dinheiro. None se não há, ou se
-    ele se repete num dos lados: o nome interno serviria a outra ("Valor R$" e "Valor R%" dão o mesmo)."""
-    for chave, la in _por_titulo(tx, de).items():
+def _a_mesma_coluna(tx: sqlite3.Connection, de: int, para: int, coluna: str) -> str | None:
+    """A de `para` que é a `coluna` de `de`, pela regra do dinheiro. None se não há, ou se o título se
+    repete num dos lados: o nome interno serviria a outra ("Valor R$" e "Valor R%" dão o mesmo)."""
+    for la, aqui in _mesmas_colunas(_ler_planilha(tx, de), _ler_planilha(tx, para)):
         if coluna in [c["sqlite_name"] for c in la]:
-            aqui = _por_titulo(tx, para).get(chave, [])
             return str(aqui[0]["sqlite_name"]) if len(la) == len(aqui) == 1 else None
     return None
 
@@ -439,15 +460,14 @@ class BasesService:
         for c in linhas:
             colunas[c["base_id"]].append(c)
 
-        layout = [c.titulo for c in da_planilha(colunas[base_id])]
-        if not any(layout):  # sem título nenhum, nada diz que as colunas são as mesmas
+        aqui = _planilha(colunas[base_id])
+        if not any(aqui.layout):  # sem título nenhum, nada diz que as colunas são as mesmas
             return None
-        aqui = _agrupar(colunas[base_id])
         for outra in sorted(outras, reverse=True,
                             key=lambda b: (normalizar_periodo(b["periodo"]) or "", b["id"])):
-            la = colunas[outra["id"]]
-            if (any(c["is_monetary"] == 0 for c in _que_viram_dinheiro(_agrupar(la), aqui))
-                    and parecidos([c.titulo for c in da_planilha(la)], layout)):
+            la = _planilha(colunas[outra["id"]])
+            if (any(c["is_monetary"] == 0 for c in _que_viram_dinheiro(la, aqui))
+                    and parecidos(la.layout, aqui.layout)):
                 return dict(outra)
         return None
 
@@ -521,15 +541,19 @@ class BasesService:
         if not coluna:
             return []
         with self._store.tx() as tx:
-            aqui = _coluna_pelo_titulo(tx, referencia, base_id, coluna)
+            aqui = _a_mesma_coluna(tx, referencia, base_id, coluna)
         if aqui is None:
             titulo = next((str(c["excel_name"] or "").strip() for c in self.get_columns(referencia)
-                           if c["sqlite_name"] == coluna), "") or coluna
+                           if c["sqlite_name"] == coluna), "")
+            motivo = (
+                f'"{titulo}", não existe nesta planilha, ou aparece mais de uma vez numa das duas.'
+                if titulo else
+                f'"{titulos.sem_titulo(coluna)}", só poderia ser reconhecida numa planilha com '
+                "exatamente os mesmos títulos.")
             return [Aviso(
                 "COLUNA_VALOR_AUSENTE", ALERTA,
-                f'A coluna de valor da base de referência, "{titulo}", não existe nesta planilha, ou '
-                "aparece mais de uma vez numa das duas. Escolha a coluna de valor para criar ABS e "
-                "Inverter.", 1)]
+                f"A coluna de valor da base de referência, {motivo} Escolha a coluna de valor para "
+                "criar ABS e Inverter.", 1)]
         colunas_valor.definir(self._store, self._data, base_id, aqui)
         return []
 

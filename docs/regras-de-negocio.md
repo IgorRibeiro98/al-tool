@@ -113,7 +113,8 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
   que usar a base. Vale o que vier primeiro, e a tela pode trocar depois.
 - **Pela referência:** é a coluna com o mesmo título da de lá, pela regra das monetárias (1.7), e não a de
   mesmo nome interno: "Valor R$" e "Valor R%" dão o mesmo. Se o título não está na planilha, ou se repete
-  numa das duas, nenhuma é escolhida, e o aviso `COLUNA_VALOR_AUSENTE` pede para escolher.
+  numa das duas, ou se ela não tem título e as planilhas não têm os mesmos títulos (1.7), nenhuma é
+  escolhida, e o aviso `COLUNA_VALOR_AUSENTE` pede para escolher.
 - As três colunas ficam monetárias.
 - Se a planilha já tem uma coluna com esse nome, a do app se chama `ABS (AL-Tool)`; a original não
   muda.
@@ -152,13 +153,17 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
   - **Com título:** o mesmo título, sem contar espaços nas pontas nem maiúsculas. Acento conta.
   - **Título repetido:** se as duas bases o têm o mesmo número de vezes, a primeira vale para a
     primeira, a segunda para a segunda. Se não, só marca quando todas as de lá são monetárias.
-  - **Sem título:** só a do mesmo lugar na planilha (`col_5`), e se lá ela também não tem título.
+  - **Sem título:** só entre planilhas com exatamente os mesmos títulos, na mesma ordem (só os espaços nas
+    pontas não contam), e pelo lugar entre eles, não pelo nome interno (`col_5`): a tabela pode começar
+    em outra coluna. Se um título mudou ou uma coluna entrou, a sem título fica sem a marca. O mesmo vale
+    para a coluna de valor herdada da referência (1.6.1).
   - As que o app cria (`ABS` e `Inverter`) não contam, de nenhum dos lados: vêm da coluna de valor
     (1.6.1).
 - **De que base copiar:** para uma base lida e sem referência (ou com a referência excluída), o app acha a
   base cujo formato sugerir, e só copia se a pessoa pedir (`GET /api/bases/{id}/parecida`). Ela já foi
   lida, é do mesmo lado e do mesmo subtipo, se a base tem um, e tem pelo menos 80% dos títulos do maior
-  dos dois layouts em comum, pela comparação acima; as colunas criadas pelo app não contam. Só entra a que
+  dos dois layouts em comum, pela comparação acima; nessa conta do layout, as colunas criadas pelo app não
+  entram, mas a marca de uma cópia de botão (`abs_x`) ainda pode ser copiada para a de mesmo nome. Só entra a que
   marcaria ao menos uma coluna que aqui está sem marca, pelas mesmas regras da cópia. Vale a de período
   mais novo (o que não é mês e ano fica por último) e, no empate, a importada por último. Base sem título
   nenhum não recebe sugestão. A que está sendo lida de novo, ou cuja releitura falhou, vale com os
@@ -1176,7 +1181,7 @@ Ver a seção 1.1.
 | 25/12/2026 | 1.5 | Exportação: a coluna de valor mantém o sinal original, e a `Inverter` é a que zera |
 | 25/12/2026 | 1.6 | Colunas que mudaram de nome: confirmação, memória na chave e na regra, e cópias criadas ao rodar (1.6.1, 1.7 e 2.8.1) |
 | 25/12/2026 | 1.7 | Quais regras servem para as bases marcadas (2.8.1) |
-| 25/12/2026 | 1.8 | A base de que sugerir copiar o formato (1.7) |
+| 25/12/2026 | 1.8 | A base de que sugerir copiar o formato; a coluna sem título só recebe a marca entre planilhas de mesmos títulos (1.6.1 e 1.7) |
 
 ---
 
