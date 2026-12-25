@@ -372,6 +372,9 @@ não vale em outra em que ninguém confirmou.
     para ela;
   - na base da regra ela com certeza veio da planilha (título diferente do nome interno), e a daqui é
     `ABS`, `Inverter` ou cópia do app, que também não se cria para substituí-la.
+- **Limite, coluna sem título na regra:** se a própria regra usa uma coluna sem título (`col_2`) e a
+  tabela do mês começa em outra coluna da planilha, `col_2` pode existir e ser outra coluna. Ela conta
+  como **igual**, sem pergunta, mesmo com outro nome já confirmado. Dê um título à coluna na planilha.
 
   Uma coluna trazida por atribuição serve pelo nome, com o limite de 1.6.1.
 - **`ABS`, `Inverter` e cópias:** quem se procura, se mostra e se lembra é a coluna de origem. Achada
