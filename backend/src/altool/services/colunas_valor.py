@@ -86,7 +86,8 @@ def _alvo(
     """A coluna para guardar `expr`, e se falta gravar: `nome`, ou `nome_2`… se ele é de outra coisa.
 
     Só serve uma coluna existente se já tem esses valores, ou se é do mesmo dono (`derivada`).
-    Cópia de botão não tem marca: o dono é a coluna e a operação (`copia_de`) que o nome diz.
+    Cópia de botão não tem marca: o dono é a coluna e a operação (`copia_de`) que o nome diz. Sem
+    `copia_de`, nenhuma é regravada.
     """
     existentes = colunas_da_tabela(con, tabela)
     n, alvo = 1, nome
@@ -95,9 +96,12 @@ def _alvo(
         if col is None or col["derivada"] or col["excel_name"] == alvo:  # não veio da planilha
             if not _difere(con, tabela, alvo, expr):
                 return alvo, False
-            # "b": cópia de botão troca o sinal nos dois lados, e `inverter_a_x` é a de `a_x`.
-            if col is not None and col["derivada"] == derivada and (
-                    derivada or origem(alvo, "b", listadas, None) == copia_de):
+            if col is not None and col["derivada"] == derivada and (derivada or copia_de and (
+                    # "b": cópia de botão troca o sinal nos dois lados, e `inverter_a_x` é a de `a_x`.
+                    origem(alvo, "b", listadas, None) == copia_de
+                    # No primeiro nome, o `_2` de um título repetido só seria número de desempate
+                    # se o nome sem ele estivesse ocupado, na lista ou fora dela.
+                    or alvo == nome != _sem_numero(nome) and _sem_numero(nome) not in existentes)):
                 return alvo, True
         n += 1
         alvo = f"{nome}_{n}"
@@ -143,11 +147,13 @@ def _listar(
 
 
 def criar_manual(
-    store: MetadataStore, data: DuckDBStore, base_id: int, coluna: str, op: str
+    store: MetadataStore, data: DuckDBStore, base_id: int, coluna: str, op: str, *,
+    refazer: bool = True,
 ) -> tuple[str, bool]:
     """Botão da tela: `abs_x` ou `inverter_x`, esta sempre com o sinal trocado.
 
-    Devolve o nome da cópia e se ela já estava na lista da base.
+    Com `refazer`, a cópia velha desta coluna é refeita no lugar. Sem ele, nada é regravado: só
+    serve a que já tem esses valores. Devolve o nome da cópia e se ela já estava na lista da base.
     """
     nome = f"{op.lower()}_{coluna}"
     with data.use() as con:
@@ -158,11 +164,13 @@ def criar_manual(
         expr = _expressao(f'"{coluna}"', op, troca_sinal=True,
                           ponto_milhar=usa_ponto_milhar(con, tabela, coluna))
         nome, falta = _alvo(con, tabela, listadas, nome, expr, derivada=None,
-                            copia_de=(coluna, op))
-        tabela = _gravar_na_base(store, con, base_id, tabela, {nome: expr} if falta else {})
-        with store.tx() as tx:
-            _listar(tx, base_id, nome, nome, None)
-            versoes.mudou(tx, base_id, tabela)
+                            copia_de=(coluna, op) if refazer else None)
+        if falta:
+            tabela = _gravar_na_base(store, con, base_id, tabela, {nome: expr})
+        if falta or nome not in listadas:
+            with store.tx() as tx:
+                _listar(tx, base_id, nome, nome, None)
+                versoes.mudou(tx, base_id, tabela)
     return nome, nome in listadas
 
 
@@ -196,7 +204,8 @@ def origem(
     """De que coluna `coluna` sai, e como: ABS, INVERTER (sinal trocado) ou MESMO.
 
     `listadas` e `coluna_valor` são os da base em que ela está. (`coluna`, None) se não é derivada,
-    ou se o nome não diz de qual das duas ela saiu.
+    ou se o nome não diz de qual das duas ela saiu. Com a base da regra excluída (`listadas` vazia),
+    no lado A `inverter_a_x` é lida pelo prefixo, como MESMO de `x`.
     """
     col = listadas.get(coluna)
     if col is not None and not col["do_app"]:
@@ -219,11 +228,10 @@ def origem(
 
     achadas, sem_numero = fontes(coluna), _sem_numero(coluna)
     inteiras = [x for x in achadas if x[0] in listadas]
-    cortadas = [x for x in fontes(sem_numero) if x[0] in listadas]
-    # O `_2` é do título repetido (`total_2`) ou da cópia de `total`, que achou o nome ocupado
-    # pela planilha? Havendo as duas e o ocupado, não dá para saber, e quem decide é a pessoa.
-    ocupado = sem_numero != coluna and sem_numero in listadas and not listadas[sem_numero]["do_app"]
-    if inteiras and cortadas and ocupado:
+    cortadas = [x for x in fontes(sem_numero) if x[0] in listadas and sem_numero != coluna]
+    # O `_2` é do título repetido (`total_2`) ou da cópia de `total`, que achou o nome ocupado,
+    # talvez por uma coluna fora da lista? Havendo as duas, quem decide é a pessoa.
+    if inteiras and cortadas:
         return coluna, None
     if inteiras or cortadas:
         return (inteiras or cortadas)[0]
@@ -235,17 +243,20 @@ def derivada_de(
 ) -> tuple[str, str | None]:
     """A derivada de `fonte` com esse `efeito` nesta base: o nome e o que falta criar.
 
+    Só valem as marcadas pelo app e as previstas: o nome de uma cópia não prova os valores dela.
     A operação é a que falta pedir a `criar_manual`, ou None. `valor` é a coluna de valor da
     rodada neste lado, já com o nome que tem nesta base.
     """
     listadas = _listadas(store, base_id)
     escolhida = atual(store, base_id)
-    # As marcadas antes das cópias de botão: o app as recalcula quando o valor muda.
-    do_app = sorted((n for n, col in listadas.items() if col["do_app"]),
-                    key=lambda n: not listadas[n]["derivada"])
-    for nome in (*do_app, *sorted(previstas(store, base_id, valor))):
-        if origem(nome, lado, listadas, escolhida) == (fonte, efeito):
+    for nome, col in listadas.items():
+        if col["derivada"] and origem(nome, lado, listadas, escolhida) == (fonte, efeito):
             return nome, None
+    if valor and _fonte(valor, listadas) == fonte:
+        # Das previstas se sabe a fonte: só com ela, o nome não é ambíguo.
+        for nome in sorted(previstas(store, base_id, valor) - listadas.keys()):
+            if origem(nome, lado, {fonte: listadas.get(fonte, {})}, None) == (fonte, efeito):
+                return nome, None
     if efeito == MESMO:  # a própria fonte: `inverter_x` trocaria o sinal
         return fonte, None
     return f"{efeito.lower()}_{fonte}", efeito
