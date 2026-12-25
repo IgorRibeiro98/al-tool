@@ -435,6 +435,10 @@ hora da leitura com a da rodada. O app não afirma nem que a cópia se perdeu ne
 as duas são do mesmo segundo, quando a hora da rodada não está guardada (exportada e sem avisos), ou quando
 uma leitura falhou da rodada em diante: ela pode ter trocado a tabela antes de falhar.
 
+A versão anterior do app lê a base sem mudar `leituras` nem o número de linhas. Ao abrir, uma base que
+trocou de tabela e tem uma leitura que esta versão não fez conta como lida de novo, e também a que tem
+outro número de linhas. Todas são contadas a cada abertura, em segundo plano.
+
 ### 3.8 Tabela de Resultados
 
 - Nome: `atribuicao_result_{runId}`

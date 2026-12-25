@@ -87,8 +87,9 @@ def mudou(tx: sqlite3.Connection, base_id: int, tabela: str | None = None) -> No
     meio, vê o número crescer e relê.
     """
     if not tx.execute(
-            "UPDATE bases SET versao = versao + 1, tabela_sqlite = COALESCE(?, tabela_sqlite) "
-            "WHERE id = ?", (tabela, base_id)).rowcount:
+            "UPDATE bases SET versao = versao + 1, tabela_sqlite = COALESCE(?, tabela_sqlite), "
+            "tabela_vista = COALESCE(?, tabela_sqlite) WHERE id = ?",
+            (tabela, tabela, base_id)).rowcount:
         # Desfaz a transação: não sobram colunas de uma base que não existe.
         raise ValueError("A base foi excluída.")
 

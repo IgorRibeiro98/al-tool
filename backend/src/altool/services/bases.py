@@ -299,6 +299,9 @@ class BasesService:
             header_row=int(base["header_linha_inicial"] or 1),
             start_col=int(base["header_coluna_inicial"] or 1),
         )
+        with self._store.tx() as tx:
+            tx.execute("UPDATE bases SET leitura_vista=(SELECT max(id) FROM ingest_jobs "
+                       "WHERE base_id=bases.id AND status <> 'PENDING') WHERE id=?", (base_id,))
         # Tabela nova a cada importação: a anterior pode ser de uma conciliação já feita.
         table = versoes.proxima_tabela(con, base_id)
         lido = ingest(con, path, table, spec)

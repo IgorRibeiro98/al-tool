@@ -495,16 +495,25 @@ def test_preencher_um_erro_nao_para_os_outros(c, monkeypatch, caplog) -> None:  
     assert "ValueError" in caplog.text and "secreto" not in caplog.text
 
 
-def _depois_de_contar(c: Cenario, monkeypatch: pytest.MonkeyPatch, sql: str) -> None:
-    """Outro trabalho grava `sql` entre a leitura do retroativo e a gravação dele."""
+def _depois_de_contar(
+    c: Cenario, monkeypatch: pytest.MonkeyPatch, sql: str, *, antes: int = 0
+) -> None:
+    """Outro trabalho grava `sql` entre a leitura do retroativo e a gravação dele.
+
+    `antes`: quantas contagens vêm primeiro, sem ninguém no meio.
+    """
     original = c.data.ler
+    vez = 0
 
     @contextmanager
     def ler():  # type: ignore[no-untyped-def]
+        nonlocal vez
+        vez += 1
         with original() as con:
             yield con
-        with c.store.tx() as tx:
-            tx.execute(sql)
+        if vez > antes:
+            with c.store.tx() as tx:
+                tx.execute(sql)
 
     monkeypatch.setattr(c.data, "ler", ler)
 
@@ -531,7 +540,7 @@ def test_preencher_nao_passa_por_cima_de_rodada_alterada(c, monkeypatch, novo) -
     _conciliar(c, a, b)
     with c.store.tx() as con:
         con.execute("UPDATE jobs_conciliacao SET resumo=NULL")
-    _depois_de_contar(c, monkeypatch, novo)
+    _depois_de_contar(c, monkeypatch, novo, antes=2)  # as duas bases
     assert retroativo.preencher(c.store, c.data) == 0
 
 

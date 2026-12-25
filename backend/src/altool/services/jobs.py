@@ -93,7 +93,23 @@ def recuperar_interrompidos(store: MetadataStore) -> int:
             "WHERE atribuicao_run_id=atribuicao_runs.id AND status='PENDING')")
         # Ele pode ter sido fechado depois de mudar a tabela de uma base e antes de anotar a versão.
         con.execute("UPDATE bases SET versao = versao + 1")
+        _anotar_leituras_de_outra_versao(con)
     return n
+
+
+def _anotar_leituras_de_outra_versao(con: sqlite3.Connection) -> None:
+    """Quem volta para a versão anterior e lê uma base troca a tabela sem mudar `leituras` nem `linhas`.
+
+    Só a tabela não basta: ela também troca por uma cópia, com os mesmos dados. `linhas` fica vazia
+    até ser contada (`retroativo`).
+    """
+    con.execute(
+        "UPDATE bases SET leituras = leituras + 1, linhas = NULL WHERE tabela_sqlite <> tabela_vista "
+        "AND EXISTS (SELECT 1 FROM ingest_jobs WHERE base_id = bases.id AND status <> 'PENDING' "
+        "AND id > COALESCE(leitura_vista, 0))")
+    con.execute(
+        "UPDATE bases SET tabela_vista = tabela_sqlite, leitura_vista = (SELECT max(id) FROM "
+        "ingest_jobs WHERE base_id = bases.id AND status <> 'PENDING')")
 
 
 # --------------------------------------------------------------- ingest (wrappers)

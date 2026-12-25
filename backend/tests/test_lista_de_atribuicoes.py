@@ -362,6 +362,69 @@ def test_mudar_a_base_sem_a_ler_de_novo_nao_e_relida(c: Copias) -> None:
     assert _relida(c, run, "destino") is False
 
 
+def _pela_versao_antiga(c: Copias, base: int, linhas: list[list], *, falha: bool = False) -> None:
+    """A versão antiga lê a base: tabela e colunas novas, sem `linhas`, `leituras` nem o resto."""
+    antes = c.store.query_one("SELECT * FROM bases WHERE id=?", (base,))
+    assert antes is not None
+    c.reler(base, linhas)
+    novas = ("linhas", "leituras", "versao", "tabela_vista", "leitura_vista")
+    with c.store.tx() as con:
+        con.execute(f"UPDATE bases SET {', '.join(f'{n}=?' for n in novas)} WHERE id=?",
+                    (*(antes[n] for n in novas), base))
+        if falha:  # ao criar ABS, já com a tabela trocada
+            con.execute("UPDATE ingest_jobs SET status='FAILED' WHERE id=(SELECT max(id) FROM ingest_jobs)")
+
+
+def _abrir(c: Copias) -> None:
+    recuperar_interrompidos(c.store)
+    retroativo.preencher(c.store, c.data)
+
+
+@pytest.mark.parametrize("falha", [False, True])
+@pytest.mark.parametrize("linhas", [RAZAO, RAZAO[:3]], ids=["mesmo número", "outro número"])
+def test_base_lida_pela_versao_antiga_conta_como_relida(
+    c: Copias, linhas: list[list], falha: bool
+) -> None:
+    _abrir(c)
+    run = c.copiar()
+    _pela_versao_antiga(c, c.contabil, linhas, falha=falha)
+    _abrir(c)
+    assert c.bases.get_base(c.contabil)["rowCount"] == len(linhas) - 1
+    assert _relida(c, run, "destino") is True
+    assert _relida(c, run, "origem") is False
+    leituras = c.bases.get_base(c.contabil)["leituras"]
+    _abrir(c)
+    assert c.bases.get_base(c.contabil)["leituras"] == leituras
+
+
+def test_numero_de_linhas_errado_mostra_a_leitura_que_ninguem_anotou(c: Copias) -> None:
+    """Um banco que já foi e voltou antes de o app anotar a tabela: só a contagem mostra."""
+    run = c.copiar()
+    _pela_versao_antiga(c, c.contabil, RAZAO[:3])
+    with c.store.tx() as con:
+        con.execute("UPDATE bases SET tabela_vista=NULL, leitura_vista=NULL")
+    _abrir(c)
+    assert c.bases.get_base(c.contabil)["rowCount"] == 2
+    assert _relida(c, run, "destino") is True
+
+
+def test_tabela_trocada_pela_versao_antiga_sem_ler_nao_e_relida(c: Copias) -> None:
+    """Gravar numa base que uma conciliação usa também troca a tabela dela, por uma cópia."""
+    run = c.copiar()
+    with c.store.tx() as con:  # a que falhou aqui não trocou nada
+        con.execute("UPDATE bases SET arquivo_caminho='sumiu.xlsx'")
+    c.bases.enqueue_ingest(c.contabil, reler=True)
+    assert process_pending_once(
+        c.store, "ingest_jobs", lambda j: c.bases.process_ingest(int(j["base_id"])))
+    tabela = c.bases.get_base(c.contabil)["tabela_sqlite"]
+    with c.data.use() as con:
+        con.execute(f'CREATE TABLE "{tabela}9" AS SELECT * FROM "{tabela}"')
+    with c.store.tx() as tx:
+        tx.execute("UPDATE bases SET tabela_sqlite=tabela_sqlite || '9' WHERE id=?", (c.contabil,))
+    _abrir(c)
+    assert _relida(c, run, "destino") is False
+
+
 def test_antiga_sem_nenhuma_base_abre_sem_inventar_nada(c: Copias) -> None:
     run = c.copiar()
     c.sem_fotografia()

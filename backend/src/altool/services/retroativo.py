@@ -1,7 +1,7 @@
 """Completa as contagens e as fotografias do que foi feito antes de elas serem gravadas.
 
 Roda em segundo plano ao abrir o app, ao lado do trabalho do usuário, do mais novo ao mais antigo,
-como as listas mostram: só grava onde a coluna continua vazia e a tabela ainda é a que foi contada.
+como as listas mostram: só grava onde a coluna continua como estava e a tabela ainda é a que foi contada.
 O que não der para contar fica vazio e é tentado de novo na próxima abertura.
 """
 
@@ -26,8 +26,8 @@ def preencher(
     """Devolve quantas bases, conciliações e atribuições preencheu. `parar`: o app está fechando."""
     filas: tuple[tuple[str, str, Callable[..., int]], ...] = (
         ("Base",
-         "SELECT id, tabela_sqlite FROM bases WHERE linhas IS NULL AND tabela_sqlite <> '' "
-         "ORDER BY id DESC",
+         # Todas: a versão anterior do app lê de novo sem gravar o número.
+         "SELECT id, tabela_sqlite, linhas FROM bases WHERE tabela_sqlite <> '' ORDER BY id DESC",
          _base),
         ("Conciliação",
          "SELECT id, result_table_name FROM jobs_conciliacao "
@@ -58,10 +58,12 @@ def _base(store: MetadataStore, data: DuckDBStore, base: sqlite3.Row) -> int:
     tabela = base["tabela_sqlite"]
     with data.ler() as con:
         linhas = _linhas(con, tabela)
-    if linhas is None:
+    if linhas is None or linhas == base["linhas"]:
         return 0
-    return _gravar(store, "UPDATE bases SET linhas=? WHERE id=? AND linhas IS NULL "
-                          "AND tabela_sqlite=?", (linhas, base["id"], tabela))
+    # O número só muda com a leitura: um errado mostra que houve uma que não foi anotada.
+    return _gravar(store, "UPDATE bases SET linhas=?, leituras=leituras + (linhas IS NOT NULL) "
+                          "WHERE id=? AND linhas IS ? AND tabela_sqlite=?",
+                   (linhas, base["id"], base["linhas"], tabela))
 
 
 def _conciliacao(store: MetadataStore, data: DuckDBStore, job: sqlite3.Row) -> int:
