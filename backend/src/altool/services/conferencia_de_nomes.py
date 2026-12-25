@@ -62,6 +62,16 @@ class _Achados:
         return self.iguais.get(u.coluna) or self.fontes[u.fonte]
 
 
+@dataclass(frozen=True)
+class _Respostas:
+    """O que a pessoa confirmou para uma base."""
+
+    usos: list[Uso]
+    achados: _Achados
+    base: dict[str, Any]
+    nomes: list[dict[str, Any]]  # o que `lembrar` recebe, um por coluna da regra
+
+
 class Conferencia:
     def __init__(
         self, store: MetadataStore, data: DuckDBStore, fotos: fotografia.Fotografo
@@ -189,31 +199,39 @@ class Conferencia:
 
         ValueError, com a frase para a pessoa, se alguma não serve; aí, nada é gravado.
         """
-        por_base: dict[Any, dict[Any, Any]] = {}
+        por_base: dict[Any, dict[Any, list[Any]]] = {}  # {base: {coluna: as escolhidas}}
         for c in confirmadas:
-            por_base.setdefault(c.get("baseId"), {})[c.get("coluna")] = c.get("usar")
+            escolhidas = por_base.setdefault(c.get("baseId"), {}).setdefault(c.get("coluna"), [])
+            if c.get("usar") not in escolhidas:
+                escolhidas.append(c.get("usar"))
         do_pedido = {b["id"]: (lado, b) for lado, do_lado in bases.items() for b in do_lado}
         with self._store.tx() as tx:
-            nomes: list[dict[str, Any]] = []
+            por_layout: dict[tuple[str, tuple[str, ...]], list[_Respostas]] = {}
             for base_id, certas in por_base.items():
                 if base_id not in do_pedido:
                     raise ValueError(
                         "Uma das bases não está nesta conciliação ou ainda não foi lida.")
-                nomes += self._conferidas(job, *do_pedido[base_id], certas)
-            for nome in nomes:
-                lembrar(tx, **nome)
+                lado, base = do_pedido[base_id]
+                layout = tuple(c.titulo for c in colunas_da_planilha(self._store, base_id))
+                por_layout.setdefault((lado, layout), []).append(
+                    self._conferidas(job, lado, base, certas))
+            for iguais in por_layout.values():
+                _recusar_contradicao(iguais)
+            for respostas in (r for iguais in por_layout.values() for r in iguais):
+                for nome in respostas.nomes:
+                    lembrar(tx, **nome)
 
     def _conferidas(
-        self, job: Any, lado: str, base: dict[str, Any], certas: Mapping[Any, Any]
-    ) -> list[dict[str, Any]]:
-        """O que `lembrar` recebe para cada {coluna: usar} de `certas`, se todas servem na base."""
+        self, job: Any, lado: str, base: dict[str, Any], certas: Mapping[Any, list[Any]]
+    ) -> _Respostas:
+        """As respostas de uma base, se cada uma serve nela sozinha. `certas`: {coluna: usar}."""
         usos = self.usos(job, lado)
         achados = self._procurar(usos, lado, base)
         rotulo = fotografia.rotulo_da_base(base)
         planilha = colunas_da_planilha(self._store, base["id"])
         por_nome = {c.nome: c for c in planilha}
         nomes = []
-        for fonte, usar in certas.items():
+        for fonte, escolhidas in certas.items():
             da_fonte = [u for u in usos if u.fonte == fonte]
             if not da_fonte:
                 raise ValueError(f'As regras escolhidas não usam a coluna "{fonte}".')
@@ -221,15 +239,18 @@ class Conferencia:
             if all(achados.de(u).situacao == IGUAL for u in da_fonte):
                 # O nome da regra vale antes de qualquer outro: a escolha não teria efeito.
                 raise ValueError(f'A base "{rotulo}" já tem a coluna "{titulo}".')
-            if usar not in por_nome:
+            if any(usar not in por_nome for usar in escolhidas):
                 raise ValueError(
                     f'A base "{rotulo}" não tem a coluna escolhida para "{titulo}".')
+            if len(escolhidas) > 1:
+                raise ValueError(f'Foram escolhidas duas colunas para "{titulo}" na mesma base: '
+                                 f"{_entre_aspas(base, escolhidas[:2])}.")
+            [usar] = escolhidas
             nomes.append({
                 "donos": _donos(usos, fonte), "lado": lado[-1], "coluna": fonte,
                 "titulos": [c.titulo for c in planilha], "titulo": por_nome[usar].titulo,
                 "nome": usar, "dinheiro": any(u.dinheiro for u in da_fonte), "visto_em": rotulo})
-        _recusar_repetidas(usos, achados, certas, base)
-        return nomes
+        return _Respostas(usos, achados, base, nomes)
 
 
 def _donos(usos: list[Uso], fonte: str) -> list[Dono]:
@@ -283,11 +304,29 @@ def _impedimento(
             if usar:
                 titulos.setdefault(usar, _titulo_na_base(base, usar))
         if len(titulos) > 1:
-            distintos = len(set(titulos.values())) == len(titulos)
             return (f"Estas bases chamam a mesma coluna de nomes diferentes: "
-                    f"{_lista(titulos.values() if distintos else titulos)}. "
+                    f"{_lista(_distintos(titulos))}. "
                     "Concilie uma de cada vez.")
     return None
+
+
+def _recusar_contradicao(iguais: list[_Respostas]) -> None:
+    """ValueError se as respostas, de bases do mesmo lado e layout, não servem juntas.
+
+    O nome é guardado por layout: o que se confirma para uma vale para todas.
+    """
+    juntas: dict[str, str] = {}
+    for respostas in iguais:
+        for nome in respostas.nomes:
+            fonte, usar = nome["coluna"], nome["nome"]
+            if (antes := juntas.setdefault(fonte, usar)) != usar:
+                titulo = next(_numa_linha(u.titulo) for u in respostas.usos if u.fonte == fonte)
+                raise ValueError(
+                    f'Foram escolhidas colunas diferentes para "{titulo}" em planilhas com os '
+                    f"mesmos títulos: {_entre_aspas(respostas.base, [antes, usar])}. "
+                    "Escolha a mesma nas duas.")
+    for respostas in iguais:
+        _recusar_repetidas(respostas.usos, respostas.achados, juntas, respostas.base)
 
 
 def _recusar_repetidas(
@@ -324,6 +363,16 @@ def _titulo_na_base(base: dict[str, Any], coluna: str) -> str:
     """O título da coluna na base, ou o nome interno se ela não tem um."""
     return next((t for c in base["colunas"] if c["nome"] == coluna
                  and (t := _numa_linha(c["titulo"]))), coluna)
+
+
+def _distintos(titulos: Mapping[str, str]) -> list[str]:
+    """De {nome interno: título}, os títulos; ou os nomes, se há título repetido."""
+    repetido = len(set(titulos.values())) < len(titulos)
+    return list(titulos if repetido else titulos.values())
+
+
+def _entre_aspas(base: dict[str, Any], colunas: Iterable[str]) -> str:
+    return _lista(f'"{x}"' for x in _distintos({c: _titulo_na_base(base, c) for c in colunas}))
 
 
 def _lista(itens: Iterable[str]) -> str:

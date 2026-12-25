@@ -309,3 +309,45 @@ def test_base_ainda_nao_lida_nao_e_conferida(m: Meses) -> None:
 
 def _guardados(m: Meses) -> int:
     return int(m.store.query_one("SELECT count(*) FROM nomes_de_coluna")[0])  # type: ignore[index]
+
+
+# ------------------------------------------- respostas que se contradizem no mesmo pedido
+@pytest.mark.parametrize("de_b2,de_b3,frase", [
+    ({"vl_icms_st": "valor_do_icms_st"}, {"vl_icms_st": "obs_"},
+     'Foram escolhidas colunas diferentes para "VL_ICMS_ST" em planilhas com os mesmos títulos: '
+     '"Valor do ICMS ST" e "Obs.". Escolha a mesma nas duas.'),
+    ({"periodo": "per_odo"}, {"numeronf": "per_odo"},
+     'Na mesma chave, "Período" não pode ficar no lugar de "NumeroNF" e de "Periodo".')])
+def test_planilhas_iguais_com_respostas_que_nao_combinam(
+    m: Meses, de_b2: dict[str, str], de_b3: dict[str, str], frase: str,
+) -> None:
+    """O nome é guardado por layout: as duas bases ficariam com uma resposta só."""
+    b3 = m.mes("FISCAL", Meses.B2, "03/2030")
+    with pytest.raises(ValueError, match=re.escape(frase)):
+        _confirmar_varias(m, [m.b2, b3], [(m.b2, de_b2), (b3, de_b3)])
+    assert _guardados(m) == 0
+
+
+def test_a_mesma_coluna_duas_vezes_na_mesma_base(m: Meses) -> None:
+    with pytest.raises(ValueError, match=re.escape(
+            'Foram escolhidas duas colunas para "VL_ICMS_ST" na mesma base: '
+            '"Valor do ICMS ST" e "Obs.".')):
+        _confirmar_varias(m, [m.b2], [
+            (m.b2, {"vl_icms_st": "valor_do_icms_st"}), (m.b2, {"vl_icms_st": "obs_"})])
+    assert _guardados(m) == 0
+
+
+def test_a_mesma_resposta_para_planilhas_iguais(m: Meses) -> None:
+    b3 = m.mes("FISCAL", Meses.B2, "03/2030")
+    depois = _confirmar_varias(m, [m.b2, b3], [(m.b2, Meses.CERTAS_B), (b3, Meses.CERTAS_B)])
+    assert {b["baseId"]: {c["coluna"]: (c["situacao"], c["usar"]) for c in b["colunas"]}
+            for b in depois["bases"]} == dict.fromkeys(
+        (m.b2, b3), {c: ("lembrada", usar) for c, usar in Meses.CERTAS_B.items()})
+
+
+def _confirmar_varias(
+    m: Meses, fiscais: list[int], respostas: list[tuple[int, dict[str, str]]]
+) -> dict[str, Any]:
+    return m.concil.confirmar_nomes(m.corpo(m.a1, fiscais, confirmadas=[
+        {"baseId": base, "coluna": coluna, "usar": usar}
+        for base, certas in respostas for coluna, usar in certas.items()]))
