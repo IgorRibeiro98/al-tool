@@ -113,7 +113,8 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
   que usar a base. Vale o que vier primeiro, e a tela pode trocar depois.
 - **Pela referência:** é a coluna com o mesmo título da de lá, pela regra das monetárias (1.7), e não a de
   mesmo nome interno: "Valor R$" e "Valor R%" dão o mesmo. Se o título não está na planilha, ou se repete
-  numa das duas, nenhuma é escolhida, e o aviso `COLUNA_VALOR_AUSENTE` pede para escolher.
+  numa das duas, ou se ela não tem título e as planilhas não têm os mesmos títulos (1.7), nenhuma é
+  escolhida, e o aviso `COLUNA_VALOR_AUSENTE` pede para escolher.
 - As três colunas ficam monetárias.
 - Se a planilha já tem uma coluna com esse nome, a do app se chama `ABS (AL-Tool)`; a original não
   muda.
@@ -152,9 +153,25 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
   - **Com título:** o mesmo título, sem contar espaços nas pontas nem maiúsculas. Acento conta.
   - **Título repetido:** se as duas bases o têm o mesmo número de vezes, a primeira vale para a
     primeira, a segunda para a segunda. Se não, só marca quando todas as de lá são monetárias.
-  - **Sem título:** só a do mesmo lugar na planilha (`col_5`), e se lá ela também não tem título.
+  - **Sem título:** só entre planilhas com exatamente os mesmos títulos, na mesma ordem (só os espaços nas
+    pontas não contam), e pelo lugar entre eles, não pelo nome interno (`col_5`): a tabela pode começar
+    em outra coluna. Se um título mudou ou uma coluna entrou, a sem título fica sem a marca. O mesmo vale
+    para a coluna de valor herdada da referência (1.6.1). Entre planilhas sem título nenhum, a cópia pelo
+    título não marca nada.
   - As que o app cria (`ABS` e `Inverter`) não contam, de nenhum dos lados: vêm da coluna de valor
     (1.6.1).
+- **De que base copiar:** para uma base lida e sem referência (ou com a referência excluída), o app acha a
+  base cujo formato sugerir, e só copia se a pessoa pedir (`GET /api/bases/{id}/parecida`). Ela já foi
+  lida, é do mesmo lado e do mesmo subtipo, se a base tem um, e tem pelo menos 80% dos títulos do maior
+  dos dois layouts em comum, pela comparação acima; nessa conta do layout, as colunas criadas pelo app não
+  entram, mas a marca de uma cópia de botão (`abs_x`) ainda pode ser copiada para a de mesmo nome. Só entra a que
+  marcaria ao menos uma coluna que aqui está sem marca, pelas mesmas regras da cópia. Entre elas,
+  as de mesmo nome vêm primeiro, porque clientes diferentes podem ter o mesmo layout: o nome se compara sem
+  acento, maiúscula, espaço nem pontuação, e sem o período da própria base ("Livro_122025", de 12/2025, é
+  "Livro"; uma data completa ou outro período fica), e um nome vazio não é igual a nenhum. Depois, vale a de período
+  mais novo (o que não é mês e ano fica por último) e, no empate, a importada por último. Sem uma de mesmo
+  nome que marcaria algo, vale a de outro nome. Base sem título nenhum não recebe sugestão. A que está sendo lida de novo, ou cuja releitura falhou, vale com os
+  dados que tinha.
 - **Ler de novo** refaz as marcas: valem as da referência e a da coluna de valor, e as feitas à mão
   se perdem. O mesmo vale sem referência, ou se ela foi excluída: aí só fica a da coluna de valor.
 - **Colunas lembradas** (2.8.1): ao começar cada rodada, o app marca como monetária, na base, a
@@ -418,6 +435,30 @@ não vale em outra em que ninguém confirmou.
   `MAPEAMENTO_PARCIAL`, e também a sem título de que só o nome interno diz que é a mesma, porque aqui
   não se pergunta. **Limite:** uma `abs_x` que o app criou na base vale pelo nome, mesmo que
   tenha saído de outra coluna; só o Comparativo a mostra.
+
+#### Regras que servem (`ConciliacaoService.regras_que_servem`)
+
+`GET /conciliacoes/regras-que-servem?a=1&a=3&b=2` diz, para as bases marcadas em cada lado, que regras de
+conciliação, estorno e cancelamento acham todas as colunas nelas.
+
+- **Serve** a regra que, conferida sozinha, não tem nenhuma coluna em **escolher** nem impede juntar as
+  bases do lado. A **reconhecida** serve, embora ainda falte confirmar, e também a regra que precisa de
+  uma cópia que o app cria ao rodar. Com várias bases num lado, tem de servir a todas.
+- **Lados:** a de conciliação precisa de base nos dois; a de estorno só olha a Base A, e a de
+  cancelamento, a B. Sem base no lado, nenhuma serve. Base que não existe ou não foi lida não conta.
+- **Limite:** com duas bases num lado, a que serve ainda pode ser recusada ao criar, se a regra usa
+  `inverter_a_valor` e as bases têm colunas de valor diferentes, como se diz acima.
+- **Ficam de fora** as regras inativas, as sem chave, com chave sem colunas ou sem alguma das colunas, e
+  as que não se consegue ler, que não atrapalham as outras. Se é o banco que falha, a chamada falha, e não
+  sai uma lista pela metade.
+- **Ordem:** primeiro a da conciliação terminada mais recente que a usou naquela etapa; as nunca usadas
+  no fim, da mais nova à mais antiga.
+- Só confere nomes: não grava nada, não lê valores da planilha nem calcula sugestões.
+- **Em Nova conciliação**, com mais de uma regra ativa de um tipo, vem a da última conciliação, se ela
+  serve; senão, a primeira da lista, e a tela diz por quê. Se nenhuma serve, ou se a resposta não vem em
+  5 segundos, fica a da última. A regra deixa de seguir as bases quando a pessoa a escolhe ou responde
+  por uma coluna dela, e também quando vem de uma conciliação repetida. Conciliar não a prende: se o app
+  recusa, a regra enviada fica na tela até as bases mudarem.
 
 ### 2.9 Uso de Workers
 
@@ -1143,6 +1184,8 @@ Ver a seção 1.1.
 | 24/12/2026 | 1.4 | Regra inativa; chaves e pares: nomes podem se repetir |
 | 25/12/2026 | 1.5 | Exportação: a coluna de valor mantém o sinal original, e a `Inverter` é a que zera |
 | 25/12/2026 | 1.6 | Colunas que mudaram de nome: confirmação, memória na chave e na regra, e cópias criadas ao rodar (1.6.1, 1.7 e 2.8.1) |
+| 25/12/2026 | 1.7 | Quais regras servem para as bases marcadas (2.8.1) |
+| 25/12/2026 | 1.8 | A base de que sugerir copiar o formato, a de mesmo nome, fora o mês, primeiro; a coluna sem título só recebe a marca entre planilhas de mesmos títulos (1.6.1 e 1.7) |
 
 ---
 

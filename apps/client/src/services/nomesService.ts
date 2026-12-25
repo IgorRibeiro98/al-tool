@@ -38,3 +38,15 @@ export function confirmarNomes(pedido: PedidoDeConciliacao & { confirmadas: Nome
 export function esquecerNome(id: number): Promise<unknown> {
     return api.delete(`/nomes-de-coluna/${id}`);
 }
+
+/** Por tipo, as regras ativas que acham todas as colunas nas bases, da usada por último à mais antiga. */
+export type QueServem = Record<EtapaConciliacao, number[]>;
+
+/** A tela decide sem a resposta, se ela não vier logo. */
+const ESPERA_MS = 5_000;
+
+/** Que regras servem para as bases de cada lado. Não grava nada. */
+export function fetchRegrasQueServem(a: number[], b: number[]): Promise<{ data: QueServem }> {
+    const params = new URLSearchParams([...a.map((id) => ["a", String(id)]), ...b.map((id) => ["b", String(id)])]);
+    return api.get("/conciliacoes/regras-que-servem", { params, timeout: ESPERA_MS });
+}

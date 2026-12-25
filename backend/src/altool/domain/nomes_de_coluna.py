@@ -13,6 +13,7 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from functools import lru_cache
 
 PARECIDO = 0.8
 MAX_SUGESTOES = 5
@@ -57,6 +58,7 @@ class Achado:
     candidatas: tuple[str, ...] = ()  # em *escolher*, as que vão no topo
 
 
+@lru_cache(maxsize=4096)  # cada regra conferida dobra de novo os títulos das mesmas bases
 def dobrar(titulo: str) -> str:
     """O título sem acento, maiúscula, espaço nem pontuação; o "%" fica."""
     return "".join(

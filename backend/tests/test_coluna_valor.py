@@ -178,7 +178,8 @@ def test_referencia_com_coluna_que_nao_existe_avisa(c: Cenario) -> None:
     (["Nota", "Valor"], ["Nota", "Valor", "Valor"], None),
     (["Nota", "Valor", "Valor"], ["Nota", "Valor"], None),
     (["Nota", "Valor", "Valor"], ["Nota", "Valor", "Valor"], None),
-    (["Nota", "", "Fim"], ["Outra", "", "Fim"], ""),
+    (["Nota", "", "Fim"], ["Nota", "", "Fim"], ""),
+    (["Nota", "", "Fim"], ["Outra", "", "Fim"], None),
     (["Nota", "", "Fim"], ["", "Nota", "Fim"], None),
 ])
 def test_a_coluna_de_valor_da_referencia_vale_pelo_titulo(
@@ -194,7 +195,20 @@ def test_a_coluna_de_valor_da_referencia_vale_pelo_titulo(
     assert len(avisos) == (herdada is None)
     if herdada is None:
         assert "ABS" not in titulos.values()
-        assert la[1] in avisos[0]
+        assert (la[1] or "Sem título, coluna B") in avisos[0]
+
+
+def test_a_coluna_de_valor_sem_titulo_segue_o_lugar_e_nao_o_nome(c: Cenario) -> None:
+    """Uma sem título que entra antes leva o `col_2`; e a tabela pode começar em outra coluna."""
+    jan = c.base("CONTABIL", [["Nota", "Data", "", "Fim"], [1, 2, 30, 4]], ext="csv")
+    c.bases.definir_coluna_valor(jan, "col_2")
+    com_outra = c.base("CONTABIL", [["Nota", "Data", "", "", "Fim"], [1, 2, 9, 30, 4]], ext="csv",
+                       reference_base_id=jan)
+    assert c.bases.get_base(com_outra)["coluna_valor"] is None
+    deslocada = c.base("CONTABIL", [["", "Nota", "Data", "", "Fim"], ["", 1, 2, 30, 4]], ext="csv",
+                       reference_base_id=jan, header_coluna_inicial=2)
+    assert c.bases.get_base(deslocada)["coluna_valor"] == "col_3"
+    assert _valores(c, deslocada, "ABS") == ["30.0"]
 
 
 def _dinheiro(c: Cenario, base_id: int) -> dict[str, int]:
@@ -217,12 +231,14 @@ def test_a_base_nova_recebe_as_marcas_de_dinheiro_da_referencia(c: Cenario) -> N
                                  "abs_valor": 1, "inverter_a_valor": 1}
 
 
-def _copiar(c: Cenario, como: str, modelo: int, linhas: list[list]) -> dict[str, int]:
+def _copiar(
+    c: Cenario, como: str, modelo: int, linhas: list[list], **campos: Any
+) -> dict[str, int]:
     """As marcas de uma base nova com `linhas`, vindas de `modelo` por um dos dois caminhos."""
     if como == "na leitura":
-        nova = c.base("CONTABIL", linhas, ext="csv", reference_base_id=modelo)
+        nova = c.base("CONTABIL", linhas, ext="csv", reference_base_id=modelo, **campos)
     else:
-        nova = c.base("CONTABIL", linhas, ext="csv")
+        nova = c.base("CONTABIL", linhas, ext="csv", **campos)
         c.bases.reuse_monetary(modelo, {"targetBaseIds": [nova], "matchBy": "excel_name"})
     return _dinheiro(c, nova)
 
@@ -259,7 +275,7 @@ def test_o_mesmo_arquivo_fica_com_as_mesmas_marcas(c: Cenario, como: str, cabeca
 
 
 @DOIS_CAMINHOS
-def test_coluna_sem_titulo_so_vale_no_mesmo_lugar(c: Cenario, como: str) -> None:
+def test_coluna_sem_titulo_so_vale_entre_planilhas_de_mesmos_titulos(c: Cenario, como: str) -> None:
     jan = c.base("CONTABIL", [["Nota", "", "Valor", "", "Fim"], [1, 2, 3, 4, 5]])
     c.marcar_monetaria(jan, "col_3")
     # Aqui a quarta tem título, ainda que ele seja o nome interno da de lá.
@@ -268,8 +284,47 @@ def test_coluna_sem_titulo_so_vale_no_mesmo_lugar(c: Cenario, como: str) -> None
     # Duas sem título, como lá, mas em outros lugares.
     assert _copiar(c, como, jan, [["", "Nota", "", "Valor"], [1, 2, 3, 4]]) == {
         "col_0": 0, "nota": 0, "col_2": 0, "valor": 0}
+    # No mesmo lugar, mas um título mudou: nada diz que a coluna é a mesma.
     assert _copiar(c, como, jan, [["Nota", " ", "Conta", " ", "Fim"], [1, 2, 3, 4, 5]]) == {
-        "nota": 0, "col_1": 0, "conta": 0, "col_3": 1, "fim": 0}
+        "nota": 0, "col_1": 0, "conta": 0, "col_3": 0, "fim": 0}
+    assert _copiar(c, como, jan, [["Nota ", " ", "Valor", " ", "Fim"], [1, 2, 3, 4, 5]]) == {
+        "nota": 0, "col_1": 0, "valor": 0, "col_3": 1, "fim": 0}
+
+
+@DOIS_CAMINHOS
+def test_a_sem_titulo_que_andou_nao_da_a_marca_a_outra(c: Cenario, como: str) -> None:
+    jan = c.base("CONTABIL", [["Nota", "Data", "", "", "CFOP", "ICMS"], [1, 2, 3, 4, 5, 6]])
+    c.marcar_monetaria(jan, "col_3", "icms")
+    # "Serie" entrou, e o `col_3` daqui é a primeira sem título. A com título continua recebendo.
+    fev = _copiar(c, como, jan, [["Nota", "Data", "Serie", "", "", "CFOP", "ICMS"], [1] * 7])
+    assert {nome for nome, marca in fev.items() if marca} == {"icms"}
+
+
+@DOIS_CAMINHOS
+def test_com_os_mesmos_titulos_vale_o_lugar_e_nao_o_nome_interno(c: Cenario, como: str) -> None:
+    jan = c.base("CONTABIL", [["Nota", "", "", "Fim"], [1, 2, 3, 4]])
+    c.marcar_monetaria(jan, "col_2")
+    # A tabela começa na coluna B: `col_2`, aqui, é a primeira sem título.
+    assert _copiar(c, como, jan, [["", "Nota", "", "", "Fim"], ["", 1, 2, 3, 4]],
+                   header_coluna_inicial=2) == {"nota": 0, "col_2": 0, "col_3": 1, "fim": 0}
+
+
+def test_a_copia_pelo_nome_interno_nao_muda(c: Cenario) -> None:
+    jan = c.base("CONTABIL", [["Nota", "", "Fim"], [1, 2, 3]])
+    c.marcar_monetaria(jan, "col_1")
+    fev = c.base("CONTABIL", [["Outra", "", "Fim"], [1, 2, 3]])
+    c.bases.reuse_monetary(jan, {"targetBaseIds": [fev], "matchBy": "sqlite_name"})
+    assert _dinheiro(c, fev) == {"outra": 0, "col_1": 1, "fim": 0}
+
+
+def test_sem_titulo_nenhum_guardado_nao_ha_o_que_copiar(c: Cenario) -> None:
+    """Base antiga: ter o mesmo número de colunas não prova que são as mesmas."""
+    jan, fev = (c.base("CONTABIL", [cab, [1, 2]]) for cab in (["Nota", "Valor"], ["Valor", "Nota"]))
+    c.marcar_monetaria(jan, "valor")
+    with c.store.tx() as tx:
+        tx.execute("UPDATE base_columns SET excel_name=NULL")
+    c.bases.reuse_monetary(jan, {"targetBaseIds": [fev], "matchBy": "excel_name"})
+    assert _dinheiro(c, fev) == {"valor": 0, "nota": 0}
 
 
 @DOIS_CAMINHOS

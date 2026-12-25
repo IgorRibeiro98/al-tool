@@ -16,12 +16,14 @@ import { PASSOS, type Problemas } from "./textosDaNova";
 type RegrasDaNovaProps = {
     regras: Regras;
     escolha: Escolha;
+    /** As etapas em que a regra da última conciliação deu lugar a uma que serve para as bases. */
+    porServir: EtapaConciliacao[];
     aoMudar: (campos: Partial<Escolha>) => void;
     problemas: Problemas;
 };
 
 /** O que fazer com as bases e com qual regra. */
-export function RegrasDaNova({ regras, escolha, aoMudar, problemas }: RegrasDaNovaProps) {
+export function RegrasDaNova({ regras, escolha, porServir, aoMudar, problemas }: RegrasDaNovaProps) {
     const id = useId();
     const travada = useGravandoNomes();
     const marcar = (etapa: EtapaConciliacao, sim: boolean) =>
@@ -33,6 +35,7 @@ export function RegrasDaNova({ regras, escolha, aoMudar, problemas }: RegrasDaNo
                 const opcoes = ativas(regras, etapa);
                 const marcada = escolha.etapas.includes(etapa);
                 const problema = problemas[etapa];
+                const serviu = marcada && porServir.includes(etapa) ? opcoes.find((r) => r.id === escolha[etapa]) : undefined;
                 const doPasso = `${id}-${etapa}`;
                 return (
                     <div key={etapa}>
@@ -68,6 +71,15 @@ export function RegrasDaNova({ regras, escolha, aoMudar, problemas }: RegrasDaNo
                                         desabilitada={!marcada}
                                         erro={problema && `${doPasso}-erro`}
                                     />
+                                    {/* Sempre na tela, como em `NomesConferidos`. O nome é para quem não vê a regra trocar. */}
+                                    <p role="status" className={cn("text-pretty text-[13px] leading-5", serviu && "mt-1")}>
+                                        {serviu && (
+                                            <>
+                                                <span className="sr-only">{nomeDaRegra(serviu)}. </span>
+                                                <span>Todas as colunas desta regra existem nestas bases</span>
+                                            </>
+                                        )}
+                                    </p>
                                     {problema && (
                                         <Problema id={`${doPasso}-erro`} className="mt-1.5 font-semibold">
                                             {problema}

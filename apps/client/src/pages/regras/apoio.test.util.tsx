@@ -75,6 +75,7 @@ export async function atender(pedido: Pedido): Promise<{ data: unknown }> {
     if (url === "/bases") return { data: { data: servidor.bases, total: servidor.bases.length } };
     const deColunas = /^\/bases\/(\d+)\/columns$/.exec(url);
     if (deColunas) return { data: { data: servidor.colunas[Number(deColunas[1])] ?? [] } };
+    if (url === "/conciliacoes/regras-que-servem") return { data: { conciliacao: [], estorno: [], cancelamento: [] } };
     const doNome = /^\/nomes-de-coluna\/(\d+)$/.exec(url);
     if (doNome) return esquecer(Number(doNome[1]));
     const caminho = Object.keys(servidor.listas).find((c) => url === c || url.startsWith(`${c}/`));

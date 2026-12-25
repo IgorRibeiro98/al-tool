@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import re
+import sqlite3
 import unicodedata
 
 import duckdb
@@ -38,7 +39,7 @@ from ..engine.uniao import Parte, unir_bases
 from ..metadata.store import MetadataStore
 from . import busca, colunas_valor, fotografia, notas, verificacao, versoes
 from .avisos import AvisosService
-from .conferencia_de_nomes import Conferencia, Criadas, Traducao
+from .conferencia_de_nomes import BaseLida, Conferencia, Criadas, Traducao
 from .configs import ConfigsService
 from .jobs import EM_ANDAMENTO, latest_job, mark
 from .maintenance import apagar_exportado, apagar_pasta
@@ -158,6 +159,59 @@ class ConciliacaoService:
         job = self.ler_pedido(body)
         self._conferir_regras(job)  # antes: `usos` não vê falta em etapa de regra excluída
         return job, self._fotos.bases(job, so_lidas=True)
+
+    def regras_que_servem(self, a: list[int], b: list[int]) -> dict[str, list[int]]:
+        """Por etapa, as regras ativas que acham todas as colunas nas bases marcadas de cada lado.
+
+        Primeiro as usadas por último. Base que não existe ou não foi lida não conta. Não grava nada
+        nem lê valores: a tela pergunta a cada base marcada.
+        """
+        with self._store.tx():  # uma versão só das regras e das bases
+            # Cada base é lida uma vez, e não uma por regra.
+            de_a, de_b = ([self.nomes.ler(x) for x in self._fotos.lidas(ids)] for ids in (a, b))
+            # O estorno é feito só na Base A, e o cancelamento só na B.
+            por_etapa = {
+                fotografia.CONCILIACAO: {"base_a": de_a, "base_b": de_b} if de_a and de_b else {},
+                fotografia.ESTORNO: {"base_a": de_a} if de_a else {},
+                fotografia.CANCELAMENTO: {"base_b": de_b} if de_b else {}}
+            return {etapa: [i for i in self._da_usada_por_ultimo(etapa)
+                            if self._serve(etapa, i, bases)] if bases else []
+                    for etapa, bases in por_etapa.items()}
+
+    def _da_usada_por_ultimo(self, etapa: str) -> list[int]:
+        """As regras ativas da etapa; as que nenhuma conciliação terminada usou nela, no fim."""
+        campo = f"config_{etapa}_id"
+        usos = {j[campo]: j["id"] for r in self._store.query_all(
+            f"SELECT id, etapas, {', '.join(f'config_{e}_id' for e in fotografia.ETAPAS)} "
+            f"FROM {TABLE} WHERE status = 'DONE' ORDER BY id")
+            if etapa in _etapas_gravadas(j := dict(r))}
+        ativa = "" if etapa == fotografia.CONCILIACAO else " WHERE coalesce(ativa, 1)"
+        ids = [int(r["id"]) for r in self._store.query_all(
+            f"SELECT id FROM configs_{etapa}{ativa}")]
+        return sorted(ids, key=lambda i: (usos.get(i, 0), i), reverse=True)
+
+    def _serve(self, etapa: str, regra: int, bases: dict[str, list[BaseLida]]) -> bool:
+        """A regra, sozinha, serve a estas bases? A estragada não serve, e não derruba as outras.
+
+        Falha do banco sobe: a lista sairia pela metade, como se as outras regras não servissem.
+        """
+        try:
+            job = self._fotos.com_regra({
+                "etapas": json.dumps([etapa]),
+                **{f"config_{e}_id": regra if e == etapa else None for e in fotografia.ETAPAS},
+                "config_mapeamento_id": None})
+            try:
+                self._conferir_regras(job)
+            except ValueError:  # incompleta: não há o que registrar
+                return False
+            if etapa == fotografia.CONCILIACAO and not job["regra"]["chaves_contabil"]:
+                return False
+            return self.nomes.serve(job, bases)
+        except (duckdb.Error, sqlite3.Error):
+            raise
+        except Exception as e:  # a mensagem pode ter dado do cliente
+            _log.warning("Regra de %s %s fora das que servem (%s)", etapa, regra, type(e).__name__)
+            return False
 
     def _regras_usadas(self, job: Any) -> dict[str, dict[str, Any] | None]:
         """As das etapas do job, como estão agora. None: não existe mais."""

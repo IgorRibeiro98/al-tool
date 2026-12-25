@@ -61,6 +61,13 @@ class Meses(Cenario):
         return self.base(tipo, [cabecalho, *(dados if linhas is None else linhas)],
                          nome=nome, periodo=periodo)
 
+    def regra_com(self, *, valor: tuple[str, str]) -> int:
+        """Outra regra de conciliação, com a mesma chave e as mesmas bases."""
+        return int(self.configs.create_conciliacao_from_body({
+            "nome": "Outra regra", "base_contabil_id": self.a1, "base_fiscal_id": self.b1,
+            "coluna_conciliacao_contabil": valor[0], "coluna_conciliacao_fiscal": valor[1],
+            "keys": [{"keys_pair_id": self.par}]})["id"])
+
     def corpo(self, a: int | list[int], b: int | list[int], **extra: Any) -> dict[str, Any]:
         """O corpo da API com as três etapas e as quatro regras."""
         return {

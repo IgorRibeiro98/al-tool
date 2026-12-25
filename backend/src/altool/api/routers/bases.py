@@ -86,6 +86,15 @@ def get_columns(base_id: int, request: Request) -> dict:
     return {"data": _svc(request).get_columns(base_id)}
 
 
+@router.get("/{base_id:int}/parecida")
+def get_parecida(base_id: int, request: Request):  # type: ignore[no-untyped-def]
+    """A base de que sugerir copiar o formato, ou nulo."""
+    achada = _svc(request).parecida(base_id)
+    if achada is None and not _svc(request).existe(base_id):
+        return JSONResponse(status_code=404, content={"error": "Base not found"})
+    return {"data": achada}
+
+
 @router.get("/{base_id:int}/avisos")
 def avisos(base_id: int, request: Request):  # type: ignore[no-untyped-def]
     if _svc(request).get_base(base_id) is None:

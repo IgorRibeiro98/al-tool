@@ -1,6 +1,7 @@
 import { LADOS, nomeDaBase, TIPO_DO_LADO, type Lado } from "@/lib/bases";
 import { ETAPAS, usaBaseContabil, usaBaseFiscal } from "@/lib/etapas";
 import { nomeSugerido } from "@/lib/periodo";
+import type { QueServem } from "@/services/nomesService";
 import { emOrdemDeEnvio, podeUsar } from "./basesDaNova";
 import type { Decisoes, Guardada } from "./guardada";
 
@@ -92,6 +93,65 @@ export const decididas = ({ de, guardada }: Pick<Partida, "de" | "guardada">): D
     ...(de && decisoesDaRodada(de)),
     ...guardada?.decisoes,
 });
+
+/** As etapas cuja regra já foi escolhida: por quem está voltando ou, senão, pela conciliação repetida. */
+export function tocadasAoAbrir({ de, guardada }: Pick<Partida, "de" | "guardada">): EtapaConciliacao[] {
+    if (guardada) return guardada.tocadas ?? ETAPAS.map((e) => e.id);
+    return de?.etapas ?? [];
+}
+
+type AsBases = {
+    regras: Regras;
+    /** As que a pessoa escolheu, ou que vieram da conciliação repetida. */
+    tocadas: EtapaConciliacao[];
+};
+
+/** As etapas em que há o que escolher, e ninguém escolheu. */
+export const semDono = ({ regras, tocadas }: AsBases): EtapaConciliacao[] =>
+    ETAPAS.map((e) => e.id).filter((etapa) => !tocadas.includes(etapa) && ativas(regras, etapa).length > 1);
+
+/** Dessas, as que já têm base marcada em cada lado que usam. */
+export const queSeguem = (escolha: Escolha, de: AsBases): EtapaConciliacao[] =>
+    semDono(de).filter((etapa) => LADOS.every((lado) => !usaLado([etapa], lado) || escolha[lado].length > 0));
+
+/** A regra que foi no último pedido, em cada etapa. */
+export type Enviadas = Partial<Record<EtapaConciliacao, number>>;
+
+type ParaSeguir = AsBases & {
+    ultima?: JobConciliacao;
+    /** Sem resposta, nada muda. */
+    servem?: QueServem;
+    /** Ficam no lugar da que serve: é delas que a recusa fala. */
+    enviadas?: Enviadas;
+};
+
+/**
+ * A regra que serve para as bases marcadas: a da última conciliação ou, se ela não serve, a usada por último das que
+ * servem. A única ativa vale sempre. Não mexe na que a pessoa escolheu. `porVir`: as etapas em que outra resposta pode
+ * trocar a regra.
+ */
+export function seguirAsBases(
+    escolha: Escolha,
+    { ultima, servem, enviadas, ...de }: ParaSeguir,
+): { escolha: Escolha; porServir: EtapaConciliacao[]; porVir: EtapaConciliacao[] } {
+    const costume = ultima ? decisoesDaRodada(ultima) : {};
+    const seguem = queSeguem(escolha, de);
+    const nova = { ...escolha };
+    const porServir: EtapaConciliacao[] = [];
+    const porVir: EtapaConciliacao[] = [];
+    for (const { id: etapa } of ETAPAS) {
+        if (de.tocadas.includes(etapa)) continue;
+        const opcoes = ativas(de.regras, etapa).map((r) => r.id);
+        const boas = seguem.includes(etapa) ? (servem?.[etapa] ?? []).filter((id) => opcoes.includes(id)) : [];
+        const daUltima = boas.find((id) => costume[etapa]?.marcada && id === costume[etapa]?.id);
+        const melhor = daUltima ?? boas[0];
+        const enviada = opcoes.find((id) => id === enviadas?.[etapa]);
+        nova[etapa] = enviada ?? melhor ?? (opcoes.length === 1 ? opcoes[0] : escolha[etapa]);
+        if (melhor && !daUltima && nova[etapa] === melhor) porServir.push(etapa);
+        if (seguem.includes(etapa) && !enviada) porVir.push(etapa);
+    }
+    return { escolha: nova, porServir, porVir };
+}
 
 /** Com o que a tela abre: o que já estava decidido ou, sem isso, o costume da última conciliação. */
 export function escolhaInicial({ url, bases, regras, ultima, de, guardada }: Partida): Escolha {

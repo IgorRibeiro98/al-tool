@@ -343,11 +343,11 @@ it("a base de referência preenche o cabeçalho e diz tudo o que vai copiar", as
     expect(campo("razao_122025.xlsx", "Coluna inicial")).toHaveValue("AB");
     const referencia = screen.getByRole("combobox", { name: "Copiar formato de" });
     expect(referencia).toHaveAccessibleDescription(
-        "Copia a linha do cabeçalho, a coluna inicial, a coluna de valor e quais colunas são dinheiro, pelo nome delas ou, sem nome, pelo lugar.",
+        "Copia a linha do cabeçalho, a coluna inicial, a coluna de valor e quais colunas são dinheiro, pelo nome delas. A coluna sem título só entra se as duas planilhas têm exatamente os mesmos títulos.",
     );
     await escolher(usuario, "razao_122025.xlsx", "Copiar formato de", "Balancete, 10/2025");
     expect(referencia).toHaveAccessibleDescription(
-        "Copia a linha do cabeçalho, a coluna inicial e quais colunas são dinheiro, pelo nome delas ou, sem nome, pelo lugar. Essa base não tem coluna de valor.",
+        "Copia a linha do cabeçalho, a coluna inicial e quais colunas são dinheiro, pelo nome delas. A coluna sem título só entra se as duas planilhas têm exatamente os mesmos títulos. Essa base não tem coluna de valor.",
     );
     await escolher(usuario, "razao_122025.xlsx", "Copiar formato de", "Razão 223, 11/2025");
     await usuario.click(botao());

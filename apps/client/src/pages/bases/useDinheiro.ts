@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { explicarFalha } from "@/hooks/useNotas";
 import { setBaseColumnMonetary } from "@/services/baseService";
+import { chaveDaParecida } from "./formato";
 import { ehDinheiro } from "./planilha";
 import { usePedidos, type Recado } from "./usePedidos";
 import { anotarMarca } from "./usePlanilha";
@@ -11,7 +12,12 @@ type Marca = { coluna: BaseColumn; sim: boolean };
 export function useDinheiro(baseId: number) {
     const cache = useQueryClient();
     const { pedidos, pedir, esquecer } = usePedidos<Marca, unknown>(baseId, "dinheiro", {
-        fazer: async ({ coluna, sim }) => anotarMarca(cache, baseId, (await setBaseColumnMonetary(baseId, coluna.id!, sim)).data.data),
+        fazer: async ({ coluna, sim }) => {
+            const { data } = await setBaseColumnMonetary(baseId, coluna.id!, sim);
+            // O que falta copiar da base parecida pode ser outra coisa, ou nada.
+            void cache.invalidateQueries({ queryKey: chaveDaParecida(baseId) });
+            return anotarMarca(cache, baseId, data.data);
+        },
         emOrdem: true,
     });
     const ultimos = new Map(pedidos.map((p) => [p.pedido.coluna.sqlite_name, p]));

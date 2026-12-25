@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import re
+import sqlite3
 from collections import Counter
 from typing import Any
 
 from ..engine.ingest import col_letter
 from ..metadata.store import MetadataStore
+
+
+def criada_pelo_app(coluna: sqlite3.Row) -> bool:
+    """A linha de `base_columns` é de uma coluna que não está na planilha?"""
+    return bool(coluna["derivada"] or coluna["do_app"])
 
 
 def colunas(store: MetadataStore, base_id: object) -> list[dict[str, Any]]:
@@ -16,7 +22,7 @@ def colunas(store: MetadataStore, base_id: object) -> list[dict[str, Any]]:
     `col_index` conta da zero, a partir da primeira coluna lida, que pode não ser a A.
     """
     return [{**{k: r[k] for k in r.keys() if k not in ("primeira", "do_app")},
-             "letra": None if r["derivada"] or r["do_app"]
+             "letra": None if criada_pelo_app(r)
              else col_letter(r["col_index"] + int(r["primeira"] or 1))}
             for r in store.query_all(
                 "SELECT c.*, b.header_coluna_inicial primeira FROM base_columns c "

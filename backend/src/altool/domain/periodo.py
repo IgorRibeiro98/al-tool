@@ -24,3 +24,23 @@ def normalizar_periodo(texto: str | None) -> str | None:
     else:
         return None
     return f"{ano}-{int(mes):02d}" if 1 <= int(mes) <= 12 else None
+
+
+def sem_o_periodo(nome: str, periodo: str | None) -> str:
+    """O nome da base sem o período dela: "Livro_122025", de 12/2025 → "Livro_ ".
+
+    Nunca encosta em outro dígito, e uma data completa fica inteira. Outro período também fica. A
+    leitura é a de apps/client/src/lib/periodo.ts, mais simples.
+    """
+    chave = normalizar_periodo(periodo)
+    if chave is None:
+        return nome
+    ano, mes = chave.split("-")
+    solto = mes if mes[0] == "1" else f"0?{mes[1]}"  # sem o zero, só com separador: "12025" não é janeiro
+    sep = "[-_./ ]"
+    data = (rf"[0-9]{{1,2}}(?P<s1>{sep})[0-9]{{1,2}}(?P=s1){ano}"
+            rf"|{ano}(?P<s2>{sep})[0-9]{{1,2}}(?P=s2)[0-9]{{1,2}}")
+    mes_e_ano = f"{mes}{ano}|{ano}{mes}|{solto}{sep}{ano}|{ano}{sep}{solto}"
+    # A data vem antes na busca: assim, o mês de dentro dela não é achado.
+    return re.sub(rf"(?<![0-9])(?:(?P<data>{data})|{mes_e_ano})(?![0-9])",
+                  lambda m: m["data"] or " ", nome)

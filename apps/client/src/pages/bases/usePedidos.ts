@@ -16,13 +16,15 @@ type Pedir<V, R> = {
     fazer: (pedido: V) => Promise<R>;
     /** Um de cada vez, na ordem em que foram feitos. */
     emOrdem?: boolean;
+    /** O que terminou espera quem pediu, por mais que demore: sem isto, some minutos depois, até da tela aberta. */
+    guardar?: boolean;
 };
 
 /**
  * Os pedidos de um tipo feitos às colunas de uma base. Eles moram no cache, e não na tela: quem sai e volta encontra
  * o que está em curso e o que falhou.
  */
-export function usePedidos<V, R>(baseId: number, tipo: string, { fazer, emOrdem }: Pedir<V, R>) {
+export function usePedidos<V, R>(baseId: number, tipo: string, { fazer, emOrdem, guardar }: Pedir<V, R>) {
     const cache = useQueryClient();
     const mutationKey = [...basesQueryKey, baseId, tipo];
 
@@ -30,6 +32,7 @@ export function usePedidos<V, R>(baseId: number, tipo: string, { fazer, emOrdem 
         mutationKey,
         mutationFn: fazer,
         scope: emOrdem ? { id: mutationKey.join(" ") } : undefined,
+        gcTime: guardar ? Infinity : undefined,
         // A base pode ter sido excluída em outra janela, e é assim que a tela descobre.
         onError: () => cache.invalidateQueries({ queryKey: [...basesQueryKey, baseId] }),
     });
