@@ -36,7 +36,7 @@ from ..engine.export_combined import (
 from ..engine.pipeline import CancelamentoConfig, EstornoConfig, run_conciliacao
 from ..engine.uniao import Parte, unir_bases
 from ..metadata.store import MetadataStore
-from . import busca, colunas_valor, fotografia, notas, verificacao, versoes
+from . import busca, fotografia, notas, verificacao, versoes
 from .avisos import AvisosService
 from .conferencia_de_nomes import Conferencia, Criadas, Traducao
 from .configs import ConfigsService
@@ -195,43 +195,27 @@ class ConciliacaoService:
                 raise ValueError(traducao.impedimento)
             foto = self._fotos.montar(job, bases, nomes=traducao.nomes)
             foto["nomes"] = traducao.trocas
-            self._conferir_colunas(job, foto, bases, traducao, definitiva=criadas is not None)
+            self._conferir_colunas(job, bases, traducao, definitiva=criadas is not None)
         return foto, traducao
 
     def _conferir_colunas(
-        self, job: Any, foto: dict[str, Any], bases: dict[str, list[dict[str, Any]]],
-        traducao: Traducao, *, definitiva: bool,
+        self, job: Any, bases: dict[str, list[dict[str, Any]]], traducao: Traducao, *,
+        definitiva: bool,
     ) -> None:
         """Levanta `ColunasAusentes` se a configuração usa coluna que alguma base não tem.
 
-        Antes da `definitiva`, vale também a que vai ser criada quando a rodada começar.
+        Quem diz é a tradução, por base e com os nomes da regra: a base ter uma coluna com o nome
+        usado na fotografia não basta. Antes da `definitiva`, vale também a que vai ser criada
+        quando a rodada começar.
         """
-        def na_tabela(base: dict[str, Any]) -> set[str]:
-            # `ler`: quem está criando uma conciliação não pode esperar a que está rodando.
-            with self._data.ler() as con:
-                return {d[0] for d in con.execute(
-                    f'SELECT * FROM "{base["tabela"]}" LIMIT 0').description}
+        com_a_regra = self._fotos.montar(job, bases)
 
         def conferir(lado: str, base: dict[str, Any]) -> list[verificacao.Falta]:
             onde = (lado, base["id"])
-            prometidas = traducao.prometidas.get(onde, set())
-            colunas = {c["nome"] for c in base["colunas"]}
-            nao_valem = traducao.ausentes.get(onde, set())
-            if definitiva:
-                nao_valem = nao_valem | prometidas
-            else:
-                colunas |= prometidas | colunas_valor.previstas(
-                    self._store, base["id"], traducao.valores.get(onde))
-            titulos = {**{c["nome"]: c["titulo"] for c in base["colunas"]},
-                       **self._fotos.titulos_da_regra(job, lado)}
-
-            def faltando(existentes: set[str]) -> list[verificacao.Falta]:
-                return verificacao.faltas_da_base(
-                    foto, lado, base["id"], fotografia.rotulo_da_base(base),
-                    existentes - nao_valem, titulos)
-
-            # A tabela pode ter colunas fora da lista (ABS de uma escolha anterior).
-            return faltando(colunas) and faltando(colunas | na_tabela(base))
+            tem = traducao.atendidas[onde] | (set() if definitiva else traducao.prometidas[onde])
+            return verificacao.faltas_da_base(
+                com_a_regra, lado, base["id"], fotografia.rotulo_da_base(base), tem,
+                self._fotos.titulos_da_regra(job, lado))
 
         if faltas := [f for lado in fotografia.LADOS for b in bases[lado] for f in conferir(lado, b)]:
             raise verificacao.ColunasAusentes(faltas)

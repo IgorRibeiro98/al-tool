@@ -433,3 +433,140 @@ def test_o_que_foi_previsto_e_nao_se_criou_falha(m: Meses, monkeypatch) -> None:
     m.concil.create_job(m.corpo(m.a2, m.b2))
     with pytest.raises(AssertionError, match=r"\(valor\) não existe na base"):
         m._rodar("jobs_conciliacao", m.concil.process)
+
+
+# ----------------------------------------------- várias bases: cada uma responde por si
+# Outro layout, em que "Valor" não é o imposto. Com a "VL_ICMS_ST.", há duas possíveis.
+SEM_O_IMPOSTO = ["NumeroNF", "Periodo", "Valor", "SIT_NF", "Loja", "Cidade", "UF"]
+COM_O_IMPOSTO = [*SEM_O_IMPOSTO, "VL_ICMS_ST."]
+B_VALOR = ["NumeroNF", "Periodo", "Valor", "SIT_NF", "Obs"]
+
+
+def _duas_da_b(m: Meses, situacao: str) -> tuple[int, int]:
+    """Uma com `vl_icms_st` -> `valor` confirmado, e outra em que ninguém confirmou nada."""
+    b = m.mes("FISCAL", B_VALOR, "02/2030")
+    outro = COM_O_IMPOSTO if situacao == "escolher" else SEM_O_IMPOSTO
+    c = m.mes("FISCAL", outro, "03/2030", [
+        ["2", "jan", 9999, "N", "x", "y", "z", 50.25][:len(outro)]])
+    m.confirmar(m.a1, b, b, {"vl_icms_st": "valor"})
+    assert m.situacoes(m.a1, [b, c]) == {
+        b: {"vl_icms_st": "lembrada"}, c: {"vl_icms_st": situacao}}
+    return b, c
+
+
+@pytest.mark.parametrize("valor_b", ["vl_icms_st", "abs_vl_icms_st", "inverter_vl_icms_st"])
+@pytest.mark.parametrize("situacao", ["reconhecida", "escolher"])
+@pytest.mark.parametrize("trocar", [False, True])
+def test_o_nome_de_uma_base_nao_vale_na_que_nao_confirmou(  # type: ignore[no-untyped-def]
+    tmp_path, valor_b: str, situacao: str, trocar: bool,
+) -> None:
+    m = Meses(tmp_path, valor=("valor", valor_b))
+    b, c = _duas_da_b(m, situacao)
+    for do_lado in ([c, b] if trocar else [b, c], [c]):
+        with pytest.raises(ColunasAusentes) as e:
+            m.concil.create_job(m.corpo(m.a1, do_lado))
+        [falta] = e.value.faltas
+        assert (falta["baseId"], falta["base"]) == (c, "Livro de Entradas, 03/2030")
+        assert falta["coluna"] == ("VL_ICMS_ST" if valor_b == "vl_icms_st" else valor_b)
+    m.rodar(m.corpo(m.a1, b))
+
+
+@pytest.mark.parametrize("valor_b", ["vl_icms_st", "abs_vl_icms_st"])
+@pytest.mark.parametrize("trocar", [False, True])
+def test_nome_removido_de_uma_so_das_bases_na_fila(tmp_path, valor_b: str, trocar: bool) -> None:  # type: ignore[no-untyped-def]
+    m = Meses(tmp_path, valor=("valor", valor_b))
+    b = m.mes("FISCAL", B_VALOR, "02/2030")
+    # O mesmo nome interno, `valor`, com outro título: são dois nomes guardados.
+    c = m.mes("FISCAL", [*SEM_O_IMPOSTO[:2], "VALOR", *SEM_O_IMPOSTO[3:]], "03/2030",
+              [["2", "jan", 9999, "N", "x", "y", "z"]])
+    for base in (b, c):
+        m.confirmar(m.a1, base, base, {"vl_icms_st": "valor"})
+    corpo = m.corpo(m.a1, [c, b] if trocar else [b, c])
+    foto = _foto(m, m.rodar(corpo))
+    assert foto["valor_b"] == valor_b.replace("vl_icms_st", "valor")
+    m.concil.create_job(corpo)
+    [id_] = [r["id"] for r in m.store.query_all(
+        "SELECT id FROM nomes_de_coluna WHERE titulo='VALOR'")]
+    esquecer(m.store, id_)
+    titulo = r"VL_ICMS_ST" if valor_b == "vl_icms_st" else valor_b
+    with pytest.raises(AssertionError, match=(
+            rf'A coluna "{titulo}" \(valor\) não existe na base "Livro de Entradas, 03/2030"')):
+        m._rodar("jobs_conciliacao", m.concil.process)
+
+
+# ----------------------------------------------- a da regra veio da planilha
+@pytest.mark.parametrize("titulo,situacao", [
+    ("Absoluto", "escolher"), ("ABS. Total", "reconhecida")])
+@pytest.mark.parametrize("ja_marcada", [False, True])
+def test_a_do_app_nao_entra_no_lugar_da_que_veio_da_planilha(  # type: ignore[no-untyped-def]
+    tmp_path, titulo: str, situacao: str, ja_marcada: bool,
+) -> None:
+    m = Meses(tmp_path)
+    regra_a = m.mes("CONTABIL", ["NumeroNF", "Total", "Abs Total"], "01/2030", [["1", -100.5, 9]])
+    a = m.mes("CONTABIL", ["NumeroNF", "Total", titulo], "02/2030", [["1", -100.5, 9]])
+    so_ela = _pelo_abs_total(m, regra_a)
+    if ja_marcada:
+        m.bases.definir_coluna_valor(a, "total")
+    [nome] = [n for n, c in _colunas(m, a).items() if c["excel_name"] == titulo]
+    assert m.situacoes(a, m.b1, **so_ela) == {a: {"abs_total": situacao}}
+    with pytest.raises(ColunasAusentes, match='A coluna "Abs Total"'):
+        m.concil.create_job(m.corpo(a, m.b1, **so_ela))
+    m.confirmar(a, m.b1, a, {"abs_total": nome}, **so_ela)
+    for _ in range(2):
+        foto = _foto(m, m.rodar(m.corpo(a, m.b1, **so_ela)))
+        assert foto["valor_a"] == nome
+        assert _valores(m, foto["base_a"]["tabela"], nome) == [9]
+
+
+def _pelo_abs_total(m: Meses, base: int) -> dict[str, Any]:
+    return {"etapas": ["conciliacao"], "configConciliacaoId": m.configs.create_conciliacao(
+        nome="abs", base_contabil_id=base, base_fiscal_id=m.b1,
+        chaves_contabil={"CHAVE_1": ["numeronf"]}, chaves_fiscal={"CHAVE_1": ["numeronf"]},
+        coluna_conciliacao_contabil="abs_total", coluna_conciliacao_fiscal="vl_icms_st")["id"]}
+
+
+def test_sem_certeza_de_que_veio_da_planilha_vale_a_do_app(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Título igual ao nome interno: pode ser a cópia de uma versão antiga, que não era anotada."""
+    m = Meses(tmp_path)
+    regra_a = m.mes("CONTABIL", ["NumeroNF", "Total", "abs_total"], "01/2030", [["1", -100.5, 9]])
+    a = m.mes("CONTABIL", ["NumeroNF", "Total", "Loja"], "02/2030", [["1", -100.5, 9]])
+    so_ela = _pelo_abs_total(m, regra_a)
+    for _ in range(2):
+        foto = _foto(m, m.rodar(m.corpo(a, m.b1, **so_ela)))
+        assert foto["valor_a"] == "abs_total"
+        assert _valores(m, foto["base_a"]["tabela"], "abs_total") == [100.5]
+    assert m.situacoes(a, m.b1, **so_ela) == {}
+
+
+def test_a_que_uma_atribuicao_trouxe_continua_valendo(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    m = Meses(tmp_path)
+    a = m.mes("CONTABIL", ["NumeroNF", "Periodo", "Estorno c/", "Historico"], "03/2030",
+              [["1", "jan", "", "x"]])
+    with m.data.use() as con:
+        con.execute(f'ALTER TABLE "{_base(m, a)["tabela_sqlite"]}" ADD COLUMN valor VARCHAR')
+        con.execute(f'UPDATE "{_base(m, a)["tabela_sqlite"]}" SET valor = 100.5')
+    with m.store.tx() as tx:  # como `atribuicoes` anota
+        tx.execute("INSERT INTO base_columns (base_id, col_index, excel_name, sqlite_name, "
+                   "is_monetary, do_app) VALUES (?, 9, 'valor', 'valor', 0, 1)", (a,))
+    assert m.conferir(a, m.b1)["bases"] == []
+    assert _foto(m, m.rodar(m.corpo(a, m.b1)))["valor_a"] == "valor"
+
+
+# ----------------------------------------------- dinheiro
+def test_a_fonte_na_chave_compara_como_no_mes_da_regra(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """A cópia é sempre dinheiro; a fonte, que está na chave, não era."""
+    m = Meses(tmp_path)
+    m.bases.definir_coluna_valor(m.b1, "numeronf")
+    m.bases.definir_coluna_valor(m.b2, "n_mero_nf")
+    colunas_valor.criar_manual(m.store, m.data, m.b1, "vl_icms_st", "ABS")
+    so_ela: dict[str, Any] = {
+        "etapas": ["conciliacao"], "configConciliacaoId": m.configs.create_conciliacao(
+            nome="r", base_contabil_id=m.a1, base_fiscal_id=m.b1,
+            chaves_contabil={"CHAVE_1": ["historico"]}, chaves_fiscal={"CHAVE_1": ["vl_icms_st"]},
+            coluna_conciliacao_contabil="valor",
+            coluna_conciliacao_fiscal="abs_vl_icms_st")["id"]}
+    m.confirmar(m.a1, m.b2, m.b2, {"vl_icms_st": "valor_do_icms_st"}, **so_ela)
+    for b in (m.b1, m.b2):
+        foto = _foto(m, m.rodar(m.corpo(m.a1, b, **so_ela)))
+        assert foto["chaves"][0]["valores"] == [False]
+        assert _colunas(m, b)[foto["valor_b"]]["is_monetary"]

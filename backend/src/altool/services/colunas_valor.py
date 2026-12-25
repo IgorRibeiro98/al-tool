@@ -193,6 +193,12 @@ def origens_possiveis(coluna: str) -> set[str]:
             for prefixo in ("", *_PREFIXOS)}
 
 
+def pode_ser_derivada(coluna: str, listadas: Mapping[str, Mapping[str, Any]]) -> bool:
+    """Pelo nome: `coluna` é `abs_x`, `inverter_x` ou `inverter_a_x`, e a base tem a `x`?"""
+    return coluna.startswith(_PREFIXOS) and not (
+        origens_possiveis(coluna) - {coluna}).isdisjoint(listadas)
+
+
 def _sem_numero(coluna: str) -> str:
     """`coluna` sem o `_2`, `_3`… do fim."""
     return re.sub(r"_\d+$", "", coluna)

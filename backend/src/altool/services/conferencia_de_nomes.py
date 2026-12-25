@@ -38,8 +38,9 @@ class Uso:
     lugar: str | None  # "CHAVE_1" ou "estorno": ali, duas colunas da regra não vão na mesma da base
     regra: str  # "conciliacao", "estorno" ou "cancelamento"
     dono: Dono
-    dinheiro: bool
+    dinheiro: bool  # a marca da fonte na base da regra
     provada: bool  # derivada que está na lista da base da regra: `fonte` e `efeito` não são palpite
+    da_planilha: bool  # a fonte com certeza veio da planilha: nenhuma criada pelo app a substitui
 
 
 # {(base, fonte, operação): o nome que `criar_manual` deu}.
@@ -49,7 +50,11 @@ _NoLado = tuple[str, int]  # ("base_a", 7): a mesma base pode estar nos dois lad
 
 @dataclass(frozen=True)
 class Traducao:
-    """Os nomes das bases no lugar dos da regra. Uma coluna sem par fica com o nome da regra."""
+    """Os nomes das bases no lugar dos da regra.
+
+    `nomes` é do lado. Que uma base o aceita, quem diz é ela, em `atendidas` e `prometidas`: outra
+    pode ter uma coluna com esse nome que ninguém confirmou.
+    """
 
     # {"base_a": {coluna da regra: nome na base}}, só o que muda.
     nomes: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -62,10 +67,9 @@ class Traducao:
     impedimento: str | None = None
     # A coluna de valor da rodada em cada base; de uma derivada que falta, a fonte.
     valores: dict[_NoLado, str | None] = field(default_factory=dict)
-    # Os nomes em `nomes` que a base só terá depois de `preparar`. São previsão, e não garantia.
+    # As colunas da regra que cada base tem, e as que só terá depois de `preparar`.
+    atendidas: dict[_NoLado, set[str]] = field(default_factory=dict)
     prometidas: dict[_NoLado, set[str]] = field(default_factory=dict)
-    # As da regra que a base não tem, mesmo que uma coluna dela, de outra origem, tenha esse nome.
-    ausentes: dict[_NoLado, set[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,7 @@ class _NaBase:
 
     nome: str
     existe: bool  # False: `nome` é o previsto
+    fonte: Achado | None = None  # o da fonte, se a coluna não é *igual*
     criar: tuple[str, str] | None = None  # (fonte, operação), se é `criar_manual` que cria
 
 
@@ -175,7 +180,8 @@ class Conferencia:
         valor = colunas_valor.atual(self._store, x.base_id) if x.base_id else None
         fonte, efeito = colunas_valor.origem(x.coluna, lado[-1], listadas, valor)
         if listadas:
-            dinheiro = any(listadas[c]["is_monetary"] for c in (x.coluna, fonte) if c in listadas)
+            # Não a da derivada, que o app sempre marca: a fonte pode ser parte de uma chave.
+            dinheiro = fonte in listadas and listadas[fonte]["is_monetary"]
         else:
             nomes = lembrados(self._store, [x.dono], lado[-1]).get(fonte, [])
             dinheiro = any(n.dinheiro for n in nomes)
@@ -183,11 +189,12 @@ class Conferencia:
             coluna=x.coluna, fonte=fonte, efeito=efeito,
             titulo=titulos.get(fonte) or titulo_unico(self._store, fonte),
             papel=x.papel, lugar=x.lugar, regra=x.regra, dono=x.dono, dinheiro=bool(dinheiro),
-            provada=efeito is not None and x.coluna in listadas)
+            provada=efeito is not None and x.coluna in listadas,
+            da_planilha=fonte in listadas and _veio_da_planilha(fonte, listadas[fonte]))
 
     def _listadas(self, base_id: int | None) -> dict[str, dict[str, Any]]:
         return {str(r["sqlite_name"]): dict(r) for r in self._store.query_all(
-            "SELECT sqlite_name, do_app, derivada, is_monetary FROM base_columns "
+            "SELECT sqlite_name, excel_name, do_app, derivada, is_monetary FROM base_columns "
             "WHERE base_id=?", (base_id,))}
 
     # ------------------------------------------------------------- numa base
@@ -209,6 +216,7 @@ class Conferencia:
             with self._data.ler() as con:
                 existem |= colunas_da_tabela(con, base["tabela"])
         listadas = self._listadas(base["id"])
+        certas = {u.fonte for u in usos if u.da_planilha}
         planilha: list[Coluna] | None = None
         fontes: dict[str, Achado] = {}
 
@@ -220,13 +228,15 @@ class Conferencia:
                 achado = achar(u.fonte, u.titulo, planilha, lembrados(
                     self._store, _donos(usos, u.fonte), lado[-1]).get(u.fonte, []))
                 # A que uma atribuição trouxe não é da planilha, mas a base a tem.
-                fontes[u.fonte] = (Achado(IGUAL, u.fonte) if u.fonte in listadas
-                                   and achado.situacao != LEMBRADA else achado)
+                tem = u.fonte in listadas and achado.situacao != LEMBRADA and not (
+                    u.fonte in certas and _e_do_app(u.fonte, listadas))
+                fontes[u.fonte] = Achado(IGUAL, u.fonte) if tem else achado
             return fontes[u.fonte]
 
         valor = colunas_valor.atual(self._store, base["id"])
-        outras = {u.coluna for u in usos if u.coluna in existem
-                  and _e_de_outra(u, lado, listadas, valor, da_fonte)}
+        outras = {u.coluna for u in usos if u.coluna in existem and (
+            u.coluna in certas and _e_do_app(u.coluna, listadas)
+            or _e_de_outra(u, lado, listadas, valor, da_fonte))}
         iguais = {c: Achado(IGUAL, c) for c in (colunas & existem) - outras}
         return _Achados(iguais, {u.fonte: da_fonte(u) for u in usos if u.coluna not in iguais})
 
@@ -314,7 +324,7 @@ class Conferencia:
         """O nome, nas bases, de cada coluna da regra: só as *iguais* e as *lembradas* têm um.
 
         O nome de uma derivada que falta é previsto. Depois de `preparar`, traduza de novo, com as
-        `criadas` e as bases relidas: aí, o que sobrar em `prometidas` não existe.
+        `criadas` e as bases relidas: aí, o que sobrar em `prometidas` falta.
         """
         t = Traducao()
         impedimentos = [mensagem for lado, do_lado in bases.items()
@@ -332,73 +342,90 @@ class Conferencia:
         achados = [_sem_disputa(usos, self._procurar(usos, lado, b)) for b in bases]
         mensagem = _impedimento(usos, bases, achados)
         impedimentos = [mensagem] if mensagem else []
+
+        # Cada base responde só por si.
+        respostas: list[dict[str, _NaBase]] = []
         for base, achado in zip(bases, achados):
-            t.valores[lado, base["id"]] = _valor_na_base(job, usos, achado)
+            onde = (lado, base["id"])
+            t.valores[onde] = _valor_na_base(job, usos, achado)
+            resposta = self._respostas(usos, lado, base, achado, t.valores[onde], criadas)
+            respostas.append(resposta)
+            t.atendidas[onde] = {c for c, n in resposta.items() if n.existe}
+            t.prometidas[onde] = {c for c, n in resposta.items() if not n.existe}
+            for n in resposta.values():
+                if n.criar:
+                    t.criar.setdefault(base["id"], {})[n.nome] = n.criar
+            for u in usos:
+                na_base = resposta.get(u.coluna)
+                fonte = na_base and na_base.fonte
+                # Da derivada que virou a própria fonte, a marca não veio junto.
+                if na_base and fonte and fonte.usar and self._era_dinheiro(usos, u, lado) and (
+                        fonte.situacao == LEMBRADA or na_base.nome == fonte.usar):
+                    t.dinheiro.setdefault(base["id"], set()).add(fonte.usar)
+
+        # O nome do lado, das que responderam. Se uma não respondeu, a coluna falta nela.
         for coluna in dict.fromkeys(u.coluna for u in usos):
-            da_coluna = [u for u in usos if u.coluna == coluna]
-            u = da_coluna[0]
-            # Regras criadas com bases diferentes podem dar o mesmo nome a coisas diferentes.
-            contradiz = len({(x.fonte, x.efeito) for x in da_coluna}) > 1
-            achadas: list[tuple[dict[str, Any], _Achados, _NaBase]] = []
-            for base, achado in zip(bases, achados):
-                onde = (lado, base["id"])
-                na_base = (None if contradiz and coluna not in achado.iguais else
-                           self._na_base(u, lado, base, achado, t.valores[onde], criadas))
-                if na_base:
-                    achadas.append((base, achado, na_base))
-                # As outras, `garantir` ainda pode criar com o nome da regra, como sempre.
-                elif contradiz or any(x.provada for x in da_coluna) or any(
-                        c["nome"] == coluna for c in base["colunas"]):
-                    t.ausentes.setdefault(onde, set()).add(coluna)
-            # Só com nomes que existem se sabe que são diferentes: o previsto pode mudar.
-            existem = {n.nome: _titulo_na_base(b, n.nome) for b, _, n in achadas if n.existe}
-            if len(existem) > 1:
-                impedimentos.append(_nao_se_juntam(existem))
+            achadas = [(b, r[coluna]) for b, r in zip(bases, respostas) if coluna in r]
             if not achadas:
                 continue
-            nome = next(iter(existem), achadas[0][2].nome)
-            for base, achado, na_base in achadas:
-                if not na_base.existe:
-                    t.prometidas.setdefault((lado, base["id"]), set()).add(nome)
-                if na_base.criar:
-                    t.criar.setdefault(base["id"], {})[na_base.nome] = na_base.criar
-                if coluna in achado.iguais:
-                    continue
-                da_fonte = achado.fontes[u.fonte]
-                # Da derivada que virou a própria fonte, a marca não veio junto.
-                if da_fonte.usar and self._era_dinheiro(usos, u, lado) and (
-                        da_fonte.situacao == LEMBRADA or na_base.nome == da_fonte.usar):
-                    t.dinheiro.setdefault(base["id"], set()).add(da_fonte.usar)
+            # Só com nomes que existem se sabe que são diferentes: o previsto pode mudar.
+            existem = {n.nome: _titulo_na_base(b, n.nome) for b, n in achadas if n.existe}
+            if len(existem) > 1:
+                impedimentos.append(_nao_se_juntam(existem))
+            nome = next(iter(existem), achadas[0][1].nome)
             if nome != coluna:
                 nomes[coluna] = nome
-                base, achado, _ = achadas[0]
-                if coluna not in achado.iguais:
-                    _trocar(t.trocas, u, lado, nome, base, achado.fontes[u.fonte].usar)
+                base, n = achadas[0]
+                if n.fonte:
+                    u = next(u for u in usos if u.coluna == coluna)
+                    _trocar(t.trocas, u, lado, nome, base, n.fonte.usar)
         self._traduzir_mapeamento(job, lado, bases, usos, nomes, t.trocas)
         return impedimentos
+
+    def _respostas(
+        self, usos: list[Uso], lado: str, base: dict[str, Any], achados: _Achados,
+        valor: str | None, criadas: Criadas,
+    ) -> dict[str, _NaBase]:
+        """{coluna da regra: a desta base}, só com as que ela tem ou vai ter."""
+        previstas = colunas_valor.previstas(self._store, base["id"], valor)
+        respostas = {}
+        for coluna in dict.fromkeys(u.coluna for u in usos):
+            da_coluna = [u for u in usos if u.coluna == coluna]
+            if coluna in achados.iguais:
+                respostas[coluna] = _NaBase(coluna, True)
+                continue
+            # Regras criadas com bases diferentes podem dar o mesmo nome a coisas diferentes.
+            if len({(u.fonte, u.efeito) for u in da_coluna}) > 1:
+                continue
+            if na_base := self._na_base(da_coluna[0], lado, base, achados, valor, criadas):
+                respostas[coluna] = na_base
+            # Sem saber de onde ela sai na regra, vale a que `garantir` vai criar com esse nome.
+            elif coluna in previstas and not any(u.provada or u.da_planilha for u in da_coluna):
+                respostas[coluna] = _NaBase(coluna, False)
+        return respostas
 
     def _na_base(
         self, u: Uso, lado: str, base: dict[str, Any], achados: _Achados, valor: str | None,
         criadas: Criadas,
     ) -> _NaBase | None:
-        if u.coluna in achados.iguais:
-            return _NaBase(u.coluna, True)
-        fonte = _confirmada(achados.fontes[u.fonte])
+        """No lugar de uma que não é *igual*, a partir da fonte dela."""
+        achado = achados.fontes[u.fonte]
+        fonte = _confirmada(achado)
         if fonte is None:
             return None
         if u.efeito is None:
-            return _NaBase(fonte, True)
+            return _NaBase(fonte, True, achado)
         if criada := criadas.get((base["id"], fonte, u.efeito)):
-            return _NaBase(criada, True)
+            return _NaBase(criada, True, achado)
         nome, op = colunas_valor.derivada_de(
             self._store, base["id"], lado[-1], fonte, u.efeito, valor)
         if op:
-            return _NaBase(nome, False, (fonte, op))
-        return _NaBase(nome, any(c["nome"] == nome for c in base["colunas"]))
+            return _NaBase(nome, False, achado, (fonte, op))
+        return _NaBase(nome, any(c["nome"] == nome for c in base["colunas"]), achado)
 
     def _era_dinheiro(self, usos: list[Uso], u: Uso, lado: str) -> bool:
-        """Na base da regra ou quando se confirmou: "Ler de novo" refaz as marcas da base."""
-        return u.dinheiro or any(n.dinheiro for n in lembrados(
+        """A fonte, na base da regra ou quando se confirmou: "Ler de novo" refaz as marcas."""
+        return any(x.dinheiro for x in usos if x.fonte == u.fonte) or any(n.dinheiro for n in lembrados(
             self._store, _donos(usos, u.fonte), lado[-1]).get(u.fonte, []))
 
     def _traduzir_mapeamento(
@@ -486,6 +513,22 @@ class Conferencia:
 def _confirmada(achado: Achado) -> str | None:
     """A coluna a usar, se não é preciso perguntar."""
     return achado.usar if achado.situacao in (IGUAL, LEMBRADA) else None
+
+
+def _veio_da_planilha(coluna: str, col: Mapping[str, Any]) -> bool:
+    """Com certeza. Título igual ao nome interno pode ser cópia de uma versão antiga do app."""
+    return not col["do_app"] and not col["derivada"] and col["excel_name"] != coluna
+
+
+def _e_do_app(coluna: str, listadas: Mapping[str, Mapping[str, Any]]) -> bool:
+    """Das colunas da base, é uma `ABS`, `Inverter` ou cópia? A que uma atribuição trouxe não é.
+
+    Fora da lista, só ficam as que o app derivou de uma coluna de valor anterior.
+    """
+    col = listadas.get(coluna)
+    if col is None or col["derivada"]:
+        return True
+    return bool(col["do_app"]) and colunas_valor.pode_ser_derivada(coluna, listadas)
 
 
 def _e_de_outra(
