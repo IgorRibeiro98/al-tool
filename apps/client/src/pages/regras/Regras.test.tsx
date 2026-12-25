@@ -1,3 +1,4 @@
+import { QueryObserver } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import api from "@/services/api";
@@ -398,6 +399,73 @@ it("Remover não vai duas vezes, e quem já foi para outro campo fica nele", asy
     await waitFor(() => expect(screen.queryByText(TAMBEM_TOTAL)).not.toBeInTheDocument());
     expect(texto("Nome")).toHaveFocus();
     expect(remocoes()).toHaveLength(1);
+});
+
+it("quem sai da regra e volta com a remoção a caminho não manda outra, e a linha sai quando ela termina", async () => {
+    comNomes(20, TOTAL);
+    const { usuario } = await abrir("/regras/estorno/20");
+    const soltar = segurar((p) => p.metodo === "delete");
+    await usuario.click(removerTotal());
+    await usuario.click(naLista(/^Estorno antigo/));
+    await waitFor(() => expect(titulo()).toBe("Estorno antigo"));
+    await usuario.click(naLista("Estorno por documento"));
+    const deVolta = await screen.findByRole("button", { name: REMOVER_TOTAL });
+    expect(deVolta).toHaveAttribute("aria-disabled", "true");
+    await usuario.click(deVolta);
+    expect(remocoes()).toHaveLength(1);
+    // A lista nova demora: o que já saiu não volta à tela enquanto isso.
+    const lista = segurar((p) => p.url === "/configs/estorno");
+    await soltar();
+    await waitFor(() => expect(screen.queryByText(TAMBEM_TOTAL)).not.toBeInTheDocument());
+    expect(campo(VALOR)).toHaveFocus();
+    await usuario.click(naLista(/^Estorno antigo/));
+    await waitFor(() => expect(titulo()).toBe("Estorno antigo"));
+    await usuario.click(naLista("Estorno por documento"));
+    await screen.findByRole("combobox", { name: VALOR });
+    expect(screen.queryByText(TAMBEM_TOTAL)).not.toBeInTheDocument();
+    await lista();
+});
+
+it("a falha de antes não aparece de novo para quem volta à regra", async () => {
+    comNomes(20, TOTAL);
+    const { usuario } = await abrir("/regras/estorno/20");
+    servidor.antes = (pedido) => {
+        if (pedido.metodo === "delete") throw recusa(503, "Banco ocupado");
+    };
+    await usuario.click(removerTotal());
+    await screen.findByRole("alert");
+    await usuario.click(naLista(/^Estorno antigo/));
+    await waitFor(() => expect(titulo()).toBe("Estorno antigo"));
+    await usuario.click(naLista("Estorno por documento"));
+    expect(await screen.findByRole("button", { name: REMOVER_TOTAL })).not.toHaveAttribute("aria-disabled");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await usuario.click(removerTotal());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Banco ocupado");
+});
+
+it("Remover refaz também a conferência que está na tela", async () => {
+    comNomes(20, TOTAL);
+    const { usuario, cache } = await abrir("/regras/estorno/20");
+    const conferir = vi.fn(async () => ({ bases: [], impedimentos: [] }));
+    const parar = new QueryObserver(cache, { queryKey: ["nomesDeColuna", "na tela"], queryFn: conferir }).subscribe(() => {});
+    await waitFor(() => expect(cache.isFetching()).toBe(0));
+    expect(conferir).toHaveBeenCalledTimes(1);
+    await usuario.click(removerTotal());
+    await waitFor(() => expect(conferir).toHaveBeenCalledTimes(2));
+    parar();
+});
+
+it("com a base excluída, o foco vai ao Remover seguinte e, sem outro, à Base da regra", async () => {
+    servidor.bases = servidor.bases.filter((b) => b.id !== 2);
+    comNomes(20, TOTAL, { ...TOTAL, id: 8, titulo: "Montante" });
+    const { usuario } = await abrir("/regras/estorno/20");
+    expect(campo(VALOR)).toBeDisabled();
+    await usuario.click(removerTotal());
+    await waitFor(() => expect(screen.getAllByText(/^Também aceita/)).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Remover Montante de Valor" })).toHaveFocus();
+    await usuario.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByText(/^Também aceita/)).not.toBeInTheDocument());
+    expect(campo(BASE)).toHaveFocus();
 });
 
 it("a resposta de Remover se perde: tentar de novo acha que ele já saiu, e a linha sai", async () => {

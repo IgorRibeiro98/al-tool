@@ -172,6 +172,28 @@ it("a coluna de chave que é só da regra, sem chave cadastrada, também mostra 
     expect(screen.getByRole("combobox", { name: "1ª chave" })).toHaveFocus();
 });
 
+it("sem nenhuma chave para escolher, o foco vai à Base da regra do lado do nome removido", async () => {
+    servidor.listas["/keys-pairs"] = [];
+    mudarRegra({ keys: [], outrosNomes: [outroNome(1, "b", "valor_contabil", "Total")] });
+    const { usuario } = await abrir(ABERTA);
+    const dela = within(screen.getByRole("list", { name: "Colunas da 1ª chave, fiscal" }));
+    expect(screen.getByRole("combobox", { name: "1ª chave" })).toBeDisabled();
+    await usuario.click(dela.getByRole("button", { name: "Remover Total de Valor Contábil" }));
+    await waitFor(() => expect(screen.queryByText(/^Também aceita/)).not.toBeInTheDocument());
+    expect(campo(BASE_B)).toHaveFocus();
+});
+
+it("chave antiga sem colunas fiscais: valem as da contábil, e os nomes delas aparecem no lado fiscal", async () => {
+    mudarRegra({ keys: [], chaves_fiscal: { CHAVE_1: [] }, outrosNomes: [outroNome(1, "b", "nota", "NF")] });
+    const { usuario } = await abrir(ABERTA);
+    const fiscal = within(screen.getByRole("list", { name: "Colunas da 1ª chave, fiscal" }));
+    expect(fiscal.getByText("Também aceita NF, como em Razão, 02/2030.")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "Colunas da 1ª chave, contábil" })).queryByText(/^Também aceita/)).not.toBeInTheDocument();
+    await usuario.click(fiscal.getByRole("button", { name: "Remover NF de Nota Fiscal" }));
+    await waitFor(() => expect(screen.queryByText(/^Também aceita/)).not.toBeInTheDocument());
+    expect(screen.getByRole("combobox", { name: "1ª chave" })).toHaveFocus();
+});
+
 it("subir e descer de volta não é mudança", async () => {
     const { usuario } = await abrir(ABERTA);
     await usuario.click(botao("Descer a 1ª chave"));

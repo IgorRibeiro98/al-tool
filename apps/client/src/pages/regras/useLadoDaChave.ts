@@ -7,8 +7,8 @@ type DaChave = {
     /** "": todos. */
     subtipo: string;
     colunas: string[];
-    /** Muda quando a chave gravada muda: a base que servia para as colunas de antes pode não servir para as de agora. */
-    versao: unknown;
+    /** As colunas e o subtipo gravados: quando mudam, a base que servia para os de antes pode não servir. O resto da chave não conta. */
+    gravados: { subtipo: string; colunas: string[] };
 };
 
 /**
@@ -16,7 +16,8 @@ type DaChave = {
  * tenha serve. A base aqui é só para escolher e dar nome a elas. Enquanto a pessoa não escolhe uma, é a mais nova do
  * lado e do subtipo que tem todas as colunas da chave; se nenhuma tem, a mais nova.
  */
-export function useLadoDaChave(lado: Lado, { subtipo, colunas, versao }: DaChave) {
+export function useLadoDaChave(lado: Lado, { subtipo, colunas, gravados }: DaChave) {
+    const versao = JSON.stringify(gravados);
     const bases = useBasesQuery();
     const doLado = (bases.data ?? []).filter((b) => b.tipo === TIPO_DO_LADO[lado] && b.tabela_sqlite).sort(maisNovaPrimeiro);
     const doSubtipo = subtipo ? doLado.filter((b) => b.subtype === subtipo) : doLado;

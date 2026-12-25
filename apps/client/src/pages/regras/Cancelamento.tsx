@@ -62,6 +62,7 @@ const Cancelamento: FormularioRegra = (props) => {
                             lado={fiscal}
                             valor={campos.coluna_indicador}
                             outrosNomes={form.gravada?.outrosNomes}
+                            focarBase={() => form.focar("base_id")}
                             aoEscolher={(coluna_indicador) => mudar({ coluna_indicador })}
                         />
                     }

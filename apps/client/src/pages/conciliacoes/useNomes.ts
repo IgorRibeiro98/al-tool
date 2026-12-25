@@ -9,8 +9,11 @@ import { recarregarSeAtrasada } from "./useNova";
 
 const CHAVE = "nomesDeColuna";
 
-/** Para quem muda os nomes guardados em outra tela: na volta, Nova conciliação pergunta de novo, sem mostrar a resposta de antes. */
-export const esquecerConferencias = (cache: QueryClient) => cache.removeQueries({ queryKey: [CHAVE], type: "inactive" });
+/** Os nomes guardados mudaram: a conferência que está na tela é refeita, e as outras não reaparecem com a resposta de antes. `menos`: a que já tem a nova. */
+export function esquecerConferencias(cache: QueryClient, menos?: string) {
+    cache.removeQueries({ queryKey: [CHAVE], type: "inactive" });
+    void cache.invalidateQueries({ queryKey: [CHAVE], predicate: (q) => q.queryKey[1] !== menos });
+}
 
 /** As colunas que mudaram de nome nas bases do pedido. `pedido`: nulo enquanto falta base ou regra. */
 export function useNomes(pedido: PedidoDeConciliacao | null) {
@@ -40,10 +43,9 @@ export function useNomes(pedido: PedidoDeConciliacao | null) {
             // Uma conferência pedida antes de gravar não pode chegar por cima desta.
             await cache.cancelQueries({ queryKey: [CHAVE] });
             cache.setQueryData<ConferenciaDeNomes>(chave, resposta.data);
-            // As de outras bases e regras podem ter as mesmas colunas.
-            esquecerConferencias(cache);
-            // Quem saiu e voltou enquanto se gravava já pode estar perguntando por outra.
-            void cache.invalidateQueries({ queryKey: [CHAVE], predicate: (q) => q.queryKey[1] !== texto });
+            // As de outras bases e regras podem ter as mesmas colunas, e quem saiu e voltou enquanto se gravava já pode
+            // estar perguntando por uma delas.
+            esquecerConferencias(cache, texto!);
         } catch (erro) {
             await recarregarSeAtrasada(cache, erro);
             if (!naoCriou(erro)) {

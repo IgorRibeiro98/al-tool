@@ -190,6 +190,21 @@ const CRIACAO = [
     ["post", "/keys", { nome: "Documento e nota", descricao: null, base_tipo: "FISCAL", base_subtipo: null, columns: ["entrada", "nota"] }],
 ];
 
+it("Remover um nome não troca a base que a pessoa está vendo, e a coluna desmarcada pode voltar", async () => {
+    comOutrosNomes();
+    const { usuario, cache } = await abrir(EM_USO);
+    await mudarColunas(usuario, "contábil");
+    expect(campo("Base das colunas, contábil")).toHaveTextContent("Razão 223, 11/2025");
+    await usuario.click(caixa("contábil", "Valor"));
+    await usuario.click(botao("Remover Nº da nota de Nota Fiscal"));
+    await waitFor(() => expect(screen.queryByText(/^Também aceita Nº da nota/)).not.toBeInTheDocument());
+    await waitFor(() => expect(cache.isFetching()).toBe(0));
+    expect(campo("Base das colunas, contábil")).toHaveTextContent("Razão 223, 11/2025");
+    expect(within(painel("contábil")).getAllByRole("checkbox")).toHaveLength(3);
+    await marcar(usuario, "contábil", "Valor");
+    expect(escolhidas("contábil")).toEqual(["Nota Fiscal", "Valor"]);
+});
+
 it("chave nova cria a contábil, a fiscal e o par, nesta ordem, com um clique duplo criando uma só", async () => {
     // A contábil mais nova é o balancete: a coluna Documento está no razão.
     const { usuario } = await abrir(NOVA);

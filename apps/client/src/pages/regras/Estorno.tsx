@@ -50,6 +50,7 @@ const Estorno: FormularioRegra = (props) => {
                             lado={contabil}
                             valor={campos.coluna_a}
                             outrosNomes={form.gravada?.outrosNomes}
+                            focarBase={() => form.focar("base_id")}
                             aoEscolher={(coluna_a) => mudar({ coluna_a })}
                         />
                     }
@@ -63,6 +64,7 @@ const Estorno: FormularioRegra = (props) => {
                             lado={contabil}
                             valor={campos.coluna_b}
                             outrosNomes={form.gravada?.outrosNomes}
+                            focarBase={() => form.focar("base_id")}
                             aoEscolher={(coluna_b) => mudar({ coluna_b })}
                         />
                     }
@@ -77,6 +79,7 @@ const Estorno: FormularioRegra = (props) => {
                             lado={contabil}
                             valor={campos.coluna_soma}
                             outrosNomes={form.gravada?.outrosNomes}
+                            focarBase={() => form.focar("base_id")}
                             aoEscolher={(coluna_soma) => mudar({ coluna_soma })}
                         />
                     }

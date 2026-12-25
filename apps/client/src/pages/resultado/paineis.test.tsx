@@ -766,6 +766,30 @@ it("diz que coluna foi usada no lugar de qual, com as bases do lado, e a cópia 
     ]);
 });
 
+it("duas colunas diferentes com os mesmos títulos são duas linhas, com o nome no banco de cada uma, e as cópias não contam", async () => {
+    const valor: Troca = { lado: "a", coluna: "valor", titulo: "Valor", usada: "total", tituloUsada: "Total" };
+    const nomes = [valor, { ...valor, coluna: "abs_valor_2", usada: "abs_total_2" }, { ...valor, coluna: "valor_2", usada: "total_2" }, { ...valor, coluna: "abs_valor", usada: "abs_total" }];
+    expect(await nomesNosDetalhes({ nomes })).toEqual([
+        "Colunas com outro nome",
+        "Total (total) no lugar de Valor (valor), em Razão 223, 02/2030",
+        "Total (total_2) no lugar de Valor (valor_2), em Razão 223, 02/2030",
+    ]);
+});
+
+it("a coluna da planilha que se chama Abs Valor não é cópia: a cópia dela é que não repete a linha", async () => {
+    const propria: Troca = { lado: "a", coluna: "abs_valor", titulo: "Abs Valor", usada: "abs_total", tituloUsada: "Abs Total" };
+    const nomes = [
+        { ...propria, coluna: "abs_abs_valor", usada: "abs_abs_total" },
+        propria,
+        { ...propria, coluna: "abs_valor_2", usada: "abs_total_2" },
+    ];
+    expect(await nomesNosDetalhes({ nomes })).toEqual([
+        "Colunas com outro nome",
+        "Abs Total (abs_total) no lugar de Abs Valor (abs_valor), em Razão 223, 02/2030",
+        "Abs Total (abs_total_2) no lugar de Abs Valor (abs_valor_2), em Razão 223, 02/2030",
+    ]);
+});
+
 it("com mais de uma base no lado, a troca diz todas", async () => {
     const b = [
         { id: 3, nome: "Livro de Entradas", periodo: "02/2030" },

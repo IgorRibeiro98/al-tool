@@ -98,8 +98,12 @@ const Chave: FormularioRegra = (props) => {
     const id = useId();
 
     const nomesDas = (l: Lado) => campos[`colunas_${l}`].map((c) => c.coluna);
-    const contabil = useLadoDaChave("a", { subtipo: campos.subtipo_a, colunas: nomesDas("a"), versao: regra });
-    const fiscal = useLadoDaChave("b", { subtipo: campos.subtipo_b, colunas: nomesDas("b"), versao: regra });
+    const gravadosDe = (l: Lado) => {
+        const chave = regra?.[CAMPO_DO_LADO[l]];
+        return { subtipo: subtipoDe(chave), colunas: chave?.columns ?? [] };
+    };
+    const contabil = useLadoDaChave("a", { subtipo: campos.subtipo_a, colunas: nomesDas("a"), gravados: gravadosDe("a") });
+    const fiscal = useLadoDaChave("b", { subtipo: campos.subtipo_b, colunas: nomesDas("b"), gravados: gravadosDe("b") });
     const lados = { a: contabil, b: fiscal };
     const subtipos = useRegrasDoTipo<BaseSubtype>(oTipo("subtipos"));
     const { data: todas = [] } = useRegrasDoTipo<ChaveCadastrada>(CHAVE.tipo);

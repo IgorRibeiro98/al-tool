@@ -175,6 +175,7 @@ const Conciliacao: FormularioRegra = (props) => {
                         ditos={form.ditos(campoDaChave(chave.linha), problemas)}
                         outrosNomes={outrosNomes}
                         focarCampo={() => form.focar(campoDaChave(chave.linha))}
+                        focarBase={(lado) => form.focar(lado === "a" ? "base_contabil_id" : "base_fiscal_id")}
                         aoEscolher={(par) => escolher(chave.linha, par)}
                         acoes={
                             chaves.length > 1 && (
@@ -217,6 +218,7 @@ const Conciliacao: FormularioRegra = (props) => {
                             lado={contabil}
                             valor={campos.coluna_conciliacao_contabil}
                             outrosNomes={outrosNomes}
+                            focarBase={() => form.focar("base_contabil_id")}
                             aoEscolher={(coluna_conciliacao_contabil) => mudar({ coluna_conciliacao_contabil })}
                         />
                     }
@@ -227,6 +229,7 @@ const Conciliacao: FormularioRegra = (props) => {
                             lado={fiscal}
                             valor={campos.coluna_conciliacao_fiscal}
                             outrosNomes={outrosNomes}
+                            focarBase={() => form.focar("base_fiscal_id")}
                             aoEscolher={(coluna_conciliacao_fiscal) => mudar({ coluna_conciliacao_fiscal })}
                             recado={
                                 jaInvertida &&

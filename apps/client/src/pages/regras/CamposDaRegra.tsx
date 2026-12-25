@@ -100,11 +100,13 @@ type SeletorColunaProps = Ligado<HTMLButtonElement> & {
     fora?: Set<string>;
     /** Os outros nomes que a regra guarda, de todas as colunas dela. */
     outrosNomes?: OutroNome[];
+    /** Leva o foco ao campo da base destas colunas. */
+    focarBase?: () => void;
     recado?: ReactNode;
 };
 
 /** Uma coluna da base escolhida. A que a base não tem continua à vista, até a pessoa escolher outra. */
-export function SeletorColuna({ nome, lado, valor, aoEscolher, fora, outrosNomes, recado, refCampo, ...ligado }: SeletorColunaProps) {
+export function SeletorColuna({ nome, lado, valor, aoEscolher, fora, outrosNomes, focarBase, recado, refCampo, ...ligado }: SeletorColunaProps) {
     const campo = useRef<HTMLButtonElement | null>(null);
     const temOutros = nomesDaColuna(outrosNomes, lado.lado, valor).length > 0;
     return (
@@ -124,7 +126,7 @@ export function SeletorColuna({ nome, lado, valor, aoEscolher, fora, outrosNomes
                 temOutros ? (
                     <>
                         {recado}
-                        <OutrosNomes nomes={outrosNomes} lado={lado} coluna={valor} focarCampo={() => campo.current?.focus()} />
+                        <OutrosNomes nomes={outrosNomes} lado={lado} coluna={valor} focarCampo={() => campo.current?.focus()} focarBase={focarBase} />
                     </>
                 ) : (
                     recado

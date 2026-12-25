@@ -19,10 +19,11 @@ type FichasProps = {
     outrosNomes?: OutroNome[];
     /** Leva o foco ao campo destas colunas. */
     focarCampo: () => void;
+    focarBase?: () => void;
 };
 
 /** As colunas de um lado da chave, na ordem em que se juntam. */
-export function Fichas({ rotulo, lado, colunas, numeradas, outrosNomes, focarCampo }: FichasProps) {
+export function Fichas({ rotulo, lado, colunas, numeradas, outrosNomes, focarCampo, focarBase }: FichasProps) {
     const semTitulo = colunas.find((c) => lado.tituloDaColuna(c) == null);
     if (semTitulo) return <LadoSemUso>{lado.nomeDaColuna(semTitulo)}</LadoSemUso>;
     if (colunas.length === 0) return null;
@@ -36,7 +37,7 @@ export function Fichas({ rotulo, lado, colunas, numeradas, outrosNomes, focarCam
                         {numeradas && <span className="font-normal">{i + 1}ª </span>}
                         {lado.tituloDaColuna(c)}
                     </p>
-                    <OutrosNomes nomes={outrosNomes} lado={lado} coluna={c} focarCampo={focarCampo} />
+                    <OutrosNomes nomes={outrosNomes} lado={lado} coluna={c} focarCampo={focarCampo} focarBase={focarBase} />
                 </li>
             ))}
         </ul>
@@ -77,22 +78,26 @@ type LinhaDaChaveProps = {
     /** Os da regra. Os das chaves cadastradas se veem nelas. */
     outrosNomes?: OutroNome[];
     focarCampo: () => void;
+    focarBase: (lado: Lado) => void;
     acoes: ReactNode;
 };
 
 /** Uma chave da regra: o nome do par na espinha e, de cada lado, as colunas que se comparam. */
-export function LinhaDaChave({ chave, lugar, lados, opcoes, chegando, refCampo, ditos, aoEscolher, outrosNomes, focarCampo, acoes }: LinhaDaChaveProps) {
+export function LinhaDaChave({ chave, lugar, lados, opcoes, chegando, refCampo, ditos, aoEscolher, outrosNomes, focarCampo, focarBase, acoes }: LinhaDaChaveProps) {
     const id = useId();
     const { linha, nome, colunas } = chave;
     const doLado = (lado: Lado) => ditos.find((d) => d.lado === lado)?.texto;
+    const temNomes = (qual: Lado) => chave.daRegra[qual].some((c) => nomesDaColuna(outrosNomes, qual, c).length > 0);
     const lado = (qual: Lado) => (
         <>
             <Fichas
                 rotulo={`Colunas da ${lugar}ª chave, ${NOME_DO_LADO[qual]}`}
                 lado={lados[qual]}
-                colunas={colunas[qual]}
-                outrosNomes={chave.daRegra[qual] ? outrosNomes : undefined}
+                // As da contábil só aparecem no lado fiscal se há nomes delas para ver.
+                colunas={temNomes(qual) ? chave.daRegra[qual] : colunas[qual]}
+                outrosNomes={temNomes(qual) ? outrosNomes : undefined}
                 focarCampo={focarCampo}
+                focarBase={() => focarBase(qual)}
             />
             {doLado(qual) && (
                 <p id={`${id}-${qual}`} className="mt-1.5 text-[13px] leading-5 [overflow-wrap:anywhere]">
