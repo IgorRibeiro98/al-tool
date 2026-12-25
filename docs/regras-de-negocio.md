@@ -134,8 +134,9 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
   comparados. Se é de outra coluna criada pelo app, esta é usada quando já tem os mesmos valores;
   senão, a cópia é numerada. Coluna com título igual ao nome interno pode ser cópia antiga do app, e
   é tratada como criada por ele. O botão também refaz no lugar a cópia velha da mesma coluna e
-  operação; se o nome não diz de onde ela saiu (`abs_total_2`, numa base com `total` e `total_2`),
-  numera.
+  operação. Se o nome não diz de onde ela saiu (`abs_total_2`, numa base com `total` e `total_2`),
+  ele numera; mas o botão de `total_2` a refaz no lugar quando a tabela não tem `abs_total`, porque
+  então o `_2` não é número de desempate.
 - **Limite:** uma coluna trazida por uma atribuição e chamada `abs_x` ou `inverter_x`, numa base que
   tem `x`, é lida como cópia de botão. Ela não serve a uma regra em cuja base a coluna veio da
   planilha, e o botão de `x` pode gravar por cima dela.

@@ -73,6 +73,12 @@ def _usadas_no_cancelamento(regra: Any) -> dict[str, list[str]]:
     return {"a": [], "b": [regra["coluna_indicador"]]}
 
 
+def _exigir_colunas(body: dict[str, Any], *campos: str) -> None:
+    for campo in campos:
+        if not body.get(campo):
+            raise ValueError(f"{campo} é obrigatória")
+
+
 class ConfigNotFound(Exception):
     pass
 
@@ -353,6 +359,7 @@ class ConfigsService:
     def update_estorno(self, config_id: int, body: dict[str, Any]) -> dict[str, Any]:
         if self.get_estorno(config_id) is None:
             raise ConfigNotFound()
+        _exigir_colunas(body, "coluna_a", "coluna_b", "coluna_soma")
         with self._store.tx() as con:
             con.execute(
                 "UPDATE configs_estorno SET nome=?, coluna_a=?, coluna_b=?, coluna_soma=?, "
@@ -397,6 +404,7 @@ class ConfigsService:
     def update_cancelamento(self, config_id: int, body: dict[str, Any]) -> dict[str, Any]:
         if self.get_cancelamento(config_id) is None:
             raise ConfigNotFound()
+        _exigir_colunas(body, "coluna_indicador")
         with self._store.tx() as con:
             con.execute(
                 "UPDATE configs_cancelamento SET nome=?, coluna_indicador=?, valor_cancelado=?, "

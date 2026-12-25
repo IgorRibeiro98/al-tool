@@ -311,8 +311,8 @@ Resposta de `conferir`:
   com a frase.
 - As leituras usam `DuckDBStore.ler`, para não esperar uma conciliação em curso. `colunas_valor.sugerir` usa
   `use` hoje e precisa de uma variante.
-- `conferir` só abre o DuckDB quando há coluna em *escolher*. Meta: até 1 segundo na maior base real. Ainda não
-  foi medido.
+- `conferir` só abre o DuckDB quando há coluna em *escolher*. Meta: até 1 segundo na maior base real. Medido
+  nela, com 429 mil linhas: 0,3 a 0,4 segundo, depois que as sugestões passaram a ler uma amostra.
 - As regras e as chaves passam a devolver `outrosNomes: [{id, lado, coluna, titulo, vistoEm, tambemEm}]`. O campo
   não entra na comparação de `tela_atrasada`.
 

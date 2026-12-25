@@ -65,7 +65,8 @@ export type Chave = {
     colunas: Record<Lado, string[]>;
     /**
      * As colunas de cada lado que são da própria regra, por não haver chave cadastrada: os outros nomes delas também são
-     * dela. A fiscal sem as próprias usa as da contábil, como no app (`colunas_na_b`).
+     * dela. A fiscal sem as próprias mostra as da contábil, só pelos nomes guardados antes para elas (`colunas_na_b`): o
+     * app não concilia com uma regra assim (`verificacao.conferir_chaves`).
      */
     daRegra: Record<Lado, string[]>;
     /** Falta ela, ou a de um dos lados. */

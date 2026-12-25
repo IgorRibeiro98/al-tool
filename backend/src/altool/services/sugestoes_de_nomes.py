@@ -120,8 +120,9 @@ def _ler_amostra(
 ) -> tuple[set[str], set[str]]:
     """Das `colunas`, as que parecem dinheiro e as que têm um dos valores de `cancelamento`.
 
-    Numa base grande, um valor raro do indicador pode ficar fora da amostra. Isso só muda a ordem
-    das sugestões, e com ela quais são as primeiras; nunca o que é lembrado ou comparado.
+    Numa base grande, um valor do indicador pode ficar fora da amostra: um raro, ou um que se repete
+    no mesmo passo dela (uma linha a cada tantas), mesmo sendo comum. Isso só muda a ordem das
+    sugestões, e com ela quais são as primeiras; nunca o que é lembrado ou comparado.
     """
     if not colunas:
         return set(), set()

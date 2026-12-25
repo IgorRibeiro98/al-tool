@@ -665,3 +665,47 @@ def test_o_mapeamento_usa_a_sem_titulo_do_mesmo_lugar(tmp_path) -> None:  # type
     foto = _foto(m, m.rodar(m.corpo(
         m.a1, mar, configMapeamentoId=_mapear(m, ("valor", "vl_icms_st")))))
     assert foto["mapeamentos"] == [["valor", "col_4"]]
+
+
+# ----------------------------------------------- o ZIP
+@pytest.mark.parametrize("valor_b,com_outra", [
+    ("vl_icms_st", False),
+    ("inverter_vl_icms_st", True),  # a base tem outra coluna de valor: a cópia é criada ao rodar
+])
+def test_o_zip_sai_com_os_valores_da_coluna_traduzida(  # type: ignore[no-untyped-def]
+    tmp_path, valor_b: str, com_outra: bool,
+) -> None:
+    m = Meses(tmp_path, valor=("valor", valor_b))
+    m.bases.definir_coluna_valor(m.b1, "vl_icms_st")
+    troca = -1 if com_outra else 1  # conciliada pela `Inverter`, a planilha vem com o sinal contrário
+    b = m.mes("FISCAL", [*Meses.B2, "Frete"], "02/2030",
+              [[*x[:2], troca * x[2], *x[3:], 7.5] for x in LINHAS_B])
+    if com_outra:
+        m.bases.definir_coluna_valor(b, "frete")
+    m.confirmar(m.a2, b, m.a2, Meses.CERTAS_A)
+    m.confirmar(m.a2, b, b, Meses.CERTAS_B)
+    assert "inverter_valor_do_icms_st" not in _colunas(m, b)
+    job = m.rodar(m.corpo(m.a2, b))
+    assert "inverter_valor_do_icms_st" in _colunas(m, b)
+    zip_ = m.exportar(job)
+
+    da_b, comparativo = zip_["Base_B.xlsx"], zip_["Base_Comparativo.xlsx"]
+    na_planilha = [troca * 100.5, troca * 45.25, troca * 70.1]
+    assert _da_coluna(da_b, "Valor do ICMS ST") == na_planilha
+    assert _da_coluna(da_b, "Inverter") == [-100.5, -45.25, -70.1]
+    if com_outra:
+        assert _da_coluna(da_b, "inverter_valor_do_icms_st") == [100.5, 45.25, 70.1]
+        assert _da_coluna(da_b, "Frete") == [7.5] * 3
+
+    da_a = [100.5, 50.25, 30.1, -30.1]
+    # No Comparativo, a de valor da A recebe a conciliada da B, e as `Inverter` se somam.
+    assert _da_coluna(comparativo, "Valor") == [*da_a, 100.5, 45.25, 70.1]
+    assert _da_coluna(comparativo, "Inverter") == [*da_a, -100.5, -45.25, -70.1]
+    da_nota_1 = [x for nota, x in zip(_da_coluna(comparativo, "Número NF"),
+                                      _da_coluna(comparativo, "Inverter")) if nota == "1"]
+    assert (da_nota_1, sum(da_nota_1)) == ([100.5, -100.5], 0)
+
+
+def _da_coluna(linhas: list[list], titulo: str) -> list[Any]:
+    i = linhas[0].index(titulo)
+    return [x[i] for x in linhas[1:]]
