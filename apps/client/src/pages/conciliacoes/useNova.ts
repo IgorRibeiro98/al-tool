@@ -1,6 +1,6 @@
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useState } from "react";
-import { useBasesQuery } from "@/hooks/useBases";
+import { basesQueryKey, useBasesQuery } from "@/hooks/useBases";
 import { mensagemDoErro, naoExiste, podeExistir, retry, useRodada } from "@/hooks/useNotas";
 import { fetchConciliacoes } from "@/services/conciliacaoService";
 import { fetchConfigsCancelamento, fetchConfigsConciliacao, fetchConfigsEstorno, fetchConfigsMapeamento } from "@/services/configsService";
@@ -9,7 +9,16 @@ import { fetchConfigsCancelamento, fetchConfigsConciliacao, fetchConfigsEstorno,
 const useRegras = <T>(chave: string, buscar: () => Promise<{ data: T[] }>) =>
     useQuery<T[]>({ queryKey: [chave], queryFn: async () => (await buscar()).data ?? [], staleTime: 0, retry });
 
-export const CHAVES_DAS_REGRAS = ["configsConciliacao", "configsEstorno", "configsCancelamento", "configsMapeamento"];
+const CHAVES_DAS_REGRAS = ["configsConciliacao", "configsEstorno", "configsCancelamento", "configsMapeamento"];
+
+/**
+ * O app recusou porque uma regra ou uma base não é mais a que a tela mostrou: quando o motivo aparece, a tela já mostra
+ * todas como estão agora.
+ */
+export async function recarregarSeAtrasada(cache: QueryClient, erro: unknown) {
+    if ((erro as { response?: { data?: { codigo?: string } } }).response?.data?.codigo !== "TELA_ATRASADA") return;
+    await Promise.all([basesQueryKey, ...CHAVES_DAS_REGRAS.map((c) => [c])].map((queryKey) => cache.invalidateQueries({ queryKey })));
+}
 
 /** Veio nesta visita à tela, e não de uma anterior. */
 const chegou = (q: Pick<UseQueryResult, "isFetchedAfterMount" | "isFetching" | "isSuccess">) =>

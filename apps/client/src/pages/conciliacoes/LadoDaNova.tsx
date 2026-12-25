@@ -1,5 +1,5 @@
 import { Plus } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { AreaTracejada } from "@/components/razonete/AreaTracejada";
 import { Opcao } from "@/components/razonete/Opcao";
 import { Input } from "@/components/ui/input";
@@ -9,6 +9,8 @@ import { cn } from "@/lib/utils";
 import { achada, detalheDaBase, impedimento } from "./basesDaNova";
 import { ColunasQueFaltam } from "./ColunasQueFaltam";
 import type { Falta } from "./faltas";
+import type { GrupoDeNomes } from "./nomes";
+import { PainelDosNomes } from "./PainelDosNomes";
 import { Problema } from "./Problema";
 import { basesJuntas, DO_LADO } from "./textosDaNova";
 
@@ -27,9 +29,13 @@ type LadoDaNovaProps = {
     semUso: string | null;
     problema?: string;
     faltas: Falta[];
+    /** Os que têm nomes por conferir. */
+    grupos: GrupoDeNomes[];
+    /** O que os painéis deles têm em comum. */
+    nomes: Omit<ComponentProps<typeof PainelDosNomes>, "id" | "grupo">;
 };
 
-export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, problema, faltas }: LadoDaNovaProps) {
+export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, problema, faltas, grupos, nomes }: LadoDaNovaProps) {
     const id = useId();
     const [busca, setBusca] = useState("");
     const importar = useImportar();
@@ -93,7 +99,10 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                         <ul ref={lista} className="space-y-0.5">
                             {naTela.map((b) => {
                                 const marcada = estaMarcada(b.id);
-                                const dela = faltas.filter((f) => f.baseId === b.id);
+                                const grupo = grupos.find((g) => g.bases.some((x) => x.id === b.id));
+                                // O painel fica sob a primeira do grupo na tela, e as outras apontam para ele.
+                                const primeira = grupo && naTela.find((x) => grupo.bases.some((y) => y.id === x.id))!;
+                                const dela = grupo ? [] : faltas.filter((f) => f.baseId === b.id);
                                 const motivo = impedimento(b);
                                 const explicacao = `${id}-${b.id}`;
                                 return (
@@ -104,7 +113,7 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                                             marcada={marcada}
                                             aoMudar={(sim) => aoMarcar(b.id, sim)}
                                             desabilitada={!!semUso || !!motivo}
-                                            explicadaPor={motivo || dela.length > 0 ? explicacao : undefined}
+                                            explicadaPor={primeira ? `${id}-${primeira.id}` : motivo || dela.length > 0 ? explicacao : undefined}
                                         />
                                         {motivo && (
                                             <p
@@ -115,6 +124,7 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                                             </p>
                                         )}
                                         {dela.length > 0 && <ColunasQueFaltam id={explicacao} faltas={dela} className="px-2.5 pb-2 pt-1.5" />}
+                                        {grupo && primeira === b && <PainelDosNomes id={explicacao} grupo={grupo} {...nomes} />}
                                     </li>
                                 );
                             })}

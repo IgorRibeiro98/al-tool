@@ -5,10 +5,11 @@ import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Layout } from "@/components/Layout";
 import { pegarArquivos } from "@/lib/arquivosPendentes";
-import { fetchBases } from "@/services/baseService";
+import { fetchBases, getBaseColumns } from "@/services/baseService";
 import { createConciliacao, fetchConciliacoes, getConciliacao } from "@/services/conciliacaoService";
 import { fetchConfigsCancelamento, fetchConfigsConciliacao, fetchConfigsEstorno, fetchConfigsMapeamento } from "@/services/configsService";
 import { fetchLicenseStatus } from "@/services/licenseService";
+import { confirmarNomes, conferirNomes, type ColunaComOutroNome, type ConferenciaDeNomes, type NomesDaBase } from "@/services/nomesService";
 import NovaConciliacao from "./NovaConciliacao";
 
 vi.mock("@/services/avisosService");
@@ -17,6 +18,7 @@ vi.mock("@/services/conciliacaoService");
 vi.mock("@/services/configsService");
 vi.mock("@/services/licenseService");
 vi.mock("@/services/maintenanceService");
+vi.mock("@/services/nomesService");
 
 const base = (id: number, tipo: BaseType, nome: string, periodo: string | null, rowCount: number | null, campos: Partial<Base> = {}): Base => {
     const [mes, ano] = periodo?.split("/") ?? [];
@@ -44,6 +46,7 @@ const rodada = (campos: Partial<JobConciliacao> = {}): JobConciliacao => ({
 
 /** O que o backend de mentira tem agora. As rodadas, da mais nova para a mais antiga. */
 let servidor: { bases: Base[]; conciliacao: unknown[]; estorno: unknown[]; cancelamento: unknown[]; mapeamento: unknown[]; rodadas: JobConciliacao[] };
+const NADA_MUDOU: ConferenciaDeNomes = { bases: [], impedimentos: [] };
 const resposta = (data: unknown) => ({ data }) as never;
 const recusa = (status: number, data: unknown) => Object.assign(new Error("recusado"), { response: { status, data } });
 
@@ -73,6 +76,7 @@ beforeEach(() => {
         return resposta({ job, metrics: null });
     });
     vi.mocked(createConciliacao).mockResolvedValue(resposta({ id: 9 }));
+    vi.mocked(conferirNomes).mockResolvedValue(resposta(NADA_MUDOU));
 });
 afterEach(() => vi.useRealTimers());
 
@@ -927,4 +931,302 @@ it("tudo pelo teclado: marcar, escolher e enviar", async () => {
     act(() => nome().focus());
     await usuario.keyboard("{Enter}");
     await waitFor(() => expect(createConciliacao).toHaveBeenCalledTimes(1));
+});
+
+// ---------------------------------------------------------------- colunas com outro nome
+
+const PERIODO: ColunaComOutroNome = {
+    coluna: "periodo",
+    titulo: "Periodo",
+    papel: "chave",
+    regras: ["conciliacao"],
+    dinheiro: false,
+    situacao: "reconhecida",
+    usar: "per_odo",
+    tituloUsar: "Período",
+    sugestoes: [],
+};
+const VALOR: ColunaComOutroNome = {
+    coluna: "vl_icms_st",
+    titulo: "VL_ICMS_ST",
+    papel: "valor",
+    regras: ["conciliacao"],
+    dinheiro: true,
+    situacao: "escolher",
+    usar: null,
+    tituloUsar: null,
+    sugestoes: [{ coluna: "valor_do_icms_st", titulo: "Valor do ICMS ST", exemplos: ["120,50", "0,00", "87,10"] }],
+};
+const nomesDe = (b: Base, colunas = [PERIODO, VALOR]): NomesDaBase => ({ lado: b.tipo === "CONTABIL" ? "a" : "b", baseId: b.id, base: `${b.nome}, ${b.periodo}`, colunas });
+const NOMES: ConferenciaDeNomes = { bases: [nomesDe(LIVRO_11)], impedimentos: [] };
+const DUAS_COLUNAS = "2 colunas mudaram de nome nesta base";
+const NAS_DUAS_BASES = "2 colunas mudaram de nome em Livro de Entradas, 11/2025 e Livro de Entradas, 10/2025";
+
+const painelDosNomes = (titulo = DUAS_COLUNAS) => within(fiscal()).findByRole("group", { name: titulo });
+const semPainel = () => expect(screen.queryByRole("group", { name: /de nome/ })).not.toBeInTheDocument();
+const campoDe = (painel: HTMLElement, titulo: string) => within(painel).getByRole("combobox", { name: titulo });
+const usarELembrar = (painel: HTMLElement) => within(painel).getByRole("button", { name: "Usar e lembrar" });
+const escolherColuna = async (usuario: ReturnType<typeof userEvent.setup>, painel: HTMLElement, titulo: string, nova: string) => {
+    await usuario.click(campoDe(painel, titulo));
+    await usuario.click(await screen.findByRole("option", { name: nova }));
+};
+
+describe("colunas com outro nome", () => {
+    beforeEach(() => {
+        vi.mocked(conferirNomes).mockResolvedValue(resposta(NOMES));
+        vi.mocked(confirmarNomes).mockResolvedValue(resposta(NADA_MUDOU));
+        const colunas = [
+            { col_index: 0, letra: "A", excel_name: "Período", sqlite_name: "per_odo" },
+            { col_index: 1, letra: "B", excel_name: "Valor do ICMS ST", sqlite_name: "valor_do_icms_st" },
+            { col_index: 2, letra: "C", excel_name: "Observação", sqlite_name: "observa_o" },
+            { col_index: 3, letra: null, excel_name: "ABS de Valor", sqlite_name: "abs_valor_do_icms_st" },
+        ];
+        vi.mocked(getBaseColumns).mockResolvedValue(resposta({ data: colunas }));
+    });
+
+    it("pergunta embaixo da base, sem esperar o Conciliar, e nada a escolher vem marcado", async () => {
+        await abrir("?a=2&b=5");
+        const painel = await painelDosNomes();
+        expect(campoDe(painel, "Periodo")).toHaveTextContent("Período");
+        expect(campoDe(painel, "VL_ICMS_ST")).toHaveTextContent("Escolha a coluna de valor");
+        expect(within(painel).getByText("dinheiro")).toBeInTheDocument();
+        expect(painel.closest("li")).toBe(opcao(fiscal(), /^11\/2025/).closest("li"));
+        expect(opcao(fiscal(), /^11\/2025/)).toHaveAccessibleDescription(/2 colunas mudaram de nome/);
+        expect(createConciliacao).not.toHaveBeenCalled();
+    });
+
+    it("sem base de um lado, ainda não pergunta", async () => {
+        const { usuario } = await abrir("?a=2");
+        expect(conferirNomes).not.toHaveBeenCalled();
+        await usuario.click(opcao(fiscal(), /^11\/2025/));
+        await painelDosNomes();
+        await usuario.click(opcao(contabil(), /^11\/2025/));
+        semPainel();
+    });
+
+    it("Conciliar com nome por conferir não envia e leva ao campo vazio", async () => {
+        const { usuario } = await abrir("?a=2&b=5");
+        const painel = await painelDosNomes();
+        await usuario.click(botao());
+        expect(campoDe(painel, "VL_ICMS_ST")).toHaveFocus();
+        expect(createConciliacao).not.toHaveBeenCalled();
+
+        // Sem campo vazio, o que falta é gravar.
+        await escolherColuna(usuario, painel, "VL_ICMS_ST", "Valor do ICMS ST");
+        await usuario.click(botao());
+        expect(usarELembrar(painel)).toHaveFocus();
+        expect(createConciliacao).not.toHaveBeenCalled();
+    });
+
+    it("Usar e lembrar grava as duas de uma vez, e só com todas preenchidas", async () => {
+        const { usuario } = await abrir("?a=2&b=5");
+        const painel = await painelDosNomes();
+        await usuario.click(usarELembrar(painel));
+        expect(within(painel).getByText("Escolha a coluna.")).toBeInTheDocument();
+        expect(campoDe(painel, "VL_ICMS_ST")).toHaveFocus();
+        expect(campoDe(painel, "VL_ICMS_ST")).toBeInvalid();
+        expect(confirmarNomes).not.toHaveBeenCalled();
+
+        await escolherColuna(usuario, painel, "VL_ICMS_ST", "Valor do ICMS ST");
+        expect(within(painel).queryByText("Escolha a coluna.")).not.toBeInTheDocument();
+        await usuario.click(usarELembrar(painel));
+        await waitFor(semPainel);
+        expect(confirmarNomes).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(confirmarNomes).mock.lastCall![0]).toMatchObject({
+            configConciliacaoId: 10,
+            basesFiscais: [5],
+            mostrado: { bases: [{ id: 2 }, { id: 5 }] },
+            confirmadas: [
+                { baseId: 5, coluna: "periodo", usar: "per_odo" },
+                { baseId: 5, coluna: "vl_icms_st", usar: "valor_do_icms_st" },
+            ],
+        });
+        // O botão que tinha o foco sumiu.
+        expect(opcao(fiscal(), /^11\/2025/)).toHaveFocus();
+        await usuario.click(botao());
+        await waitFor(() => expect(createConciliacao).toHaveBeenCalledTimes(1));
+    });
+
+    it("a reconhecida também pode ser trocada", async () => {
+        vi.mocked(conferirNomes).mockResolvedValue(resposta({ ...NOMES, bases: [nomesDe(LIVRO_11, [PERIODO])] }));
+        const { usuario } = await abrir("?a=2&b=5");
+        const painel = await painelDosNomes("1 coluna mudou de nome nesta base");
+        await escolherColuna(usuario, painel, "Periodo", "Observação");
+        expect(campoDe(painel, "Periodo")).toHaveTextContent("Observação");
+        await usuario.click(usarELembrar(painel));
+        expect(vi.mocked(confirmarNomes).mock.lastCall![0].confirmadas).toEqual([{ baseId: 5, coluna: "periodo", usar: "observa_o" }]);
+    });
+
+    it("a lista abre com as sugestões e os exemplos, e depois as outras colunas da planilha", async () => {
+        const { usuario } = await abrir("?a=2&b=5");
+        await usuario.click(campoDe(await painelDosNomes(), "VL_ICMS_ST"));
+        await screen.findByRole("option", { name: "Observação" });
+        const lista = screen.getAllByRole("option");
+        expect(lista.map((o) => o.textContent)).toEqual(["Valor do ICMS ST120,50; 0,00; 87,10", "Período", "Observação"]);
+        expect(lista[0]).toHaveAccessibleDescription("120,50; 0,00; 87,10");
+    });
+
+    it("a mesma mudança em duas bases é uma pergunta só, e a resposta vale para as duas", async () => {
+        vi.mocked(conferirNomes).mockResolvedValue(resposta({ ...NOMES, bases: [nomesDe(LIVRO_11), nomesDe(LIVRO_10)] }));
+        const { usuario } = await abrir("?a=2&b=5&b=4");
+        const painel = await painelDosNomes(NAS_DUAS_BASES);
+        expect(screen.getAllByRole("group", { name: /de nome/ })).toHaveLength(1);
+        expect(painel.closest("li")).toBe(opcao(fiscal(), /^11\/2025/).closest("li"));
+        await escolherColuna(usuario, painel, "VL_ICMS_ST", "Valor do ICMS ST");
+        await usuario.click(usarELembrar(painel));
+        expect(vi.mocked(confirmarNomes).mock.lastCall![0].confirmadas).toEqual(
+            [5, 4].flatMap((baseId) => [
+                { baseId, coluna: "periodo", usar: "per_odo" },
+                { baseId, coluna: "vl_icms_st", usar: "valor_do_icms_st" },
+            ]),
+        );
+    });
+
+    it("marcar outra base não tira o painel da tela, nem o que já foi escolhido", async () => {
+        const { usuario } = await abrir("?a=2&b=5");
+        await escolherColuna(usuario, await painelDosNomes(), "VL_ICMS_ST", "Valor do ICMS ST");
+        let responder = (_: never) => {};
+        vi.mocked(conferirNomes).mockReturnValue(new Promise((r) => (responder = r)));
+        await usuario.click(opcao(fiscal(), /^10\/2025/));
+        await waitFor(() => expect(conferirNomes).toHaveBeenCalledTimes(2));
+        expect(campoDe(await painelDosNomes(), "VL_ICMS_ST")).toHaveTextContent("Valor do ICMS ST");
+        await act(async () => responder(resposta({ ...NOMES, bases: [nomesDe(LIVRO_11), nomesDe(LIVRO_10)] })));
+        expect(campoDe(await painelDosNomes(NAS_DUAS_BASES), "VL_ICMS_ST")).toHaveTextContent("Valor do ICMS ST");
+    });
+
+    it("a recusa aparece no painel, com o motivo, e o que foi escolhido continua lá", async () => {
+        const error = 'Na mesma chave, "Período" não pode ficar no lugar de "Periodo" e de "VL_ICMS_ST".';
+        vi.mocked(confirmarNomes).mockRejectedValueOnce(recusa(400, { error }));
+        const { usuario } = await abrir("?a=2&b=5");
+        const painel = await painelDosNomes();
+        await escolherColuna(usuario, painel, "VL_ICMS_ST", "Período");
+        await usuario.click(usarELembrar(painel));
+        expect(await within(painel).findByRole("alert")).toHaveTextContent(error);
+        expect(campoDe(painel, "VL_ICMS_ST")).toHaveTextContent("Período");
+        expect(fetchBases).toHaveBeenCalledTimes(1);
+
+        await escolherColuna(usuario, painel, "VL_ICMS_ST", "Valor do ICMS ST");
+        expect(within(painel).queryByRole("alert")).not.toBeInTheDocument();
+        await usuario.click(usarELembrar(painel));
+        await waitFor(semPainel);
+    });
+
+    it("sem resposta do app ao gravar, o painel diz isso", async () => {
+        vi.mocked(confirmarNomes).mockRejectedValueOnce(new Error("Network Error"));
+        const { usuario } = await abrir("?a=2&b=5");
+        const painel = await painelDosNomes();
+        await escolherColuna(usuario, painel, "VL_ICMS_ST", "Valor do ICMS ST");
+        await usuario.click(usarELembrar(painel));
+        expect(await within(painel).findByRole("alert")).toHaveTextContent("O app não respondeu.");
+    });
+
+    it("se algo mudou em outra janela, o painel diz o quê, e a tela mostra como está agora", async () => {
+        const error = 'A regra de estorno "Estorno por documento" mudou em Regras: as colunas. Confira e concilie de novo.';
+        vi.mocked(confirmarNomes).mockRejectedValueOnce(recusa(409, { error, codigo: "TELA_ATRASADA" }));
+        const { usuario } = await abrir("?a=2&b=5");
+        const painel = await painelDosNomes();
+        await escolherColuna(usuario, painel, "VL_ICMS_ST", "Valor do ICMS ST");
+        servidor.estorno = [{ ...regra(20, "Estorno por número", 1), coluna_a: "numero" }];
+        servidor.bases = [{ ...RAZAO_11, rowCount: 77 }, LIVRO_11];
+        await usuario.click(usarELembrar(painel));
+        expect(await screen.findByRole("alert")).toHaveTextContent(error);
+        await waitFor(() => expect(escolhaDe("Regra de estorno")).toHaveTextContent("Estorno por número"));
+        expect(opcao(contabil(), /77 linhas/)).toBeChecked();
+        // A regra é outra: a pergunta é refeita com ela.
+        await waitFor(() => expect(conferirNomes).toHaveBeenCalledTimes(2));
+    });
+
+    it("bases que não podem ser juntadas: a frase aparece no lado delas, e nada é enviado", async () => {
+        const mensagem = "Estas bases chamam a mesma coluna de nomes diferentes: Nota e Nota Fiscal. Concilie uma de cada vez.";
+        vi.mocked(conferirNomes).mockResolvedValue(resposta({ bases: [], impedimentos: [{ lado: "b", mensagem }] }));
+        const { usuario } = await abrir("?a=2&b=5&b=4");
+        expect(await within(fiscal()).findByText(mensagem)).toBeInTheDocument();
+        expect(within(contabil()).queryByText(mensagem)).not.toBeInTheDocument();
+        await usuario.click(botao());
+        expect(createConciliacao).not.toHaveBeenCalled();
+        expect(opcao(fiscal(), /^11\/2025/)).toHaveFocus();
+
+        vi.mocked(conferirNomes).mockResolvedValue(resposta(NADA_MUDOU));
+        await usuario.click(opcao(fiscal(), /^10\/2025/));
+        await waitFor(() => expect(screen.queryByText(mensagem)).not.toBeInTheDocument());
+        await usuario.click(botao());
+        await waitFor(() => expect(createConciliacao).toHaveBeenCalledTimes(1));
+    });
+
+    it("Corrigir a regra leva à regra da coluna e, na volta, a tela está como antes", async () => {
+        const { usuario } = await abrir("?a=2&b=5");
+        const painel = await painelDosNomes();
+        await escolherColuna(usuario, painel, "VL_ICMS_ST", "Valor do ICMS ST");
+        await usuario.type(nome(), " editado");
+        const escrito = (nome() as HTMLInputElement).value;
+        const caminho = within(painel).getByRole("link", { name: "Corrigir a regra" });
+        expect(caminho).toHaveAttribute("href", "/regras/conciliacao/10");
+        await sairEVoltar(usuario, () => usuario.click(caminho));
+        expect(nome()).toHaveValue(escrito);
+        expect(campoDe(await painelDosNomes(), "VL_ICMS_ST")).toHaveTextContent("Valor do ICMS ST");
+    });
+
+    it("coluna de mais de uma regra tem um caminho para cada uma", async () => {
+        vi.mocked(conferirNomes).mockResolvedValue(
+            resposta({ ...NOMES, bases: [nomesDe(LIVRO_11, [PERIODO, { ...VALOR, papel: "cancelamento", regras: ["cancelamento"] }])] }),
+        );
+        await abrir("?a=2&b=5");
+        const painel = await painelDosNomes();
+        expect(campoDe(painel, "VL_ICMS_ST")).toHaveTextContent(/^Escolha a coluna$/);
+        expect(within(painel).getAllByRole("link").map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+            ["Corrigir a regra de conciliação", "/regras/conciliacao/10"],
+            ["Corrigir a regra de cancelamento", "/regras/cancelamento/30"],
+        ]);
+    });
+
+    it("a base que está sendo lida não tem painel, e a pergunta vem quando a leitura termina", async () => {
+        servidor.bases = [RAZAO_11, { ...LIVRO_11, ingest_status: "RUNNING", ingest_in_progress: true }];
+        const { cache } = await abrir("?a=2&b=5");
+        await waitFor(() => expect(conferirNomes).toHaveBeenCalled());
+        await act(async () => {});
+        semPainel();
+        servidor.bases = [RAZAO_11, { ...LIVRO_11, leituras: 1 }];
+        await act(() => cache.invalidateQueries({ queryKey: ["bases"] }));
+        expect(await painelDosNomes()).toBeInTheDocument();
+    });
+
+    it("a que já foi conferida não pergunta nem impede", async () => {
+        vi.mocked(conferirNomes).mockResolvedValue(resposta({ ...NOMES, bases: [nomesDe(LIVRO_11, [{ ...PERIODO, situacao: "lembrada" }])] }));
+        const { usuario } = await abrir("?a=2&b=5");
+        await waitFor(() => expect(conferirNomes).toHaveBeenCalled());
+        await act(async () => {});
+        semPainel();
+        await usuario.click(botao());
+        await waitFor(() => expect(createConciliacao).toHaveBeenCalledTimes(1));
+    });
+
+    it.each<[string, () => Promise<never>]>([
+        ["pendente", () => new Promise(() => {})],
+        ["com erro", () => Promise.reject(recusa(500, {}))],
+    ])("com a conferência %s, Conciliar envia, e a coluna que falta aparece como sempre", async (_, conferir) => {
+        vi.mocked(conferirNomes).mockImplementation(conferir);
+        recusar(falta(LIVRO_11, "Nota Fiscal", ["conciliacao"]));
+        const { usuario } = await abrir("?a=2&b=5");
+        await waitFor(() => expect(conferirNomes).toHaveBeenCalled());
+        await usuario.click(botao());
+        expect(await within(fiscal()).findByText(/A coluna "Nota Fiscal"/)).toBeInTheDocument();
+        expect(within(fiscal()).getByRole("link", { name: "Corrigir as regras" })).toBeInTheDocument();
+        expect(opcao(fiscal(), /^11\/2025/)).toHaveFocus();
+    });
+
+    it("a pergunta que chega depois da recusa fica no lugar dela, e gravar resolve as duas", async () => {
+        let responder = (_: never) => {};
+        vi.mocked(conferirNomes).mockReturnValue(new Promise((r) => (responder = r)));
+        recusar(falta(LIVRO_11, "VL_ICMS_ST", ["conciliacao"]));
+        const { usuario } = await abrir("?a=2&b=5");
+        await usuario.click(botao());
+        await within(fiscal()).findByText(/A coluna "VL_ICMS_ST"/);
+        await act(async () => responder(resposta(NOMES)));
+        const painel = await painelDosNomes();
+        expect(screen.queryByText(/A coluna "VL_ICMS_ST"/)).not.toBeInTheDocument();
+        await escolherColuna(usuario, painel, "VL_ICMS_ST", "Valor do ICMS ST");
+        await usuario.click(usarELembrar(painel));
+        await waitFor(semPainel);
+        expect(screen.queryByText(/A coluna "VL_ICMS_ST"/)).not.toBeInTheDocument();
+    });
 });
