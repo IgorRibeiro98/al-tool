@@ -1,12 +1,13 @@
 """Colunas que mudaram de nome de um arquivo para outro. Sem banco.
 
-A regra guarda o nome interno da coluna. Numa base em que ele não existe, aqui se decide o que usar
-no lugar (um nome já confirmado, ou o mesmo título escrito de outro jeito) ou se é preciso
-perguntar, e em que ordem sugerir.
+A regra guarda o nome interno da coluna. Numa base em que ele não existe, ou não prova nada porque a
+coluna não tem título, aqui se decide o que usar no lugar (um nome já confirmado, ou o mesmo título
+escrito de outro jeito) ou se é preciso perguntar, e em que ordem sugerir.
 """
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -34,6 +35,19 @@ class Nome:
     posicao: int  # o lugar dela em `titulos`, a partir de zero
     titulos: tuple[str, ...]  # o layout em que foi confirmado
     dinheiro: bool = False
+
+
+@dataclass(frozen=True)
+class SemTitulo:
+    """Onde a coluna sem título da regra está, na base com que a regra foi criada."""
+
+    titulos: tuple[str, ...] = ()  # os da base; vazio se ela já não diz nada da coluna
+    posicao: int = 0  # o lugar da coluna neles, a partir de zero
+
+
+def nome_de_sem_titulo(coluna: str) -> bool:
+    """O nome interno é dos que a leitura dá a uma coluna sem título (`col_2`)?"""
+    return re.fullmatch(r"col_\d+(_\d+)?", coluna) is not None
 
 
 @dataclass(frozen=True)
@@ -66,12 +80,43 @@ def parecidos(a: Sequence[str], b: Sequence[str]) -> bool:
     return tuple(a) == tuple(b) or em_comum(a, b) >= PARECIDO
 
 
-def achar(coluna: str, titulo: str, colunas: Sequence[Coluna], nomes: Sequence[Nome]) -> Achado:
-    """O que usar, numa base com `colunas`, no lugar da `coluna` da regra, de título `titulo`."""
-    existentes = {c.nome for c in colunas}
-    if coluna in existentes:
-        return Achado(IGUAL, coluna)
+def achar(
+    coluna: str, titulo: str, colunas: Sequence[Coluna], nomes: Sequence[Nome],
+    sem_titulo: Collection[SemTitulo] = (),
+) -> Achado:
+    """O que usar, numa base com `colunas`, no lugar da `coluna` da regra, de título `titulo`.
 
+    `sem_titulo`, se ela não tem um: o lugar dela na base de cada regra que a usa. Aí, a base ter uma
+    coluna com o mesmo nome não prova nada: ele conta desde a coluna A, e a tabela pode começar em
+    outra. A confirmada para estes mesmos títulos é *lembrada*, também quando tem o nome da regra.
+    """
+    existe = any(c.nome == coluna for c in colunas)
+    if existe and not sem_titulo:
+        return Achado(IGUAL, coluna)
+    pelos_titulos = _pelos_titulos(titulo, colunas, nomes)
+    layout = tuple(c.titulo for c in colunas)
+    if not sem_titulo or any(n.titulos == layout for n in nomes):
+        return pelos_titulos
+
+    # Com os mesmos títulos da base da regra, é a do mesmo lugar.
+    no_lugar = {colunas[s.posicao].nome for s in sem_titulo if s.titulos == layout}
+    outros_titulos = any(s.titulos != layout for s in sem_titulo)
+    if no_lugar == {coluna} and not outros_titulos:
+        return Achado(IGUAL, coluna)
+    possiveis = no_lugar | ({coluna} if existe and outros_titulos else set())
+    if not possiveis:
+        return pelos_titulos
+    if not no_lugar:
+        # Os títulos apontam para outra? Então nem ela nem a do mesmo nome vem preenchida.
+        possiveis.update([pelos_titulos.usar] if pelos_titulos.usar else pelos_titulos.candidatas)
+    achadas = tuple(c.nome for c in colunas if c.nome in possiveis)
+    if len(achadas) == 1:
+        return Achado(RECONHECIDA, achadas[0])
+    return Achado(ESCOLHER, None, achadas)
+
+
+def _pelos_titulos(titulo: str, colunas: Sequence[Coluna], nomes: Sequence[Nome]) -> Achado:
+    """Sem olhar o nome interno: pelos nomes confirmados e, depois, pelo título da regra."""
     layout = tuple(c.titulo for c in colunas)
     por_titulo: dict[str, list[str]] = {}
     for c in colunas:

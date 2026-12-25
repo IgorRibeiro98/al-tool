@@ -1064,6 +1064,32 @@ describe("colunas com outro nome", () => {
         expect(vi.mocked(confirmarNomes).mock.lastCall![0].confirmadas).toEqual([{ baseId: 5, coluna: "periodo", usar: "observa_o" }]);
     });
 
+    it("a sem título na regra, com uma de mesmo nome na base, pede para conferir se é a mesma", async () => {
+        const col2: ColunaComOutroNome = { ...PERIODO, coluna: "col_2", titulo: "col_2", papel: "valor", dinheiro: true, usar: "col_2", tituloUsar: "col_2" };
+        vi.mocked(conferirNomes).mockResolvedValue(resposta({ ...NOMES, bases: [nomesDe(LIVRO_11, [col2])] }));
+        const colunas = [
+            { col_index: 0, letra: "C", excel_name: "", sqlite_name: "col_2" },
+            { col_index: 1, letra: "D", excel_name: "", sqlite_name: "col_3" },
+        ];
+        vi.mocked(getBaseColumns).mockResolvedValue(resposta({ data: colunas }));
+        const { usuario } = await abrir("?a=2&b=5");
+        const painel = await painelDosNomes("1 coluna para conferir nesta base");
+        expect(campoDe(painel, "col_2")).toHaveTextContent("col_2");
+        await waitFor(() =>
+            expect(campoDe(painel, "col_2")).toHaveAccessibleDescription(
+                "dinheiro Na regra, esta coluna não tem título. Confira se nesta base ela é a coluna C da planilha.",
+            ),
+        );
+        await usuario.click(botao());
+        expect(createConciliacao).not.toHaveBeenCalled();
+
+        await usuario.click(usarELembrar(painel));
+        expect(vi.mocked(confirmarNomes).mock.lastCall![0].confirmadas).toEqual([{ baseId: 5, coluna: "col_2", usar: "col_2" }]);
+        await waitFor(() => expect(painel).not.toBeInTheDocument());
+        await usuario.click(botao());
+        await waitFor(() => expect(createConciliacao).toHaveBeenCalledTimes(1));
+    });
+
     it("a lista abre com as sugestões e os exemplos, e depois as outras colunas da planilha", async () => {
         const { usuario } = await abrir("?a=2&b=5");
         await usuario.click(campoDe(await painelDosNomes(), "VL_ICMS_ST"));

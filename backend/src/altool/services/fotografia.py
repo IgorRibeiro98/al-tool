@@ -16,7 +16,7 @@ está com o nome da base. Fotografia sem ele é de antes, e nada foi trocado.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from ..domain.chaves import colunas_na_b
@@ -185,9 +185,11 @@ class Fotografo:
 
     def montar(
         self, job: Any, bases: dict[str, list[dict[str, Any]]] | None = None, *,
-        nomes: Mapping[str, Mapping[str, str]] = {}, sem_fotografia: bool = False,
+        nomes: Mapping[str, Mapping[str, str]] = {},
+        fora_do_mapeamento: Mapping[str, Collection[str]] = {}, sem_fotografia: bool = False,
     ) -> dict[str, Any]:
         """`nomes`, {lado: {coluna da regra: o nome dela nas bases}}; as outras ficam como estão.
+        `fora_do_mapeamento`, {lado: colunas da regra}: os pares com uma delas são ignorados.
 
         `sem_fotografia`: o resultado já existe e as chaves dele saem da própria tabela; as da
         regra de hoje só ligam as colunas do Comparativo, e podem nem existir mais."""
@@ -225,9 +227,13 @@ class Fotografo:
              for kid, de_a in chaves_a.items()}, base_a, base_b)
         if not foto["chaves"] and not sem_fotografia:
             raise ValueError("A configuração não tem nenhuma chave.")
-        foto["mapeamentos"], foto["mapeamentos_ignorados"] = verificacao.separar_mapeamento(
-            [(na_a(x), na_b(y)) for x, y in self.mapeamento(job["config_mapeamento_id"])[0]],
+        pares = self.mapeamento(job["config_mapeamento_id"])[0]
+        fora = [(x, y) for x, y in pares if x in fora_do_mapeamento.get("base_a", ())
+                or y in fora_do_mapeamento.get("base_b", ())]
+        foto["mapeamentos"], ignorados = verificacao.separar_mapeamento(
+            [(na_a(x), na_b(y)) for x, y in pares if (x, y) not in fora],
             {x["nome"] for x in base_a["colunas"]}, {x["nome"] for x in base_b["colunas"]})
+        foto["mapeamentos_ignorados"] = [*((na_a(x), na_b(y)) for x, y in fora), *ignorados]
         return {
             **foto,
             "valor_a": na_a(config["coluna_conciliacao_contabil"]),

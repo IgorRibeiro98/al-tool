@@ -14,7 +14,7 @@ export function useColunasDaPlanilha(ids: number[]) {
     const [primeira, ...outras] = consultas.map((q) => q.data);
     if (!primeira || outras.some((colunas) => !colunas)) return {};
     const emTodas = primeira.filter((c) => c.letra && outras.every((colunas) => colunas!.some((o) => o.sqlite_name === c.sqlite_name)));
-    return { planilha: opcoesDeColuna(emTodas) };
+    return { planilha: opcoesDeColuna(emTodas), letras: new Map(emTodas.map((c) => [c.sqlite_name, c.letra])) };
 }
 
 /** As sugestões primeiro, com os exemplos; depois, o resto da planilha. */

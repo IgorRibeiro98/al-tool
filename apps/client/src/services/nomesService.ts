@@ -2,7 +2,7 @@ import type { Lado } from "@/lib/bases";
 import api from "@/services/api";
 import type { PedidoDeConciliacao } from "@/services/conciliacaoService";
 
-/** Uma coluna da regra que a base não tem com o mesmo nome. */
+/** Uma coluna da regra que a base não tem com o mesmo nome. Se `usar` é a própria `coluna`, ela não tem título na regra, e o nome não prova que é a mesma. */
 export type ColunaComOutroNome = {
     coluna: string;
     titulo: string;

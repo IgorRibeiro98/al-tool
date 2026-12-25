@@ -31,8 +31,13 @@ function emQuais({ bases }: GrupoDeNomes): string | null {
     return nomes.length === 1 ? null : `em ${nomes.slice(0, -1).join("; ")} e ${nomes[nomes.length - 1]}`;
 }
 
+/** Sem título na regra: a base tem uma com o mesmo nome interno, e só a pessoa sabe se é ela. */
+export const semTitulo = ({ coluna, usar }: ColunaComOutroNome) => usar === coluna;
+
 export function tituloDoPainel(g: GrupoDeNomes): string {
-    const quantas = porConferir(g).length;
+    const colunas = porConferir(g);
+    const quantas = colunas.length;
+    if (colunas.some(semTitulo)) return `${quantas === 1 ? "1 coluna" : `${quantas} colunas`} para conferir ${emQuais(g) ?? "nesta base"}`;
     return `${quantas === 1 ? "1 coluna mudou" : `${quantas} colunas mudaram`} de nome ${emQuais(g) ?? "nesta base"}`;
 }
 
@@ -56,9 +61,11 @@ export const naLinha = (g: GrupoDeNomes, r: NomesRecusados) => (eDoGrupo(g, r) ?
 
 /** Todas já valem, como se pediu. */
 export const jaValem = (bases: NomesDaBase[], confirmadas: NomeConfirmado[]) =>
-    confirmadas.every((c) =>
-        bases.some((b) => b.baseId === c.baseId && b.colunas.some((x) => x.coluna === c.coluna && x.situacao === "lembrada" && x.usar === c.usar)),
-    );
+    confirmadas.every((c) => {
+        const linha = bases.find((b) => b.baseId === c.baseId)?.colunas.find((x) => x.coluna === c.coluna);
+        // Confirmada com o nome da regra, não há mais o que dizer dela.
+        return linha ? linha.situacao === "lembrada" && linha.usar === c.usar : c.usar === c.coluna;
+    });
 
 /** O que a pessoa escolheu nos painéis, antes de gravar: a coluna da base, por `ondeFica`. */
 export type NomesEscolhidos = Record<string, string>;

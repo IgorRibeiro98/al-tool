@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { ColunaComOutroNome, NomesDaBase } from "@/services/nomesService";
-import { agrupar, porConferir, tituloDoPainel, tituloDosConferidos } from "./nomes";
+import { agrupar, jaValem, porConferir, tituloDoPainel, tituloDosConferidos } from "./nomes";
 
 const coluna = (nome: string, campos: Partial<ColunaComOutroNome> = {}): ColunaComOutroNome => ({
     coluna: nome,
@@ -28,6 +28,21 @@ it("o título diz quantas colunas mudaram e, com mais de uma base, em quais", ()
     expect(titulos(LIVRO_A, LIVRO_B, base(3, "Livro C, 02/2030"))).toEqual([
         "5 colunas mudaram de nome em Livro A, 02/2030; Livro B, 02/2030 e Livro C, 02/2030",
     ]);
+});
+
+it("a sem título com o nome da regra não mudou de nome: falta conferir", () => {
+    const col2 = coluna("col_2", { usar: "col_2", tituloUsar: "col_2" });
+    expect(titulos(base(1, "Livro A", [col2]))).toEqual(["1 coluna para conferir nesta base"]);
+    expect(titulos(base(1, "Livro A, 02/2030", [col2, coluna("b")]), base(2, "Livro B, 02/2030", [col2, coluna("b")]))).toEqual([
+        "2 colunas para conferir em Livro A, 02/2030 e Livro B, 02/2030",
+    ]);
+});
+
+it("confirmada com o nome da regra, ela sai da conferência, e isso quer dizer que já vale", () => {
+    const col2 = { baseId: 1, coluna: "col_2", usar: "col_2" };
+    expect(jaValem([], [col2])).toBe(true);
+    expect(jaValem([base(1, "Livro A", [coluna("col_2", { usar: "col_2" })])], [col2])).toBe(false);
+    expect(jaValem([], [{ ...col2, usar: "col_3" }])).toBe(false);
 });
 
 it("as já lembradas não estão por conferir, nem entram na conta", () => {

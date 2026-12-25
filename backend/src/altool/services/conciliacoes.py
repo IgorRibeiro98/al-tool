@@ -200,7 +200,8 @@ class ConciliacaoService:
             traducao = self.nomes.traduzir(job, bases, criadas or {})
             if traducao.impedimento:
                 raise ValueError(traducao.impedimento)
-            foto = self._fotos.montar(job, bases, nomes=traducao.nomes)
+            foto = self._fotos.montar(
+                job, bases, nomes=traducao.nomes, fora_do_mapeamento=traducao.fora_do_mapeamento)
             foto["nomes"] = traducao.trocas
             self._conferir_colunas(job, bases, traducao, definitiva=criadas is not None)
         return foto, traducao

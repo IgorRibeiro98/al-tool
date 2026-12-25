@@ -12,6 +12,7 @@ from altool.domain.nomes_de_coluna import (
     Achado,
     Coluna,
     Nome,
+    SemTitulo,
     achar,
     dobrar,
     em_comum,
@@ -93,6 +94,30 @@ def test_sem_titulo_vale_o_lugar_e_nao_o_nome_interno() -> None:
     layout = ("Nota", "", "")
     assert achar("aux", "Aux", da_coluna_b, [Nome("", 2, layout)]) == Achado(LEMBRADA, "col_3")
     assert achar("aux", "Aux", da_coluna_b[:2], [Nome("", 1, layout)]) == Achado(ESCOLHER, None)
+
+
+SEM = ("Nota", "", "")
+OUTRA = ("Loja", "", "")
+
+
+@pytest.mark.parametrize("lugares,achado", [
+    ([SemTitulo(SEM, 1)], Achado(IGUAL, "col_2")),
+    ([SemTitulo(SEM, 2)], Achado(RECONHECIDA, "col_3")),
+    ([SemTitulo(OUTRA, 2)], Achado(RECONHECIDA, "col_2")),
+    # Duas regras da rodada, criadas com bases diferentes, usam a mesma coluna: a pergunta é uma só.
+    ([SemTitulo(SEM, 1), SemTitulo(OUTRA, 1)], Achado(RECONHECIDA, "col_2")),
+    ([SemTitulo(SEM, 2), SemTitulo(OUTRA, 1)], Achado(ESCOLHER, None, ("col_2", "col_3"))),
+])
+def test_a_da_regra_sem_titulo_nao_e_aceita_pelo_nome(
+    lugares: list[SemTitulo], achado: Achado
+) -> None:
+    base = [Coluna("nota", "Nota"), Coluna("col_2", ""), Coluna("col_3", "")]
+    for na_ordem in (lugares, lugares[::-1]):
+        assert achar("col_2", "col_2", base, [], na_ordem) == achado
+        # A resposta para estes títulos encerra o assunto, seja qual for.
+        for i, nome in ((1, "col_2"), (2, "col_3")):
+            assert achar("col_2", "col_2", base, [Nome("", i, SEM)], na_ordem) == Achado(
+                LEMBRADA, nome)
 
 
 def test_entre_dois_layouts_parecidos_vale_o_mais_parecido() -> None:

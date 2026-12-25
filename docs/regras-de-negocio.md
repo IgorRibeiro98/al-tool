@@ -343,7 +343,7 @@ etapas escolhidas usam naquele lado, o app fica numa destas quatro situações, 
 
 | Situação | Quando | O que acontece |
 |----------|--------|----------------|
-| **igual** | o nome da regra existe na base | usa, sem dizer nada |
+| **igual** | o nome da regra existe na base, e a coluna tem título na regra (a sem título, abaixo) | usa, sem dizer nada |
 | **lembrada** | um nome foi confirmado numa planilha parecida com a da base | usa |
 | **reconhecida** | uma única coluna tem o mesmo título, sem contar acento, maiúscula, espaço nem pontuação (o `%` conta); ou um nome confirmado em outra planilha existe aqui | vem preenchida e espera a confirmação |
 | **escolher** | nenhuma das anteriores | campo vazio, com até 5 sugestões, nenhuma marcada |
@@ -372,11 +372,23 @@ não vale em outra em que ninguém confirmou.
     para ela;
   - na base da regra ela com certeza veio da planilha (título diferente do nome interno), e a daqui é
     `ABS`, `Inverter` ou cópia do app, que também não se cria para substituí-la.
-- **Limite, coluna sem título na regra:** se a própria regra usa uma coluna sem título (`col_2`) e a
-  tabela do mês começa em outra coluna da planilha, `col_2` pode existir e ser outra coluna. Ela conta
-  como **igual**, sem pergunta, mesmo com outro nome já confirmado. Dê um título à coluna na planilha.
 
   Uma coluna trazida por atribuição serve pelo nome, com o limite de 1.6.1.
+- **Coluna sem título na regra:** a base ter uma coluna com o mesmo nome interno (`col_2`) não prova que
+  é a mesma, porque a tabela do mês pode começar em outra coluna da planilha. Vale, nesta ordem:
+  1. a confirmada para uma planilha com exatamente os mesmos títulos, pelo lugar: **lembrada**, ou
+     **igual**, sem dizer nada, se é a de mesmo nome;
+  2. se os títulos são exatamente os da base da regra, a do mesmo lugar: **igual** se tem o mesmo nome,
+     **reconhecida** se tem outro;
+  3. se a base tem uma com o nome da regra, ela é **reconhecida**: a pessoa confirma uma vez para esses
+     títulos. Se um título já confirmado aponta para outra, é **escolher**, com as duas no topo;
+  4. senão, as situações de sempre.
+
+  Uma base comparada com ela mesma, ou lida de novo sem mudar, nunca pergunta. A `ABS`, a `Inverter` e
+  as cópias seguem a origem. Uma confirmada com o nome da regra não aparece na conferência nem nos
+  detalhes da conciliação; desfaz-se em Regras, removendo o nome. Se a base da regra foi excluída e nada
+  foi confirmado, não há com que comparar, e vale o nome. Duas regras da rodada que usam a mesma coluna,
+  criadas com bases diferentes, fazem uma pergunta só.
 - **`ABS`, `Inverter` e cópias:** quem se procura, se mostra e se lembra é a coluna de origem. Achada
   ela, vale a derivada de mesmo efeito: a que o app já marcou; a que a escolha da coluna de valor
   ainda vai criar; para a `Inverter` da Base A, a própria origem; ou uma cópia criada ao rodar
@@ -398,7 +410,8 @@ não vale em outra em que ninguém confirmou.
   `inverter_a_valor`: uma usa essa coluna e a outra, a `valor`, embora os valores sejam os mesmos.
 - **Mapeamento:** não muda situação, grupo nem valor, então não pede confirmação nem impede de
   conciliar. A coluna reconhecida é usada direto; a que não se acha fica no aviso
-  `MAPEAMENTO_PARCIAL`. **Limite:** uma `abs_x` que o app criou na base vale pelo nome, mesmo que
+  `MAPEAMENTO_PARCIAL`, e também a sem título de que só o nome interno diz que é a mesma, porque aqui
+  não se pergunta. **Limite:** uma `abs_x` que o app criou na base vale pelo nome, mesmo que
   tenha saído de outra coluna; só o Comparativo a mostra.
 
 ### 2.9 Uso de Workers

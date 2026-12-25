@@ -6,7 +6,7 @@ import { CaminhosDasRegras } from "./CaminhosDasRegras";
 import { opcoesPara, useColunasDaPlanilha } from "./colunasDaPlanilha";
 import type { RegraQuePede } from "./faltas";
 import { useGravandoNomes } from "./gravandoNomes";
-import { escolhidaPara, noPainel, porConferir, tituloDoPainel, type GrupoDeNomes, type NomesEscolhidos, type NomesRecusados } from "./nomes";
+import { escolhidaPara, noPainel, porConferir, semTitulo, tituloDoPainel, type GrupoDeNomes, type NomesEscolhidos, type NomesRecusados } from "./nomes";
 import { Problema } from "./Problema";
 import { RecusaDosNomes } from "./RecusaDosNomes";
 import { useFocoNaBase } from "./useFocoNaBase";
@@ -30,7 +30,7 @@ type PainelDosNomesProps = {
 /** O que mudou de nome numa base, para a pessoa conferir uma vez. Nada é usado sem ela confirmar. */
 export function PainelDosNomes({ id, grupo, escolhidos, aoEscolher, aoConfirmar, cobradas, esperando, recusados, regras }: PainelDosNomesProps) {
     const painel = useRef<HTMLDivElement>(null);
-    const { planilha, falha } = useColunasDaPlanilha(grupo.bases.map((b) => b.id));
+    const { planilha, letras, falha } = useColunasDaPlanilha(grupo.bases.map((b) => b.id));
 
     const colunas = porConferir(grupo);
     const linhas = colunas.map((c) => {
@@ -76,6 +76,7 @@ export function PainelDosNomes({ id, grupo, escolhidos, aoEscolher, aoConfirmar,
             )}
             {linhas.map((l, i) => {
                 const reconhecida = l.situacao === "reconhecida";
+                const letra = letras?.get(l.valor);
                 return (
                     <div key={l.coluna} data-foco={l === vazia ? "" : undefined} className={reconhecida ? "mt-1" : "mt-2"}>
                         <CampoDeEscolha
@@ -94,7 +95,18 @@ export function PainelDosNomes({ id, grupo, escolhidos, aoEscolher, aoConfirmar,
                             desabilitado={gravando}
                             // Uma vez só: é a mesma para todos os campos.
                             falha={i === 0 ? falha : undefined}
-                            recado={l.dinheiro && "dinheiro"}
+                            recado={
+                                semTitulo(l) ? (
+                                    <>
+                                        {l.dinheiro && <p>dinheiro</p>}
+                                        <p>
+                                            Na regra, esta coluna não tem título. Confira se nesta base ela é {letra ? `a coluna ${letra} da planilha` : "a mesma"}.
+                                        </p>
+                                    </>
+                                ) : (
+                                    l.dinheiro && "dinheiro"
+                                )
+                            }
                             erro={(cobrado || tentou === assunto) && !l.valor ? "Escolha a coluna." : undefined}
                         />
                     </div>

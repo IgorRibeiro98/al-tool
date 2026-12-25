@@ -14,7 +14,8 @@ from typing import Any
 
 from ..domain.chaves import colunas_na_b
 from ..domain.nomes_de_coluna import (
-    ESCOLHER, IGUAL, LEMBRADA, Achado, Coluna, achar, sem_repetir)
+    ESCOLHER, IGUAL, LEMBRADA, RECONHECIDA, Achado, Coluna, Nome, SemTitulo, achar, nome_de_sem_titulo,
+    sem_repetir)
 from ..engine.data_store import DuckDBStore
 from ..engine.db import colunas_da_tabela
 from ..metadata.store import MetadataStore
@@ -43,6 +44,7 @@ class Uso:
     dinheiro: bool  # a marca da fonte na base da regra
     provada: bool  # derivada que está na lista da base da regra: `fonte` e `efeito` não são palpite
     da_planilha: bool  # a fonte com certeza veio da planilha: nenhuma criada pelo app a substitui
+    sem_titulo: SemTitulo | None  # se a fonte não tem título, o lugar dela na base da regra
 
 
 # {(base, fonte, operação): o nome que `criar_manual` deu}.
@@ -72,6 +74,8 @@ class Traducao:
     # As colunas da regra que cada base tem, e as que só terá depois de `preparar`.
     atendidas: dict[_NoLado, set[str]] = field(default_factory=dict)
     prometidas: dict[_NoLado, set[str]] = field(default_factory=dict)
+    # {"base_a": as do mapeamento que não valem, mesmo que as bases tenham uma com esse nome}.
+    fora_do_mapeamento: dict[str, set[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -193,7 +197,20 @@ class Conferencia:
             titulo=titulos.get(fonte) or titulo_unico(self._store, fonte),
             papel=x.papel, lugar=x.lugar, regra=x.regra, dono=x.dono, dinheiro=bool(dinheiro),
             provada=efeito is not None and x.coluna in listadas,
-            da_planilha=fonte in listadas and _veio_da_planilha(fonte, listadas[fonte]))
+            da_planilha=fonte in listadas and _veio_da_planilha(fonte, listadas[fonte]),
+            sem_titulo=self._sem_titulo(x.base_id, fonte, listadas))
+
+    def _sem_titulo(
+        self, base_id: int | None, fonte: str, listadas: Mapping[str, Mapping[str, Any]]
+    ) -> SemTitulo | None:
+        """O lugar da `fonte` na base da regra; None se ela tem título."""
+        if fonte not in listadas:  # a base foi excluída, ou lida de novo sem ela: resta o nome
+            return SemTitulo() if nome_de_sem_titulo(fonte) else None
+        if str(listadas[fonte]["excel_name"] or "").strip():
+            return None
+        planilha = colunas_da_planilha(self._store, base_id or 0)
+        return next((SemTitulo(tuple(c.titulo for c in planilha), i)
+                     for i, c in enumerate(planilha) if c.nome == fonte), None)
 
     def _listadas(self, base_id: int | None) -> dict[str, dict[str, Any]]:
         return {str(r["sqlite_name"]): dict(r) for r in self._store.query_all(
@@ -210,6 +227,17 @@ class Conferencia:
         achados = _sem_disputa(usos, self._procurar(usos, lado, base))
         return {u.coluna: achados.de(u) for u in usos}
 
+    def _o_que_se_sabe(
+        self, usos: list[Uso], fonte: str, lado: str
+    ) -> tuple[list[Nome], set[SemTitulo]]:
+        """O que `achar` compara com a base: os nomes lembrados e, se a `fonte` não tem título, os
+        lugares dela. Os de todos os `usos` da fonte, porque a pergunta é uma só.
+        """
+        nomes = lembrados(self._store, _donos(usos, fonte), lado[-1]).get(fonte, [])
+        lugares = {u.sem_titulo for u in usos if u.fonte == fonte and u.sem_titulo}
+        # Sem a base da regra e sem nada lembrado, não há com que comparar: vale o nome interno.
+        return nomes, {x for x in lugares if x.titulos} or (lugares if nomes else set())
+
     def _procurar(self, usos: list[Uso], lado: str, base: dict[str, Any]) -> _Achados:
         """Cada coluna sozinha, sem olhar se duas da mesma chave caíram na mesma."""
         colunas = {u.coluna for u in usos}
@@ -222,23 +250,28 @@ class Conferencia:
         certas = {u.fonte for u in usos if u.da_planilha}
         planilha: list[Coluna] | None = None
         fontes: dict[str, Achado] = {}
+        so_o_nome: set[str] = set()  # as fontes sem título: a base ter o nome delas não prova nada
 
         def da_fonte(u: Uso) -> Achado:
             nonlocal planilha
             if u.fonte not in fontes:
                 if planilha is None:
                     planilha = colunas_da_planilha(self._store, base["id"])
-                achado = achar(u.fonte, u.titulo, planilha, lembrados(
-                    self._store, _donos(usos, u.fonte), lado[-1]).get(u.fonte, []))
+                nomes, sem_titulo = self._o_que_se_sabe(usos, u.fonte, lado)
+                if sem_titulo:
+                    so_o_nome.add(u.fonte)
+                achado = achar(u.fonte, u.titulo, planilha, nomes, sem_titulo)
                 # A que uma atribuição trouxe não é da planilha, mas a base a tem.
-                tem = u.fonte in listadas and achado.situacao != LEMBRADA and not (
+                tem = u.fonte in listadas and achado.situacao != LEMBRADA and not sem_titulo and not (
                     u.fonte in certas and _e_do_app(u.fonte, listadas))
                 fontes[u.fonte] = Achado(IGUAL, u.fonte) if tem else achado
             return fontes[u.fonte]
 
         valor = colunas_valor.atual(self._store, base["id"])
         outras = {u.coluna for u in usos if u.coluna in existem and (
-            u.coluna in certas and _e_do_app(u.coluna, listadas)
+            # A cópia segue a origem: `abs_col_2` só serve se a `col_2` serve.
+            u.sem_titulo and da_fonte(u).situacao != IGUAL and u.fonte in so_o_nome
+            or u.coluna in certas and _e_do_app(u.coluna, listadas)
             or _e_de_outra(u, lado, listadas, valor, da_fonte))}
         iguais = {c: Achado(IGUAL, c) for c in (colunas & existem) - outras}
         return _Achados(iguais, {u.fonte: da_fonte(u) for u in usos if u.coluna not in iguais})
@@ -407,7 +440,8 @@ class Conferencia:
                 if n.fonte:
                     u = next(u for u in usos if u.coluna == coluna)
                     _trocar(t.trocas, u, lado, nome, base, n.fonte.usar)
-        self._traduzir_mapeamento(job, lado, bases, usos, nomes, t.trocas)
+        t.fora_do_mapeamento[lado] = self._traduzir_mapeamento(
+            job, lado, bases, usos, nomes, t.trocas)
         return impedimentos
 
     def _respostas(
@@ -428,7 +462,8 @@ class Conferencia:
             if na_base := self._na_base(da_coluna[0], lado, base, achados, valor, criadas):
                 respostas[coluna] = na_base
             # Sem saber de onde ela sai na regra, vale a que `garantir` vai criar com esse nome.
-            elif coluna in previstas and not any(u.provada or u.da_planilha for u in da_coluna):
+            elif coluna in previstas and not any(
+                    u.provada or u.da_planilha or u.sem_titulo for u in da_coluna):
                 respostas[coluna] = _NaBase(coluna, False)
         return respostas
 
@@ -459,32 +494,44 @@ class Conferencia:
     def _traduzir_mapeamento(
         self, job: Any, lado: str, bases: list[dict[str, Any]], usos: list[Uso],
         nomes: dict[str, str], trocas: list[dict[str, str]],
-    ) -> None:
+    ) -> set[str]:
         """Põe em `nomes` e `trocas` as do mapeamento, também as só *reconhecidas*.
 
         As que as regras usam ficam com o que se decidiu para elas: aqui não se confirma nada.
+        Devolve as que ficam de fora mesmo com uma coluna do mesmo nome nas bases: sem título, nada
+        diz que é a mesma.
         """
         if fotografia.CONCILIACAO not in fotografia.etapas(job):
-            return
+            return set()
         pares, donas = self._fotos.mapeamento(job["config_mapeamento_id"])
         dona = donas.get(lado)
         titulos = {**self._fotos.titulos_da_regra(job, lado),
                    **{c["nome"]: c["titulo"] for c in self._fotos.colunas(dona)}}
-        existem = {c["nome"] for b in bases for c in b["colunas"]}
+        nas_bases = [{c["nome"] for c in b["colunas"]} for b in bases]
         das_regras = {u.coluna for u in usos}
         achadas: dict[str, Achado] = {}
         fontes: dict[str, tuple[Uso, str]] = {}
+        sem_titulo: set[str] = set()
         for coluna in dict.fromkeys(par[0 if lado == "base_a" else 1] for par in pares):
-            if coluna in das_regras or coluna in existem:
+            if coluna in das_regras:
                 achadas[coluna] = Achado(IGUAL, nomes.get(coluna, coluna))
                 continue
             u = self._uso(_NaRegra(coluna, _MAPEAMENTO, None, _MAPEAMENTO,
                                    (_MAPEAMENTO, int(job["config_mapeamento_id"])), dona),
                           lado, titulos)
+            if self._o_que_se_sabe([*usos, u], u.fonte, lado)[1]:
+                sem_titulo.add(coluna)
+            elif any(coluna in nesta for nesta in nas_bases):
+                achadas[coluna] = Achado(IGUAL, coluna)
+                continue
             # Com os nomes que as regras da rodada guardam para a mesma coluna.
-            nas_bases = {self._para_o_mapeamento(u, [*usos, u], lado, b) for b in bases}
-            if len(nas_bases) == 1 and (achada := nas_bases.pop()):
+            respostas = {self._para_o_mapeamento(u, [*usos, u], lado, b, coluna in nesta)
+                         for b, nesta in zip(bases, nas_bases)}
+            if len(respostas) == 1 and (achada := respostas.pop()):
                 nome, fonte = achada
+                if nome == coluna:
+                    achadas[coluna] = Achado(IGUAL, coluna)
+                    continue
                 achadas[coluna] = Achado(LEMBRADA, nome)
                 fontes[coluna] = (u, fonte)
         # Duas do mapeamento na mesma coluna: fica só a que tem o nome dela.
@@ -493,14 +540,20 @@ class Conferencia:
                 u, fonte = fontes[coluna]
                 nomes[coluna] = achado.usar
                 _trocar(trocas, u, lado, achado.usar, bases[0], fonte)
+                sem_titulo.discard(coluna)
+        return {c for c in sem_titulo if c not in achadas or achadas[c].situacao != IGUAL}
 
     def _para_o_mapeamento(
-        self, u: Uso, usos: list[Uso], lado: str, base: dict[str, Any]
+        self, u: Uso, usos: list[Uso], lado: str, base: dict[str, Any], tem: bool
     ) -> tuple[str, str] | None:
-        """(a coluna da base, a fonte dela), sem criar nada."""
-        fonte = achar(u.fonte, u.titulo, colunas_da_planilha(self._store, base["id"]), lembrados(
-            self._store, _donos(usos, u.fonte), lado[-1]).get(u.fonte, [])).usar
-        if fonte is None:
+        """(a coluna da base, a fonte dela), sem criar nada. `tem`: a base tem uma com o nome dela."""
+        achado = achar(u.fonte, u.titulo, colunas_da_planilha(self._store, base["id"]),
+                       *self._o_que_se_sabe(usos, u.fonte, lado))
+        fonte = achado.usar
+        if tem and _a_da_regra(u.fonte, achado):
+            return u.coluna, u.fonte
+        # Sem título, só o nome diz que é a mesma: seria preciso perguntar, e aqui não se pergunta.
+        if fonte is None or achado == Achado(RECONHECIDA, u.fonte):
             return None
         if u.efeito is None:
             return fonte, fonte
@@ -541,6 +594,11 @@ class Conferencia:
 def _confirmada(achado: Achado) -> str | None:
     """A coluna a usar, se não é preciso perguntar."""
     return achado.usar if achado.situacao in (IGUAL, LEMBRADA) else None
+
+
+def _a_da_regra(fonte: str, achado: Achado) -> bool:
+    """É a coluna com o nome da regra, e não há o que perguntar nem dizer?"""
+    return _confirmada(achado) == fonte
 
 
 def _veio_da_planilha(coluna: str, col: Mapping[str, Any]) -> bool:
@@ -627,11 +685,11 @@ def _sem_disputa(usos: list[Uso], achados: _Achados) -> _Achados:
 
 
 def _mudaram(usos: list[Uso], achados: _Achados, base: dict[str, Any]) -> list[dict[str, Any]]:
-    """Uma linha por fonte que a base não tem com o nome da regra, na ordem dos usos."""
+    """Uma linha por fonte que tem outro nome na base ou falta conferir, na ordem dos usos."""
     linhas = []
     for fonte in dict.fromkeys(u.fonte for u in usos):
         achado = achados.fontes.get(fonte)
-        if achado is None or achado.situacao == IGUAL:
+        if achado is None or _a_da_regra(fonte, achado):
             continue
         da_fonte = [u for u in usos if u.fonte == fonte]
         linhas.append({

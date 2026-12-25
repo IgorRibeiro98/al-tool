@@ -78,7 +78,7 @@ Para cada base marcada e cada coluna que as regras escolhidas usam naquele lado,
 
 | Situação | Quando | O que acontece |
 |---|---|---|
-| **igual** | O nome interno da regra existe na base, como hoje | Usa, sem dizer nada |
+| **igual** | O nome interno da regra existe na base, como hoje, e a coluna tem título na regra. A sem título: tabela abaixo | Usa, sem dizer nada |
 | **lembrada** | Um nome foi confirmado para um layout parecido com o desta base | Usa. A tela mostra numa linha recolhida |
 | **reconhecida** | Uma única coluna tem o mesmo título, sem contar acento, maiúscula, espaço e pontuação; ou um nome confirmado em outro layout existe aqui | Vem preenchida e **espera a confirmação** |
 | **escolher** | Nenhuma das anteriores | Campo vazio, com sugestões. Espera a escolha |
@@ -92,6 +92,22 @@ nas pontas e maiúsculas não contam; acento conta). É o que impede um nome con
 calado na planilha de outro, onde "Valor" pode ser outra coisa. Uma coluna a mais ou a menos no mês seguinte não
 faz o app perguntar de novo. Nos dois meses medidos, de layouts diferentes, a contábil tem no máximo 76% em comum e a
 fiscal, menos de 10%. O 80% separa os dois, mas por pouco na contábil; falta conferir com dois meses de mesmo layout.
+
+**Coluna sem título na regra.** O nome interno dela (`col_2`) conta desde a coluna A da planilha: existir na base
+do mês não prova nada. Nesta ordem:
+
+| Nesta base | Situação |
+|---|---|
+| Um nome foi confirmado para exatamente os mesmos títulos (pelo lugar) | **lembrada**; se é a de mesmo nome, **igual** |
+| Os títulos são exatamente os da base da regra | a do mesmo lugar: **igual** com o mesmo nome, **reconhecida** com outro |
+| Outros títulos, e o nome da regra existe | **reconhecida** com ela; **escolher**, com as duas no topo, se um título confirmado aponta para outra |
+| Outros títulos, e o nome não existe | como as outras colunas |
+| A base da regra foi excluída, e nada foi confirmado | **igual** se o nome existe: não há com que comparar |
+
+As derivadas seguem a origem. No mapeamento, onde não se pergunta, a que só o nome reconhece fica de fora, com o
+aviso `MAPEAMENTO_PARCIAL`. O painel mostra a de mesmo nome com a frase "Na regra, esta coluna não tem título.
+Confira se nesta base ela é a coluna C da planilha."; se há uma assim, o título dele é "1 coluna para conferir nesta
+base". Depois de confirmada, ela não aparece em "já conferidas": desfaz-se em Regras, com **Remover**.
 
 **Lembrada**, em detalhe:
 
