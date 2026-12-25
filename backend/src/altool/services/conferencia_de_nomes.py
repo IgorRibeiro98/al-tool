@@ -8,36 +8,26 @@ troca cada coluna da regra pela da base.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-import duckdb
-
 from ..domain.chaves import colunas_na_b
 from ..domain.nomes_de_coluna import (
-    ESCOLHER, IGUAL, LEMBRADA, MAX_SUGESTOES, Achado, Coluna, achar, ordenar, sem_repetir)
+    ESCOLHER, IGUAL, LEMBRADA, Achado, Coluna, achar, sem_repetir)
 from ..engine.data_store import DuckDBStore
 from ..engine.db import colunas_da_tabela
-from ..engine.pipeline import indicador_sql
-from ..engine.sql_valores import usa_ponto_milhar, vazio_sql
 from ..metadata.store import MetadataStore
 from . import colunas_valor, fotografia, versoes
-from .busca import como_na_tela_sql
 from .nomes_de_coluna import Dono, colunas_da_planilha, lembrados, lembrar
+from .sugestoes_de_nomes import ASugerir, leituras
 from .titulos import titulo_unico
-
-_log = logging.getLogger(__name__)
 
 # Por lado: o campo da base na regra de conciliação.
 _BASE_DA_REGRA = {"base_a": "base_contabil_id", "base_b": "base_fiscal_id"}
 # Da coluna com mais de um papel, a tela mostra o primeiro destes.
 _PAPEIS = ("valor", "soma", "cancelamento", "chave", "estorno")
 _MAPEAMENTO = "mapeamento"  # fora de `usos`: não impede de conciliar, nem se confirma
-# Os valores de exemplo de uma sugestão: até tantos, distintos, das primeiras linhas.
-_EXEMPLOS = 3
-_LINHAS_DE_EXEMPLO = 1000
 
 
 @dataclass(frozen=True)
@@ -115,17 +105,6 @@ class _Achados:
 
     def de(self, u: Uso) -> Achado:
         return self.iguais.get(u.coluna) or self.fontes[u.fonte]
-
-
-@dataclass(frozen=True)
-class ASugerir:
-    """As linhas a *escolher* de uma base, com o que os metadados dizem para sugerir depois."""
-
-    base: dict[str, Any]
-    leituras: int
-    planilha: list[Coluna]
-    linhas: list[tuple[dict[str, Any], tuple[str, ...]]]  # (linha da resposta, candidatas)
-    cancelamento: str  # os valores de cancelada e de válida da regra, separados por vírgula
 
 
 @dataclass(frozen=True)
@@ -269,7 +248,8 @@ class Conferencia:
     ) -> tuple[dict[str, Any], list[ASugerir]]:
         """Por base, as colunas que não são *iguais*; por lado, por que as bases não se juntam.
 
-        As sugestões saem vazias: quem as preenche é `sugerir`, com o segundo item.
+        As sugestões saem vazias: quem as preenche é `sugestoes_de_nomes.sugerir`, com o segundo
+        item.
         """
         a_sugerir: list[ASugerir] = []
         saida: list[dict[str, Any]] = []
@@ -295,43 +275,11 @@ class Conferencia:
     ) -> ASugerir:
         regra = self._fotos.regra_da_etapa(job, fotografia.CANCELAMENTO) or {}
         valores = (regra.get("valor_cancelado"), regra.get("valor_nao_cancelado"))
+        planilha = colunas_da_planilha(self._store, base["id"])
         return ASugerir(
-            base, self._leituras(base["id"]) or 0,
-            colunas_da_planilha(self._store, base["id"]), linhas,
+            base, leituras(self._store, base["id"]) or 0, planilha,
+            {c.nome: _titulo_na_base(base, c.nome) for c in planilha}, linhas,
             ",".join(str(v) for v in valores if v))
-
-    def _leituras(self, base_id: int) -> int | None:
-        row = self._store.query_one("SELECT leituras FROM bases WHERE id=?", (base_id,))
-        return int(row["leituras"]) if row else None
-
-    def sugerir(self, a_sugerir: list[ASugerir]) -> None:
-        """Põe nas linhas de `conferir` as sugestões, com os valores de exemplo.
-
-        Ler os valores demora nas bases grandes: chame fora da transação dos metadados. Da base que
-        foi excluída ou lida de novo nesse meio tempo, as linhas ficam sem sugestão; de outro erro
-        de consulta também, e ele é registrado.
-        """
-        if not a_sugerir:
-            return
-        with self._data.ler() as con:
-            for s in a_sugerir:
-                try:
-                    sugestoes = _sugestoes(con, s)
-                except duckdb.OutOfMemoryException:
-                    raise  # a API tem a resposta própria para ela
-                except duckdb.Error:
-                    # O erro pode ter invalidado a transação: as outras bases precisam de outra.
-                    con.execute("ROLLBACK")
-                    con.execute("BEGIN TRANSACTION READ ONLY")
-                    existe = con.execute(
-                        "SELECT 1 FROM information_schema.tables WHERE table_name=?",
-                        [s.base["tabela"]]).fetchone()
-                    if (existe and self._leituras(s.base["id"]) == s.leituras):
-                        _log.exception("Sugestões não lidas da base %s", s.base["id"])
-                    continue
-                if self._leituras(s.base["id"]) == s.leituras:
-                    for (linha, _), lista in zip(s.linhas, sugestoes):
-                        linha["sugestoes"] = lista
 
     def confirmar(
         self, job: Any, bases: dict[str, list[dict[str, Any]]],
@@ -691,59 +639,6 @@ def _mudaram(usos: list[Uso], achados: _Achados, base: dict[str, Any]) -> list[d
             "situacao": achado.situacao, "usar": achado.usar,
             "tituloUsar": achado.usar and _titulo_na_base(base, achado.usar), "sugestoes": []})
     return linhas
-
-
-def _sugestoes(con: duckdb.DuckDBPyConnection, s: ASugerir) -> list[list[dict[str, Any]]]:
-    """As sugestões de cada linha de `s`, na ordem delas."""
-    tabela, nomes = s.base["tabela"], [c.nome for c in s.planilha]
-    papeis = {linha["papel"] for linha, _ in s.linhas}
-    dinheiro = (set(colunas_valor.parecem_dinheiro(con, tabela, nomes))
-                if papeis & {"valor", "soma"} else set())
-    cancelam = (_com_os_valores(con, tabela, nomes, s.cancelamento)
-                if "cancelamento" in papeis else set())
-    passam = {"valor": dinheiro, "soma": dinheiro, "cancelamento": cancelam}
-    ordens = [ordenar(linha["titulo"], s.planilha, primeiro=candidatas,
-                      passam=passam.get(linha["papel"]))[:MAX_SUGESTOES]
-              for linha, candidatas in s.linhas]
-
-    sugeridas = list(dict.fromkeys(c for ordem in ordens for c in ordem))
-    if not papeis & {"valor", "soma"}:  # senão, já se sabe de todas
-        dinheiro = set(colunas_valor.parecem_dinheiro(con, tabela, sugeridas))
-    exemplos = {c: _exemplos(con, tabela, c, valor=c in dinheiro) for c in sugeridas}
-    return [[{"coluna": c, "titulo": _titulo_na_base(s.base, c), "exemplos": exemplos[c]}
-             for c in ordem] for ordem in ordens]
-
-
-def _com_os_valores(
-    con: duckdb.DuckDBPyConnection, tabela: str, colunas: list[str], valores: str
-) -> set[str]:
-    """Das `colunas`, as que em alguma linha têm um dos `valores` do indicador de cancelamento."""
-    achadas = set()
-    for c in colunas:
-        sql, params = indicador_sql(f'"{c}"', valores)
-        # Só nos distintos: normalizar cada linha de todas as colunas demora várias vezes mais.
-        distintos = f'SELECT DISTINCT "{c}" FROM "{tabela}"'
-        r = con.execute(f"SELECT bool_or({sql}) FROM ({distintos})", params).fetchone()
-        if r and r[0]:
-            achadas.add(c)
-    return achadas
-
-
-def _exemplos(
-    con: duckdb.DuckDBPyConnection, tabela: str, coluna: str, *, valor: bool
-) -> list[str]:
-    """Os primeiros valores distintos e não vazios, na ordem da planilha, como a tela os escreve."""
-    ref = f'"{coluna}"'
-    # Apelidos com espaço, que nenhum cabeçalho dá: um nome de coluna como "v" ou "n" tomaria o
-    # lugar do apelido, aqui ou dentro de `como_na_tela_sql`.
-    celula, linha = '"a celula"', '"a linha"'
-    texto = como_na_tela_sql(
-        celula, valor=valor, ponto_milhar=valor and usa_ponto_milhar(con, tabela, coluna))
-    primeiras = (f'SELECT {ref} AS {celula}, rowid AS {linha} FROM "{tabela}" '
-                 f"WHERE rowid < {_LINHAS_DE_EXEMPLO}")
-    return [r[0] for r in con.execute(
-        f"SELECT {texto} FROM ({primeiras}) WHERE NOT {vazio_sql(celula)} "
-        f"GROUP BY 1 ORDER BY min({linha}) LIMIT {_EXEMPLOS}").fetchall()]
 
 
 def _impedimento(

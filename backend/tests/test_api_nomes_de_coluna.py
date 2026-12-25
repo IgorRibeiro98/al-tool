@@ -13,6 +13,7 @@ from passos import PRAZO
 
 from altool.api.app import create_app
 from altool.services import colunas_valor
+from altool.services import conciliacoes as servico_de_conciliacoes
 
 CONFERIR = "/api/conciliacoes/nomes/conferir"
 CONFIRMAR = "/api/conciliacoes/nomes"
@@ -130,10 +131,9 @@ def test_base_que_muda_no_meio_fica_sem_sugestoes(
     api, m: Meses, monkeypatch, caplog, mudanca: str,
 ) -> None:
     b = m.mes("FISCAL", Meses.B2, "03/2030")
-    conciliacoes = api.app.state.conciliacoes
-    original = conciliacoes.nomes.sugerir
+    original = servico_de_conciliacoes.sugerir
 
-    def mudar_antes(a_sugerir: Any) -> None:
+    def mudar_antes(store: Any, data: Any, a_sugerir: Any) -> None:
         if mudanca == "excluida":
             m.bases.delete_base(m.b2)
         elif mudanca != "sem_tabela":
@@ -143,9 +143,9 @@ def test_base_que_muda_no_meio_fica_sem_sugestoes(
             with m.data.use() as con:
                 tabela = next(s.base["tabela"] for s in a_sugerir if s.base["id"] == m.b2)
                 con.execute(f'DROP TABLE "{tabela}"')
-        original(a_sugerir)
+        original(store, data, a_sugerir)
 
-    monkeypatch.setattr(conciliacoes.nomes, "sugerir", mudar_antes)
+    monkeypatch.setattr(servico_de_conciliacoes, "sugerir", mudar_antes)
     r = api.post(CONFERIR, json=m.corpo(m.a2, [m.b2, b]))
     assert r.status_code == 200, r.text
     sugestoes = {base: [x["sugestoes"] for x in _colunas(r.json(), base)

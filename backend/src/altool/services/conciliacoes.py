@@ -43,6 +43,7 @@ from .configs import ConfigsService
 from .jobs import EM_ANDAMENTO, latest_job, mark
 from .maintenance import apagar_exportado, apagar_pasta
 from .pendencias import o_que_falta
+from .sugestoes_de_nomes import sugerir
 from .tela_atrasada import conferir as conferir_o_que_a_tela_mostrou
 
 TABLE = "jobs_conciliacao"
@@ -133,7 +134,7 @@ class ConciliacaoService:
         """O que mudou de nome nas bases do pedido (`Conferencia.conferir`). Não grava nada."""
         with self._store.tx():  # uma versão só das regras e das bases
             conferencia, a_sugerir = self.nomes.conferir(*self._para_conferir(body))
-        self.nomes.sugerir(a_sugerir)  # fora da transação: as outras telas não esperam
+        sugerir(self._store, self._data, a_sugerir)  # fora da transação: as outras telas não esperam
         return conferencia
 
     def confirmar_nomes(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -146,7 +147,7 @@ class ConciliacaoService:
             job, bases = self._para_conferir(body)
             self.nomes.confirmar(job, bases, body.get("confirmadas") or [])
             conferencia, a_sugerir = self.nomes.conferir(job, bases)
-        self.nomes.sugerir(a_sugerir)
+        sugerir(self._store, self._data, a_sugerir)
         return conferencia
 
     def _para_conferir(
