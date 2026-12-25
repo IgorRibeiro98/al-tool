@@ -1,0 +1,110 @@
+"""Colunas que mudaram de nome: a situação de cada uma e a ordem das sugestões, sem banco."""
+
+from __future__ import annotations
+
+import pytest
+
+from altool.domain.nomes_de_coluna import (
+    ESCOLHER,
+    IGUAL,
+    LEMBRADA,
+    RECONHECIDA,
+    Achado,
+    Coluna,
+    Nome,
+    achar,
+    dobrar,
+    em_comum,
+    ordenar,
+    parecidos,
+    sem_repetir,
+)
+
+BASE = [
+    Coluna("n_mero_nf", "Número NF"),
+    Coluna("per_odo", "Período"),
+    Coluna("valor", "Valor"),
+    Coluna("valor_2", "Valor"),
+    Coluna("s_rie", "Série"),
+]
+AQUI = tuple(c.titulo for c in BASE)
+LONGE = ("Data", "Conta", "Período")
+
+
+def test_dobrar() -> None:
+    assert dobrar("  Número\n NF ") == dobrar("NumeroNF") == "numeronf"
+    assert (dobrar("Valor R$"), dobrar("Valor R%"), dobrar(" - ")) == ("valorr", "valorr%", "")
+
+
+def test_layouts_parecidos() -> None:
+    cinco = ("Nota", "Valor", "Período", "Série", "CFOP")
+    assert parecidos(cinco, (" nota", "VALOR", "Período", "Série", "CFOP", "Nova"))
+    assert parecidos(cinco, cinco[:4])  # 80% entra
+    assert not parecidos(cinco, ("Nota", "Valor", "Periodo", "Serie", "CFOP"))  # acento conta
+    assert not parecidos(("", "", ""), ("", "", "", ""))
+    assert em_comum(("Valor", "Valor"), ("Valor", "Nota")) == 0.5  # repetido conta uma vez por par
+
+
+@pytest.mark.parametrize(
+    "coluna,titulo,nomes,achado",
+    [
+        ("valor", "Valor", [], Achado(IGUAL, "valor")),
+        ("periodo", "Periodo", [], Achado(RECONHECIDA, "per_odo")),
+        ("vl", "valor", [], Achado(ESCOLHER, None, ("valor", "valor_2"))),
+        ("col_9", "", [], Achado(ESCOLHER, None)),
+        (
+            "comp",
+            "Competencia",
+            [Nome("Período", "per_odo", AQUI)],
+            Achado(LEMBRADA, "per_odo"),
+        ),
+        (
+            "comp",
+            "Competencia",
+            [Nome("Período", "per_odo", LONGE)],
+            Achado(RECONHECIDA, "per_odo"),
+        ),
+        ("comp", "Competencia", [Nome("Periodo", "periodo", AQUI)], Achado(ESCOLHER, None)),
+        # Título repetido: só em layout idêntico, pelo nome interno.
+        ("vl", "Total", [Nome("Valor", "valor_2", AQUI)], Achado(LEMBRADA, "valor_2")),
+        ("vl", "Total", [Nome("Valor", "valor_2", (*AQUI, "Mais uma"))], Achado(ESCOLHER, None)),
+        # Dois layouts parecidos: vale o mais parecido; no empate, escolher.
+        (
+            "c",
+            "Comp",
+            [Nome("Período", "x", AQUI), Nome("Série", "y", (*AQUI, "Nova"))],
+            Achado(LEMBRADA, "per_odo"),
+        ),
+        (
+            "c",
+            "Comp",
+            [Nome("Período", "x", (*AQUI, "P")), Nome("Série", "y", (*AQUI, "S"))],
+            Achado(ESCOLHER, None, ("per_odo", "s_rie")),
+        ),
+    ],
+)
+def test_achar(coluna: str, titulo: str, nomes: list[Nome], achado: Achado) -> None:
+    assert achar(coluna, titulo, BASE, nomes) == achado
+
+
+def test_uma_coluna_nao_ocupa_dois_lugares_da_mesma_chave() -> None:
+    reconhecida, igual = Achado(RECONHECIDA, "valor"), Achado(IGUAL, "valor")
+    escolher = Achado(ESCOLHER, None, ("valor",))
+    assert sem_repetir({"a": reconhecida, "b": reconhecida}, [{"a", "b"}]) == {
+        "a": escolher,
+        "b": escolher,
+    }
+    assert sem_repetir({"a": igual, "b": reconhecida}, [{"a", "b"}]) == {"a": igual, "b": escolher}
+    assert sem_repetir({"a": igual, "b": reconhecida}, [{"a"}, {"b"}])["b"] == reconhecida
+
+
+def test_ordem_das_sugestoes() -> None:
+    cols = [
+        Coluna("b", "Base do ICMS ST"),
+        Coluna("v", "Valor do ICMS ST"),
+        Coluna("n", "Nota"),
+        Coluna("i", "ICMS ST"),
+    ]
+    assert ordenar("VL_ICMS_ST", cols)[0] == "v"  # abreviação antes de semelhança
+    assert ordenar("VL_ICMS_ST", cols, passam={"b", "n"})[:2] == ["b", "n"]
+    assert ordenar("VL_ICMS_ST", cols, primeiro=["n"], passam={"b"})[0] == "n"
