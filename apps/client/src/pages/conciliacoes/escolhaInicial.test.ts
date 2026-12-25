@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { detalheDaBase, emOrdemDeEnvio } from "./basesDaNova";
-import { escolhaInicial, sugestaoDeNome, vigente, type Regras } from "./escolhaInicial";
+import { escolhaInicial, seguirAsBases, sugestaoDeNome, tocadasAoAbrir, vigente, type Regras } from "./escolhaInicial";
 import { ficouDeFora } from "./ficouDeFora";
 
 const base = (id: number, tipo: BaseType, periodo: string | null, campos: Partial<Base> = {}): Base => {
@@ -253,6 +253,54 @@ it("se a repetida foi excluída no meio do caminho, valem as bases guardadas", (
     expect(fora(undefined, { ...p, regras: regras(DUAS) })).toEqual(["A base Razão antigo, 09/2025 não existe mais e ficou de fora."]);
     // Quem desmarcou tudo de um lado tem isso no endereço.
     expect(escolher("de=3&a=&b=4", p)).toMatchObject({ a: [], b: [4] });
+});
+
+// ---------------------------------------------------------------- a regra que serve para as bases
+
+type De = Parameters<typeof seguirAsBases>[1];
+const seguir = ({ servem, busca = "a=1&b=4", ...de }: Partial<Omit<De, "servem">> & { servem?: Partial<De["servem"]>; busca?: string }) => {
+    const p = { regras: regras(DUAS), ultima: job(), ...de };
+    const todas = servem && { conciliacao: [], estorno: [], cancelamento: [], ...servem };
+    return seguirAsBases(escolher(busca, p), { ...p, tocadas: de.tocadas ?? [], servem: todas });
+};
+
+it("vem a regra que serve para as bases; a da última conciliação, se for uma delas", () => {
+    expect(seguir({ servem: { conciliacao: [11] } })).toMatchObject({ escolha: { conciliacao: 11 }, porServir: ["conciliacao"] });
+    expect(seguir({ servem: { conciliacao: [11, 10] } })).toMatchObject({ escolha: { conciliacao: 10 }, porServir: [] });
+    expect(seguir({ servem: { conciliacao: [] } })).toMatchObject({ escolha: { conciliacao: 10 }, porServir: [] });
+    expect(seguir({ servem: undefined })).toMatchObject({ escolha: { conciliacao: 10 }, porServir: [] }); // a resposta ainda não veio
+});
+
+it("a que a pessoa escolheu não segue as bases", () => {
+    expect(seguir({ servem: { conciliacao: [11] }, tocadas: ["conciliacao"] })).toMatchObject({ escolha: { conciliacao: 10 }, porServir: [] });
+});
+
+it("sem nenhuma conciliação feita, vem a usada mais recentemente das que servem", () => {
+    expect(seguir({ ultima: undefined, servem: { conciliacao: [11, 10] } })).toMatchObject({ escolha: { conciliacao: 11 }, porServir: ["conciliacao"] });
+});
+
+it("a que serve mas saiu da lista, ou a única ativa, não é escolhida por servir", () => {
+    const tres = { conciliacao: [...DUAS.conciliacao, regra(12, "Outra", 0)] };
+    expect(seguir({ regras: regras(tres), servem: { conciliacao: [12, 99, 11] } }).escolha.conciliacao).toBe(11);
+    expect(seguir({ regras: regras(), servem: { conciliacao: [10] }, ultima: undefined })).toMatchObject({ escolha: { conciliacao: 10 }, porServir: [] });
+});
+
+it("cada tipo só segue as bases com os lados dele marcados, e não mexe nas etapas nem no mapeamento", () => {
+    const varias = regras({ ...DUAS, ...VARIAS, cancelamento: [regra(30, "Notas canceladas"), regra(31, "Outra")] });
+    const servem = { conciliacao: [11], estorno: [21], cancelamento: [31] };
+    const so = (busca: string) => seguir({ regras: varias, servem, busca });
+    expect(so("a=1&b=")).toMatchObject({ escolha: { conciliacao: 10, estorno: 21 }, porServir: ["estorno"] });
+    expect(so("a=&b=4")).toMatchObject({ escolha: { conciliacao: 10, estorno: 20, cancelamento: 31 }, porServir: ["cancelamento"] });
+    expect(so("a=1&b=4").porServir).toHaveLength(3);
+    expect(so("a=1&b=4").escolha).toMatchObject({ mapeamento: 40, etapas: ["estorno", "conciliacao"] });
+});
+
+it("ao abrir, já estão decididas as regras da repetida e as que a pessoa tinha escolhido", () => {
+    expect(tocadasAoAbrir({})).toEqual([]);
+    expect(tocadasAoAbrir({ de: job() })).toEqual(["estorno", "conciliacao"]);
+    expect(tocadasAoAbrir({ de: job(), guardada: guardada({ tocadas: ["cancelamento"] }) })).toEqual(["cancelamento"]);
+    // De antes de o app seguir as bases: não se sabe, e nada muda sozinho.
+    expect(tocadasAoAbrir({ guardada: guardada() })).toHaveLength(3);
 });
 
 // ---------------------------------------------------------------- com a tela aberta

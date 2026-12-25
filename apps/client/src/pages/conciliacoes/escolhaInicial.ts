@@ -1,6 +1,7 @@
 import { LADOS, nomeDaBase, TIPO_DO_LADO, type Lado } from "@/lib/bases";
 import { ETAPAS, usaBaseContabil, usaBaseFiscal } from "@/lib/etapas";
 import { nomeSugerido } from "@/lib/periodo";
+import type { QueServem } from "@/services/nomesService";
 import { emOrdemDeEnvio, podeUsar } from "./basesDaNova";
 import type { Decisoes, Guardada } from "./guardada";
 
@@ -92,6 +93,44 @@ export const decididas = ({ de, guardada }: Pick<Partida, "de" | "guardada">): D
     ...(de && decisoesDaRodada(de)),
     ...guardada?.decisoes,
 });
+
+/** As etapas cuja regra já foi escolhida: por quem está voltando ou, senão, pela conciliação repetida. */
+export function tocadasAoAbrir({ de, guardada }: Pick<Partida, "de" | "guardada">): EtapaConciliacao[] {
+    if (guardada) return guardada.tocadas ?? ETAPAS.map((e) => e.id);
+    return de?.etapas ?? [];
+}
+
+type AsBases = {
+    regras: Regras;
+    /** As que a pessoa escolheu, ou que vieram da conciliação repetida. */
+    tocadas: EtapaConciliacao[];
+};
+
+/** As etapas em que há o que escolher, e ninguém escolheu. */
+export const semDono = ({ regras, tocadas }: AsBases): EtapaConciliacao[] =>
+    ETAPAS.map((e) => e.id).filter((etapa) => !tocadas.includes(etapa) && ativas(regras, etapa).length > 1);
+
+/** Dessas, as que já têm base marcada em cada lado que usam. */
+export const queSeguem = (escolha: Escolha, de: AsBases): EtapaConciliacao[] =>
+    semDono(de).filter((etapa) => LADOS.every((lado) => !usaLado([etapa], lado) || escolha[lado].length > 0));
+
+/** A regra que serve para as bases marcadas: a da última conciliação ou, se ela não serve, a usada por último das que servem. */
+export function seguirAsBases(
+    escolha: Escolha,
+    { ultima, servem, ...de }: AsBases & { ultima?: JobConciliacao; /** Sem resposta, nada muda. */ servem?: QueServem },
+): { escolha: Escolha; porServir: EtapaConciliacao[] } {
+    const costume = ultima ? decisoesDaRodada(ultima) : {};
+    const nova = { ...escolha };
+    const porServir: EtapaConciliacao[] = [];
+    for (const etapa of servem ? queSeguem(escolha, de) : []) {
+        const boas = servem![etapa].filter((id) => ativas(de.regras, etapa).some((r) => r.id === id));
+        if (boas.length === 0) continue;
+        const daUltima = boas.find((id) => costume[etapa]?.marcada && id === costume[etapa]?.id);
+        nova[etapa] = daUltima ?? boas[0];
+        if (!daUltima) porServir.push(etapa);
+    }
+    return { escolha: nova, porServir };
+}
 
 /** Com o que a tela abre: o que já estava decidido ou, sem isso, o costume da última conciliação. */
 export function escolhaInicial({ url, bases, regras, ultima, de, guardada }: Partida): Escolha {

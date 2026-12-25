@@ -18,6 +18,8 @@ export type Guardada = {
     bases: Record<Lado, BaseDoJob[]>;
     /** Os nomes de coluna escolhidos e ainda não gravados. */
     nomes?: NomesEscolhidos;
+    /** As etapas cuja regra não segue mais as bases. Sem isto (entrada de antes de elas seguirem), nenhuma segue. */
+    tocadas?: EtapaConciliacao[];
 };
 
 export function paraGuardar(escolha: Escolha, regras: Regras, marcadas: Record<Lado, Base[]>): Guardada {

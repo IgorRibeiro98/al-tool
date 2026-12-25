@@ -9,8 +9,17 @@ import { fetchBases, getBaseColumns } from "@/services/baseService";
 import { createConciliacao, fetchConciliacoes, getConciliacao } from "@/services/conciliacaoService";
 import { fetchConfigsCancelamento, fetchConfigsConciliacao, fetchConfigsEstorno, fetchConfigsMapeamento } from "@/services/configsService";
 import { fetchLicenseStatus } from "@/services/licenseService";
-import { confirmarNomes, conferirNomes, type ColunaComOutroNome, type ConferenciaDeNomes, type NomesDaBase } from "@/services/nomesService";
+import {
+    confirmarNomes,
+    conferirNomes,
+    fetchRegrasQueServem,
+    type ColunaComOutroNome,
+    type ConferenciaDeNomes,
+    type NomesDaBase,
+    type QueServem,
+} from "@/services/nomesService";
 import NovaConciliacao from "./NovaConciliacao";
+import { esquecerConferencias } from "./useNomes";
 
 vi.mock("@/services/avisosService");
 vi.mock("@/services/baseService");
@@ -46,9 +55,21 @@ const rodada = (campos: Partial<JobConciliacao> = {}): JobConciliacao => ({
 
 /** O que o backend de mentira tem agora. As rodadas, da mais nova para a mais antiga. */
 let servidor: { bases: Base[]; conciliacao: unknown[]; estorno: unknown[]; cancelamento: unknown[]; mapeamento: unknown[]; rodadas: JobConciliacao[] };
+const NENHUMA_SERVE: QueServem = { conciliacao: [], estorno: [], cancelamento: [] };
 const NADA_MUDOU: ConferenciaDeNomes = { bases: [], impedimentos: [] };
 const resposta = (data: unknown) => ({ data }) as never;
 const recusa = (status: number, data: unknown) => Object.assign(new Error("recusado"), { response: { status, data } });
+
+/** Uma resposta que o teste decide quando chega. */
+const adiada = () => {
+    let responder!: (valor: unknown) => void;
+    let falhar!: (erro: unknown) => void;
+    const promessa = new Promise<never>((ok, erro) => {
+        responder = ok as typeof responder;
+        falhar = erro;
+    });
+    return { promessa, responder, falhar };
+};
 
 beforeEach(() => {
     vi.resetAllMocks();
@@ -77,6 +98,7 @@ beforeEach(() => {
     });
     vi.mocked(createConciliacao).mockResolvedValue(resposta({ id: 9 }));
     vi.mocked(conferirNomes).mockResolvedValue(resposta(NADA_MUDOU));
+    vi.mocked(fetchRegrasQueServem).mockResolvedValue(resposta(NENHUMA_SERVE));
 });
 afterEach(() => vi.useRealTimers());
 
@@ -1309,16 +1331,6 @@ describe("colunas com outro nome", () => {
     });
 
     /** Uma promessa que o teste responde quando quiser. */
-    const adiada = () => {
-        let responder!: (valor: unknown) => void;
-        let falhar!: (erro: unknown) => void;
-        const promessa = new Promise<never>((ok, erro) => {
-            responder = ok as typeof responder;
-            falhar = erro;
-        });
-        return { promessa, responder, falhar };
-    };
-
     it("a conferência pedida antes de gravar não traz a pergunta de volta", async () => {
         const antiga = adiada();
         const { usuario, cache } = await abrir("?a=2&b=5");
@@ -1974,6 +1986,244 @@ describe("colunas com outro nome", () => {
                 await within(fiscal()).findByText("Não serve.");
                 expect(within(fiscal()).queryByRole("button", { name: "Trocar uma pela outra" })).not.toBeInTheDocument();
             });
+        });
+    });
+});
+
+// ---------------------------------------------------------------- a regra que serve para as bases
+
+const SERVE = "Todas as colunas desta regra existem nestas bases";
+
+describe("a regra que vem escolhida", () => {
+    /** Por base fiscal marcada; a do lado contábil não muda nada. */
+    let servePara: Record<number, number[]>;
+    const regraAtual = () => escolhaDe("Regra de conciliação").textContent;
+    const nomesPedidosPara = () => vi.mocked(conferirNomes).mock.calls.map(([p]) => p.configConciliacaoId);
+
+    beforeEach(() => {
+        servidor.conciliacao = [regra(10, "Razão x Livro"), regra(11, "Razão x Saídas"), regra(12, "Razão x Serviços")];
+        servidor.rodadas = [rodada()];
+        servePara = { 4: [10], 5: [11] };
+        vi.mocked(fetchRegrasQueServem).mockImplementation(async (a, b) =>
+            resposta({ ...NENHUMA_SERVE, conciliacao: a.length && b.length ? b.map((i) => servePara[i]).reduce((x, y) => x.filter((r) => y.includes(r))) : [] }),
+        );
+    });
+
+    it("marcar a base troca a regra e diz por quê, e é ela que vai no pedido", async () => {
+        const { usuario } = await abrir("?a=2");
+        expect(regraAtual()).toBe("Razão x Livro");
+        await usuario.click(opcao(fiscal(), /^11\/2025/));
+        expect(await within(regras()).findByText(SERVE)).toBeInTheDocument();
+        expect(regraAtual()).toBe("Razão x Saídas");
+        expect(fetchRegrasQueServem).toHaveBeenLastCalledWith([2], [5]);
+        await usuario.click(botao());
+        expect(pedido()).toMatchObject({ configConciliacaoId: 11, basesFiscais: [5] });
+    });
+
+    it("a explicação é anunciada uma vez, com o nome da regra, e o foco fica onde estava", async () => {
+        const { usuario } = await abrir("?a=2");
+        // O leitor só anuncia o que entra num lugar que ele já conhecia.
+        const lugares = within(regras()).getAllByRole("status");
+        expect(lugares.map((l) => l.textContent)).toEqual(["", "", ""]);
+        await usuario.click(opcao(fiscal(), /^11\/2025/));
+        await within(regras()).findByText(SERVE);
+        expect(lugares.map((l) => l.textContent).filter(Boolean)).toEqual([`Razão x Saídas. ${SERVE}`]);
+        expect(within(regras()).getAllByText(SERVE)).toHaveLength(1);
+        expect(escolhaDe("Regra de conciliação")).not.toHaveAccessibleDescription(new RegExp(SERVE));
+        expect(opcao(fiscal(), /^11\/2025/)).toHaveFocus();
+    });
+
+    it("a da última conciliação que serve fica, sem explicação", async () => {
+        servePara[5] = [11, 10];
+        await abrir("?a=2&b=5");
+        await waitFor(() => expect(conferirNomes).toHaveBeenCalled());
+        expect(regraAtual()).toBe("Razão x Livro");
+        expect(screen.queryByText(SERVE)).not.toBeInTheDocument();
+    });
+
+    it("escolher outra à mão tira a explicação, e marcar outra base não a troca mais", async () => {
+        const { usuario } = await abrir("?a=2&b=5");
+        await within(regras()).findByText(SERVE);
+        await escolher(usuario, "Regra de conciliação", "Razão x Serviços");
+        expect(screen.queryByText(SERVE)).not.toBeInTheDocument();
+        await usuario.click(opcao(fiscal(), /^11\/2025/));
+        await usuario.click(opcao(fiscal(), /^10\/2025/));
+        expect(regraAtual()).toBe("Razão x Serviços");
+        expect(fetchRegrasQueServem).toHaveBeenCalledTimes(1);
+    });
+
+    it("repetir uma conciliação não troca a regra dela", async () => {
+        await abrir("?de=3&a=2&b=5");
+        await waitFor(() => expect(conferirNomes).toHaveBeenCalled());
+        expect(regraAtual()).toBe("Razão x Livro");
+        expect(fetchRegrasQueServem).not.toHaveBeenCalled();
+    });
+
+    const irCorrigir = (usuario: ReturnType<typeof userEvent.setup>) => () =>
+        usuario.click(within(contabil()).getByRole("button", { name: "Importar base contábil" }));
+
+    it("quem sai e volta sem ter mexido na regra continua seguindo as bases", async () => {
+        const { usuario } = await abrir("?a=2&b=5");
+        await within(regras()).findByText(SERVE);
+        await sairEVoltar(usuario, irCorrigir(usuario), () => (servePara[5] = [12]));
+        await waitFor(() => expect(regraAtual()).toBe("Razão x Serviços"));
+        await usuario.click(opcao(fiscal(), /^11\/2025/));
+        await usuario.click(opcao(fiscal(), /^10\/2025/));
+        await waitFor(() => expect(regraAtual()).toBe("Razão x Livro"));
+    });
+
+    it("quem tinha escolhido a regra a encontra na volta", async () => {
+        const { usuario } = await abrir("?a=2&b=5");
+        await escolher(usuario, "Regra de conciliação", "Razão x Serviços");
+        await sairEVoltar(usuario, irCorrigir(usuario));
+        await waitFor(() => expect(nomesPedidosPara()).toContain(12));
+        expect(regraAtual()).toBe("Razão x Serviços");
+    });
+
+    it("se a chamada falha, fica a da última conciliação, e nada mais muda", async () => {
+        vi.mocked(fetchRegrasQueServem).mockRejectedValue(new Error("timeout of 5000ms exceeded"));
+        const { usuario } = await abrir("?a=2&b=5");
+        await waitFor(() => expect(nomesPedidosPara()).toEqual([10]));
+        expect(regraAtual()).toBe("Razão x Livro");
+        expect(screen.queryByText(SERVE)).not.toBeInTheDocument();
+        expect(fetchRegrasQueServem).toHaveBeenCalledTimes(1);
+        await usuario.click(botao());
+        expect(pedido()).toMatchObject({ configConciliacaoId: 10 });
+    });
+
+    it("com uma regra só de cada tipo, nada é perguntado ao app", async () => {
+        servidor.conciliacao = [regra(10, "Razão x Livro")];
+        await abrir("?a=2&b=5");
+        await waitFor(() => expect(conferirNomes).toHaveBeenCalled());
+        expect(fetchRegrasQueServem).not.toHaveBeenCalled();
+    });
+
+    it("na etapa desmarcada não há explicação", async () => {
+        const { usuario } = await abrir("?a=2&b=5");
+        await within(regras()).findByText(SERVE);
+        await usuario.click(etapa("Conciliar as duas bases"));
+        expect(screen.queryByText(SERVE)).not.toBeInTheDocument();
+    });
+
+    it("até a resposta das bases de agora, a regra não muda nem é explicada, e vale a que está na tela", async () => {
+        const { usuario } = await abrir("?a=2&b=5");
+        await within(regras()).findByText(SERVE);
+        const nova = adiada();
+        vi.mocked(fetchRegrasQueServem).mockReturnValue(nova.promessa);
+        await usuario.click(opcao(contabil(), /^10\/2025/));
+        expect(screen.queryByText(SERVE)).not.toBeInTheDocument();
+        expect(regraAtual()).toBe("Razão x Saídas");
+        await act(async () => nova.responder(resposta({ ...NENHUMA_SERVE, conciliacao: [12] })));
+        await waitFor(() => expect(regraAtual()).toBe("Razão x Serviços"));
+        expect(within(regras()).getByText(SERVE)).toBeInTheDocument();
+    });
+
+    it("Conciliar não espera a resposta, e a que chega depois não troca a regra enviada", async () => {
+        const servem = adiada();
+        const criacao = adiada();
+        vi.mocked(fetchRegrasQueServem).mockReturnValue(servem.promessa);
+        vi.mocked(createConciliacao).mockReturnValueOnce(criacao.promessa);
+        const { usuario } = await abrir("?a=2&b=5");
+        await usuario.click(botao());
+        expect(pedido()).toMatchObject({ configConciliacaoId: 10 });
+        await act(async () => servem.responder(resposta({ ...NENHUMA_SERVE, conciliacao: [11] })));
+        await act(async () => criacao.falhar(recusa(400, { error: "x", faltas: [falta(LIVRO_11, "Nota Fiscal", ["conciliacao"])] })));
+        expect(within(fiscal()).getByRole("link", { name: "Corrigir as regras" })).toHaveAttribute("href", "/regras/conciliacao/10");
+        expect(regraAtual()).toBe("Razão x Livro");
+    });
+
+    it("removido um nome em Regras, a primeira resposta, pedida antes disso, não vale", async () => {
+        const antiga = adiada();
+        vi.mocked(fetchRegrasQueServem).mockReturnValueOnce(antiga.promessa);
+        const { cache } = await abrir("?a=2&b=5");
+        await waitFor(() => expect(fetchRegrasQueServem).toHaveBeenCalledTimes(1));
+        act(() => esquecerConferencias(cache));
+        await waitFor(() => expect(regraAtual()).toBe("Razão x Saídas"));
+        await act(async () => antiga.responder(resposta({ ...NENHUMA_SERVE, conciliacao: [12] })));
+        expect(regraAtual()).toBe("Razão x Saídas");
+    });
+
+    describe("e as colunas com outro nome", () => {
+        const RECONHECIDA: ConferenciaDeNomes = { bases: [nomesDe(LIVRO_11, [PERIODO])], impedimentos: [] };
+        const UMA = "1 coluna mudou de nome nesta base";
+
+        beforeEach(() => {
+            vi.mocked(getBaseColumns).mockResolvedValue(
+                resposta({
+                    data: [
+                        { col_index: 0, letra: "A", excel_name: "Período", sqlite_name: "per_odo" },
+                        { col_index: 1, letra: "B", excel_name: "Observação", sqlite_name: "observa_o" },
+                    ],
+                }),
+            );
+            vi.mocked(conferirNomes).mockResolvedValue(resposta(RECONHECIDA));
+            vi.mocked(confirmarNomes).mockResolvedValue(resposta(NADA_MUDOU));
+        });
+
+        it("os nomes só são conferidos com a regra que fica", async () => {
+            const servem = adiada();
+            vi.mocked(fetchRegrasQueServem).mockReturnValue(servem.promessa);
+            await abrir("?a=2&b=5");
+            await waitFor(() => expect(fetchRegrasQueServem).toHaveBeenCalled());
+            expect(conferirNomes).not.toHaveBeenCalled();
+            await act(async () => servem.responder(resposta({ ...NENHUMA_SERVE, conciliacao: [11] })));
+            await painelDosNomes(UMA);
+            expect(nomesPedidosPara()).toEqual([11]);
+        });
+
+        it("a regra que segue as bases e está desmarcada não segura os nomes das outras", async () => {
+            servidor.conciliacao = [regra(10, "Razão x Livro")];
+            servidor.cancelamento = [regra(30, "Notas canceladas", 1), regra(31, "Outra", 1)];
+            vi.mocked(fetchRegrasQueServem).mockReturnValue(adiada().promessa);
+            await abrir("?a=2&b=5");
+            await painelDosNomes(UMA);
+        });
+
+        it("depois de escolher uma coluna no painel, a resposta que chega não troca a regra", async () => {
+            servePara[4] = servePara[5] = [11];
+            const { usuario } = await abrir("?a=2&b=5");
+            const painel = await painelDosNomes(UMA);
+            const nova = adiada();
+            vi.mocked(fetchRegrasQueServem).mockReturnValue(nova.promessa);
+            await usuario.click(opcao(fiscal(), /^10\/2025/));
+            await escolherColuna(usuario, painel, "Periodo", "Observação");
+            await act(async () => nova.responder(resposta({ ...NENHUMA_SERVE, conciliacao: [12] })));
+            await waitFor(() => expect(usarELembrar(painel)).toHaveAttribute("aria-disabled", "false"));
+            expect(regraAtual()).toBe("Razão x Saídas");
+            expect(campoDe(painel, "Periodo")).toHaveTextContent("Observação");
+        });
+
+        it("a resposta que chega enquanto se gravam os nomes só vale depois, e não para a regra deles", async () => {
+            servidor.estorno = [regra(20, "Por documento", 1), regra(21, "Por valor", 1)];
+            const gravacao = adiada();
+            vi.mocked(confirmarNomes).mockReturnValueOnce(gravacao.promessa);
+            const { usuario, cache } = await abrir("?a=2&b=5");
+            const painel = await painelDosNomes(UMA);
+            await usuario.click(usarELembrar(painel));
+            vi.mocked(fetchRegrasQueServem).mockResolvedValue(resposta({ conciliacao: [12], estorno: [21], cancelamento: [] }));
+            await recarregar(cache, "regrasQueServem");
+            expect(fetchRegrasQueServem).toHaveBeenCalledTimes(2);
+            expect(escolhaDe("Regra de estorno")).toHaveTextContent("Por documento");
+            expect(rodape()).toBe("Gravando os nomes…");
+
+            await act(async () => gravacao.responder(resposta(NADA_MUDOU)));
+            await waitFor(() => expect(escolhaDe("Regra de estorno")).toHaveTextContent("Por valor"));
+            expect(regraAtual()).toBe("Razão x Saídas");
+        });
+
+        it("gravados os nomes, pergunta de novo que regras servem, e a resposta pedida antes não vale", async () => {
+            servidor.estorno = [regra(20, "Por documento", 1), regra(21, "Por valor", 1)];
+            const antiga = adiada();
+            const { usuario, cache } = await abrir("?a=2&b=5");
+            const painel = await painelDosNomes(UMA);
+            vi.mocked(fetchRegrasQueServem).mockReturnValueOnce(antiga.promessa);
+            void cache.invalidateQueries({ queryKey: ["regrasQueServem"] });
+            await waitFor(() => expect(fetchRegrasQueServem).toHaveBeenCalledTimes(2));
+            vi.mocked(fetchRegrasQueServem).mockResolvedValue(resposta({ ...NENHUMA_SERVE, estorno: [21] }));
+            await usuario.click(usarELembrar(painel));
+            await waitFor(() => expect(escolhaDe("Regra de estorno")).toHaveTextContent("Por valor"));
+            await act(async () => antiga.responder(resposta(NENHUMA_SERVE)));
+            expect(escolhaDe("Regra de estorno")).toHaveTextContent("Por valor");
         });
     });
 });

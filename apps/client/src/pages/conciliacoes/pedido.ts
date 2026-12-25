@@ -45,11 +45,14 @@ const COMPARADOS = [
     "mapeamentos",
 ];
 
+/** O que há numa regra que muda o que ela acha e o que ela faz. */
+export function conteudoDaRegra(r: unknown): unknown {
+    const regra = (r ?? {}) as Record<string, unknown> & { keys?: { key_identifier: string }[] };
+    return [...COMPARADOS.map((campo) => regra[campo]), regra.keys?.map((k) => k.key_identifier)];
+}
+
 /** Com isto diferente, o mesmo pedido é outro: repetir o de antes traria a conciliação feita com os dados antigos. */
 export const oQueMudaOResultado = ({ regras, bases }: NonNullable<PedidoDeConciliacao["mostrado"]>): unknown => [
-    Object.values(regras).map((r) => {
-        const regra = (r ?? {}) as Record<string, unknown> & { keys?: { key_identifier: string }[] };
-        return [...COMPARADOS.map((campo) => regra[campo]), regra.keys?.map((k) => k.key_identifier)];
-    }),
+    Object.values(regras).map(conteudoDaRegra),
     bases.map((b) => [b.id, b.periodo, b.leituras]),
 ];
