@@ -4,6 +4,7 @@ o app de novo, uma com os números novos e a outra com os de antes."""
 from __future__ import annotations
 
 import shutil
+import sys
 import threading
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -187,6 +188,8 @@ def test_quem_le_a_cada_passo_da_atribuicao(tmp_path, monkeypatch, em_uso: bool)
     assert vistos == sorted(vistos, reverse=True), "voltou ao de antes"
 
 
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="o Windows não deixa copiar o banco que o DuckDB mantém aberto")
 @NA_PROPRIA_TABELA_E_NA_COPIA
 def test_o_app_fechado_em_qualquer_passo_da_atribuicao(  # type: ignore[no-untyped-def]
         tmp_path, monkeypatch, em_uso: bool) -> None:
