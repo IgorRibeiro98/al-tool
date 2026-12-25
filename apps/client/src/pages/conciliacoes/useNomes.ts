@@ -1,4 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { naoCriou } from "@/lib/envio";
 import { retry } from "@/hooks/useNotas";
 import type { PedidoDeConciliacao } from "@/services/conciliacaoService";
 import { confirmarNomes, conferirNomes, type ConferenciaDeNomes, type NomeConfirmado } from "@/services/nomesService";
@@ -24,27 +26,33 @@ export function useNomes(pedido: PedidoDeConciliacao | null) {
         retry,
     });
 
+    /** Depois de gravar sem saber no que deu, a resposta na tela só vale quando outra chegar. */
+    const [revendo, setRevendo] = useState(false);
+
+    /** Enquanto roda, o pedido não pode mudar: quem chama segura as bases e as regras. */
     const confirmar = async (confirmadas: NomeConfirmado[]) => {
         if (!pedido) return;
         try {
             const resposta = await confirmarNomes({ ...pedido, confirmadas });
-            // Uma conferência pedida antes de gravar, também a de outras bases, não pode chegar por cima desta.
+            // Uma conferência pedida antes de gravar, não pode chegar por cima desta.
             await cache.cancelQueries({ queryKey: [CHAVE] });
             cache.setQueryData<ConferenciaDeNomes>(chave, resposta.data);
             // As de outras bases e regras podem ter as mesmas colunas.
-            const outras = { queryKey: [CHAVE], predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[1] !== texto };
-            cache.removeQueries({ ...outras, type: "inactive" });
-            void cache.invalidateQueries(outras);
+            cache.removeQueries({ queryKey: [CHAVE], type: "inactive" });
         } catch (erro) {
             await recarregarSeAtrasada(cache, erro);
+            if (!naoCriou(erro)) {
+                setRevendo(true);
+                void cache.invalidateQueries({ queryKey: [CHAVE] }).finally(() => setRevendo(false));
+            }
             throw erro;
         }
     };
 
     return {
         nomes: pedido ? data : undefined,
-        /** `nomes` ainda são os do pedido anterior. */
-        deAntes: isPlaceholderData,
+        /** `nomes` são os do pedido anterior, ou os de antes de uma gravação que não se sabe se valeu. */
+        deAntes: isPlaceholderData || revendo,
         confirmar,
     };
 }

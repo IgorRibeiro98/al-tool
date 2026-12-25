@@ -42,15 +42,23 @@ export function tituloDosConferidos(g: GrupoDeNomes): string {
     return `${quantas === 1 ? "1 coluna" : `${quantas} colunas`} com outro nome${onde ? ` ${onde}` : ""}, já ${quantas === 1 ? "conferida" : "conferidas"}`;
 }
 
-/** O que se tentou gravar, e por que não deu. */
-export type NomesRecusados = { confirmadas: NomeConfirmado[]; erro: unknown };
+/** O que se tentou gravar, e por que não deu. `daLinha`: a coluna em que se clicou em Trocar, se não foi no painel. */
+export type NomesRecusados = { confirmadas: NomeConfirmado[]; daLinha?: string; erro: unknown };
 
-/** A recusa, se foi destas colunas, em alguma base do grupo. */
-export const recusaDe = (g: GrupoDeNomes, colunas: ColunaComOutroNome[], recusados: NomesRecusados | null) =>
-    recusados?.confirmadas.some((r) => g.bases.some((b) => b.id === r.baseId)) &&
-    recusados.confirmadas.every((r) => colunas.some((c) => c.coluna === r.coluna))
-        ? recusados
-        : null;
+const eDoGrupo = (g: GrupoDeNomes, { confirmadas }: NomesRecusados) => confirmadas.some((r) => g.bases.some((b) => b.id === r.baseId));
+
+/** O painel mostra a recusa se pergunta por todas as colunas dela. */
+export const noPainel = (g: GrupoDeNomes, r: NomesRecusados) =>
+    eDoGrupo(g, r) && r.confirmadas.every((c) => porConferir(g).some((x) => x.coluna === c.coluna));
+
+/** A coluna já conferida em que a recusa aparece. */
+export const naLinha = (g: GrupoDeNomes, r: NomesRecusados) => (eDoGrupo(g, r) ? jaConferidas(g).find((c) => c.coluna === r.daLinha) : undefined);
+
+/** Todas já valem, como se pediu. */
+export const jaValem = (bases: NomesDaBase[], confirmadas: NomeConfirmado[]) =>
+    confirmadas.every((c) =>
+        bases.some((b) => b.baseId === c.baseId && b.colunas.some((x) => x.coluna === c.coluna && x.situacao === "lembrada" && x.usar === c.usar)),
+    );
 
 /** O que a pessoa escolheu nos painéis, antes de gravar: a coluna da base, por `ondeFica`. */
 export type NomesEscolhidos = Record<string, string>;

@@ -9,6 +9,7 @@ import { enderecoDaRegra } from "../regras/tipos";
 import { DE_NOVA_CONCILIACAO } from "../regras/volta";
 import { ativas, nomeDaRegra, type Escolha, type Regras } from "./escolhaInicial";
 import { EscolhaDeRegra } from "./EscolhaDeRegra";
+import { useGravandoNomes } from "./gravandoNomes";
 import { Problema } from "./Problema";
 import { PASSOS, type Problemas } from "./textosDaNova";
 
@@ -22,6 +23,7 @@ type RegrasDaNovaProps = {
 /** O que fazer com as bases e com qual regra. */
 export function RegrasDaNova({ regras, escolha, aoMudar, problemas }: RegrasDaNovaProps) {
     const id = useId();
+    const travada = useGravandoNomes();
     const marcar = (etapa: EtapaConciliacao, sim: boolean) =>
         aoMudar({ etapas: ETAPAS.map((x) => x.id).filter((e) => (e === etapa ? sim : escolha.etapas.includes(e))) });
     return (
@@ -40,6 +42,7 @@ export function RegrasDaNova({ regras, escolha, aoMudar, problemas }: RegrasDaNo
                             marcada={marcada}
                             aoMudar={(sim) => marcar(etapa, sim)}
                             desabilitada={opcoes.length === 0}
+                            travada={travada}
                             explicadaPor={opcoes.length === 0 ? `${doPasso}-motivo` : undefined}
                         />
                         <div className="pl-9 pr-2.5 pt-0.5">

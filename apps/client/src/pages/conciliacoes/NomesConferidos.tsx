@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useRef, useState, type ComponentProps } from "react";
 import { CampoDeEscolha } from "@/components/razonete/CampoDeEscolha";
 import { ELO } from "@/components/razonete/estilo";
 import { cn } from "@/lib/utils";
 import type { ColunaComOutroNome, NomeConfirmado } from "@/services/nomesService";
 import { opcoesPara, useColunasDaPlanilha } from "./colunasDaPlanilha";
-import { jaConferidas, recusaDe, tituloDosConferidos, type GrupoDeNomes, type NomesRecusados } from "./nomes";
+import { useGravandoNomes } from "./gravandoNomes";
+import { jaConferidas, naLinha, tituloDosConferidos, type GrupoDeNomes, type NomesRecusados } from "./nomes";
 import { RecusaDosNomes } from "./RecusaDosNomes";
 import { useFocoNaBase } from "./useFocoNaBase";
 
@@ -12,21 +13,39 @@ type NomesConferidosProps = {
     /** `id` da frase. */
     id: string;
     grupo: GrupoDeNomes;
-    aoTrocar: (confirmadas: NomeConfirmado[]) => Promise<void>;
+    /** `daLinha`: a coluna em que se clicou, onde aparece a recusa. */
+    aoTrocar: (confirmadas: NomeConfirmado[], daLinha: string) => Promise<void>;
     /** As respostas ainda são as de antes de a pessoa mudar uma base ou uma regra. */
     esperando: boolean;
-    /** Há nomes sendo gravados, destas bases ou de outras. */
-    gravando: boolean;
     recusados: NomesRecusados | null;
 };
 
-const BOTAO = cn(ELO, "inline-flex min-h-7 shrink-0 items-center aria-disabled:cursor-default aria-disabled:opacity-50");
+/** Travado, não perde o foco. Todos travam enquanto se gravam nomes. */
+const Botao = forwardRef<HTMLButtonElement, ComponentProps<"button"> & { travado?: boolean }>(({ travado, onClick, ...resto }, ref) => {
+    const parado = useGravandoNomes() || travado;
+    return (
+        <button
+            ref={ref}
+            type="button"
+            {...resto}
+            aria-disabled={parado || undefined}
+            onClick={parado ? undefined : onClick}
+            className={cn(ELO, "inline-flex min-h-7 shrink-0 items-center aria-disabled:cursor-default aria-disabled:opacity-50")}
+        />
+    );
+});
+Botao.displayName = "Botao";
 
 /** O que alguém já confirmou nesta base, numa linha que se abre para corrigir. */
 export function NomesConferidos({ id, grupo, ...daLinha }: NomesConferidosProps) {
     const [aberta, setAberta] = useState(false);
     const colunas = jaConferidas(grupo);
     const tem = colunas.length > 0;
+    // A recusa não pode ficar escondida.
+    const recusada = daLinha.recusados && naLinha(grupo, daLinha.recusados) ? daLinha.recusados : null;
+    useEffect(() => {
+        if (recusada) setAberta(true);
+    }, [recusada]);
     return (
         <div className={cn(tem && "px-2.5 pb-3 pt-1.5")}>
             <div className="flex flex-wrap items-baseline gap-x-3">
@@ -35,17 +54,15 @@ export function NomesConferidos({ id, grupo, ...daLinha }: NomesConferidosProps)
                     {tem && tituloDosConferidos(grupo)}
                 </p>
                 {tem && (
-                    <button
-                        type="button"
+                    <Botao
                         data-ver=""
                         aria-expanded={aberta}
                         aria-controls={aberta ? `${id}-lista` : undefined}
                         aria-describedby={id}
                         onClick={() => setAberta(!aberta)}
-                        className={BOTAO}
                     >
                         Ver
-                    </button>
+                    </Botao>
                 )}
             </div>
             {tem && aberta && (
@@ -59,7 +76,7 @@ export function NomesConferidos({ id, grupo, ...daLinha }: NomesConferidosProps)
     );
 }
 
-function NomeConferido({ id, coluna, grupo, aoTrocar, esperando, gravando, recusados }: NomesConferidosProps & { coluna: ColunaComOutroNome }) {
+function NomeConferido({ id, coluna, grupo, aoTrocar, esperando, recusados }: NomesConferidosProps & { coluna: ColunaComOutroNome }) {
     const linha = useRef<HTMLLIElement>(null);
     const botao = useRef<HTMLButtonElement>(null);
     const [trocando, setTrocando] = useState(false);
@@ -71,40 +88,50 @@ function NomeConferido({ id, coluna, grupo, aoTrocar, esperando, gravando, recus
     }, [trocando]);
     // A coluna trocada pode mudar de lugar, ou voltar a ser uma pergunta.
     const devolverFoco = useFocoNaBase(linha);
-    const parado = esperando || gravando;
-    const recusa = recusaDe(grupo, [coluna], recusados);
+    const parado = useGravandoNomes() || esperando;
+    const recusa = recusados && naLinha(grupo, recusados) === coluna ? recusados : null;
 
-    const trocar = (usar: string) => {
+    /** `novas`: {coluna da regra: a da base}. */
+    const trocar = (novas: Record<string, string>) => {
         if (parado) return;
         setTrocando(false);
+        botao.current?.focus();
         devolverFoco();
-        void aoTrocar(grupo.bases.map((b) => ({ baseId: b.id, coluna: coluna.coluna, usar })));
+        const confirmadas = grupo.bases.flatMap((b) => Object.entries(novas).map(([qual, usar]) => ({ baseId: b.id, coluna: qual, usar })));
+        void aoTrocar(confirmadas, coluna.coluna);
     };
+    // Duas trocadas entre si não se corrigem uma de cada vez: a coluna certa ainda é da outra.
+    const recusadas = recusa && (recusa.erro as { response?: { status?: number } }).response?.status === 400 ? recusa.confirmadas : [];
+    const pedida = recusadas.every((r) => r.coluna === coluna.coluna) ? recusadas[0]?.usar : undefined;
+    const dona = pedida && jaConferidas(grupo).find((c) => c !== coluna && c.usar === pedida);
 
     return (
         <li ref={linha}>
             {trocando ? (
-                <CampoDaTroca coluna={coluna} grupo={grupo} desabilitado={parado} aoEscolher={trocar} aoDesistir={() => setTrocando(false)} />
+                <CampoDaTroca coluna={coluna} grupo={grupo} desabilitado={parado} aoEscolher={(usar) => trocar({ [coluna.coluna]: usar })} aoDesistir={() => setTrocando(false)} />
             ) : (
                 <div className="flex items-baseline justify-between gap-x-3">
                     {/* Com o foco no Trocar, o leitor só fica sabendo que a coluna mudou se a frase for anunciada. */}
                     <span id={id} aria-live="polite" className="min-w-0 leading-5 [overflow-wrap:anywhere]">
                         {coluna.tituloUsar ?? coluna.usar} no lugar de {coluna.titulo}
                     </span>
-                    <button
+                    <Botao
                         ref={botao}
-                        type="button"
                         aria-label={`Trocar a coluna de ${coluna.titulo}`}
                         aria-describedby={id}
-                        aria-disabled={parado}
-                        onClick={() => !parado && setTrocando(true)}
-                        className={BOTAO}
+                        travado={esperando}
+                        onClick={() => setTrocando(true)}
                     >
                         Trocar
-                    </button>
+                    </Botao>
                 </div>
             )}
             {recusa && <RecusaDosNomes erro={recusa.erro} className="mt-1" />}
+            {dona && (
+                <Botao travado={esperando} onClick={() => trocar({ [coluna.coluna]: pedida, [dona.coluna]: coluna.usar! })}>
+                    Trocar uma pela outra
+                </Botao>
+            )}
         </li>
     );
 }
@@ -121,6 +148,7 @@ type CampoDaTrocaProps = {
 function CampoDaTroca({ coluna, grupo, desabilitado, aoEscolher, aoDesistir }: CampoDaTrocaProps) {
     const { planilha, falha } = useColunasDaPlanilha(grupo.bases.map((b) => b.id));
     const campo = useRef<HTMLButtonElement>(null);
+    const gravando = useGravandoNomes();
     const falhou = !!falha;
     // Ao abrir, sai o Trocar que tinha o foco; ao tentar de novo, o botão da falha.
     useEffect(() => {
@@ -131,7 +159,7 @@ function CampoDaTroca({ coluna, grupo, desabilitado, aoEscolher, aoDesistir }: C
             className="pb-1"
             onKeyDown={(e) => {
                 // O primeiro Esc é da lista, se ela está aberta.
-                if (e.key !== "Escape" || e.defaultPrevented) return;
+                if (e.key !== "Escape" || e.defaultPrevented || gravando) return;
                 e.preventDefault();
                 aoDesistir();
             }}
@@ -147,9 +175,7 @@ function CampoDaTroca({ coluna, grupo, desabilitado, aoEscolher, aoDesistir }: C
                 falha={falha}
                 recado={coluna.dinheiro && "dinheiro"}
             />
-            <button type="button" onClick={aoDesistir} className={BOTAO}>
-                Cancelar
-            </button>
+            <Botao onClick={aoDesistir}>Cancelar</Botao>
         </div>
     );
 }

@@ -26,9 +26,12 @@ export function conferirNomes(pedido: PedidoDeConciliacao): Promise<{ data: Conf
     return api.post("/conciliacoes/nomes/conferir", pedido);
 }
 
+/** Enquanto grava, a tela fica travada: sem resposta, ela não pode esperar para sempre. */
+const PRAZO_MS = 30_000;
+
 /** Grava todas ou nenhuma, e devolve a nova conferência. */
 export function confirmarNomes(pedido: PedidoDeConciliacao & { confirmadas: NomeConfirmado[] }): Promise<{ data: ConferenciaDeNomes }> {
-    return api.post("/conciliacoes/nomes", pedido);
+    return api.post("/conciliacoes/nomes", pedido, { timeout: PRAZO_MS });
 }
 
 export function esquecerNome(id: number): Promise<unknown> {

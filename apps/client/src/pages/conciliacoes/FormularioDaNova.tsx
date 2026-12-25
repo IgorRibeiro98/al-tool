@@ -13,10 +13,11 @@ import { basesDoLado, podeUsar } from "./basesDaNova";
 import { ativas, escolhaInicial, sugestaoDeNome, usaLado, vigente, type Escolha, type Partida } from "./escolhaInicial";
 import { ficouDeFora } from "./ficouDeFora";
 import { aindaFaltam, comAsRegras, type Falta } from "./faltas";
+import { GravandoNomesProvider } from "./gravandoNomes";
 import { paraGuardar, type Guardada } from "./guardada";
 import { LadoDaNova } from "./LadoDaNova";
 import { NomeDaNova } from "./NomeDaNova";
-import { agrupar, ondeFica, porConferir, type GrupoDeNomes, type NomesEscolhidos, type NomesRecusados } from "./nomes";
+import { agrupar, jaValem, naLinha, noPainel, ondeFica, porConferir, type GrupoDeNomes, type NomesEscolhidos, type NomesRecusados } from "./nomes";
 import { montarPedido, oQueMudaOResultado } from "./pedido";
 import { RegrasDaNova } from "./RegrasDaNova";
 import { RodapeDaNova, type Recusa } from "./RodapeDaNova";
@@ -41,7 +42,15 @@ type FormularioDaNovaProps = Omit<Partida, "url" | "guardada"> & {
     semDe: boolean;
 };
 
-export function FormularioDaNova({ bases, regras, ultima, de, semDe }: FormularioDaNovaProps) {
+const motivoDe = (erro: unknown) =>
+    mensagemDoErro(erro) ??
+    ((erro as { response?: unknown }).response ? "O app encontrou um erro que não soube explicar." : "O app não respondeu.");
+
+export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDaNovaProps) {
+    /** Enquanto se gravam nomes, a tela fica com as bases e as regras de quando começou: a resposta é sobre elas. */
+    const [congeladas, setCongeladas] = useState<Pick<FormularioDaNovaProps, "bases" | "regras"> | null>(null);
+    const gravandoNomes = !!congeladas;
+    const { bases, regras } = congeladas ?? daLista;
     const [url] = useSearchParams();
     const { state } = useLocation() as { state: { nova?: Guardada } | null };
     const navegar = useNavigate();
@@ -62,11 +71,7 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
     const [nomesEscolhidos, setNomesEscolhidos] = useState<NomesEscolhidos>(state?.nova?.nomes ?? {});
     /** As bases que tinham nomes por conferir quando a pessoa clicou em Conciliar. */
     const [cobradas, setCobradas] = useState<number[]>([]);
-    // Aqui, e não no painel: marcar outra base no meio da gravação pode trocar um painel por outro.
-    const [gravandoNomes, setGravandoNomes] = useState(false);
     const [nomesRecusados, setNomesRecusados] = useState<NomesRecusados | null>(null);
-    /** Os que já foram gravados, por `ondeFica`, e cuja escolha ainda está à vista. */
-    const [nomesGravados, setNomesGravados] = useState<string[]>([]);
     const [tentou, setTentou] = useState(false);
 
     const escolha = vigente(escolhida, regras);
@@ -80,13 +85,6 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
     const visiveis = tentou ? problemas : {};
     const pedido = montarPedido(escolha, marcadas, regras, escrito?.trim() || sugerido);
     const { nomes, deAntes, confirmar } = useNomes(Object.keys(problemas).length > 0 ? null : pedido);
-    // Até a resposta para as bases de agora chegar, a pergunta antiga continua na tela, com o que foi respondido. Se
-    // depois disso ela voltar, é porque a resposta não serviu.
-    useEffect(() => {
-        if (deAntes || nomesGravados.length === 0) return;
-        setNomesEscolhidos((antes) => Object.fromEntries(Object.entries(antes).filter(([onde]) => !nomesGravados.includes(onde))));
-        setNomesGravados([]);
-    }, [deAntes, nomesGravados]);
     /** Da base que está sendo lida, as colunas ainda vão mudar. */
     const comOutroNome = (lado: Lado) => {
         const daTela = nomes?.bases.filter((n) => n.lado === lado && usaLado(etapas, lado) && marcadas[lado].some((b) => b.id === n.baseId && !lendo(b)));
@@ -97,12 +95,28 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
     const impedimento = (lado: Lado) => nomes?.impedimentos.find((i) => i.lado === lado)?.mensagem;
     // Sem a resposta de agora, não impede: se um nome mudou, o app recusa e diz qual.
     const faltaConferir = !deAntes && LADOS.some((l) => comPergunta(l).length > 0 || impedimento(l));
+    /** O que não coube na pergunta de agora, ou é sobre outra versão dela, não pode sumir: vai para o rodapé. */
+    const recusaDosNomes = (): { noLugar?: NomesRecusados; noRodape?: Recusa } => {
+        if (!nomesRecusados) return {};
+        const { erro, confirmadas } = nomesRecusados;
+        const incerto = !naoCriou(erro);
+        // Não se sabia se tinham sido gravados, e a conferência seguinte mostrou que sim.
+        if (incerto && nomes && jaValem(nomes.bases, confirmadas)) return {};
+        const temLugar = LADOS.some((l) => grupos[l].some((g) => noPainel(g, nomesRecusados) || naLinha(g, nomesRecusados)));
+        if (temLugar && !telaAtrasada(erro)) return { noLugar: nomesRecusados };
+        return { noRodape: { incerto, motivo: motivoDe(erro), dosNomes: true } };
+    };
+    const { noLugar, noRodape } = recusaDosNomes();
     const linhas = (lado: Lado) => {
         const cada = marcadas[lado].map(linhasDaBase);
         return cada.includes(null) ? null : cada.reduce<number>((soma, n) => soma + n!, 0);
     };
 
+    // Como `enviando`, logo abaixo: não espera a próxima renderização.
+    const enviandoNomes = useRef(false);
+
     const mudar = (campos: Partial<Escolha>) => {
+        if (enviandoNomes.current) return;
         const nova = { ...escolhida, ...campos };
         setEscolhida(nova);
         setFaltas((antes) => aindaFaltam(antes, nova));
@@ -149,7 +163,6 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
     });
     // O estado só chega na próxima renderização, e o segundo clique de um duplo vem antes dela.
     const enviando = useRef(false);
-    const enviandoNomes = useRef(false);
     /** O identificador de cada pedido já feito nesta tela, com o que ela mostrava. */
     const envios = useRef(new Map<string, string>());
 
@@ -158,6 +171,7 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
         // Com uma troca a caminho, a conciliação poderia sair com a coluna de antes.
         if (enviando.current || enviandoNomes.current) return;
         setRecusa(null);
+        if (noRodape) setNomesRecusados(null);
         if (Object.keys(problemas).length > 0 || faltaConferir) {
             setTentou(true);
             setCobradas(LADOS.flatMap((l) => comPergunta(l).flatMap((g) => g.bases.map((b) => b.id))));
@@ -185,11 +199,7 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
                         setRecusados((n) => n + 1);
                         return;
                     }
-                    const semResposta = !(erro as { response?: unknown }).response;
-                    setRecusa({
-                        incerto: !naoCriou(erro),
-                        motivo: mensagemDoErro(erro) ?? (semResposta ? "O app não respondeu." : "O app encontrou um erro que não soube explicar."),
-                    });
+                    setRecusa({ incerto: !naoCriou(erro), motivo: motivoDe(erro) });
                 },
             },
         );
@@ -197,29 +207,28 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
 
     const escolherNome = (grupo: GrupoDeNomes, coluna: string, usar: string) => {
         setNomesEscolhidos((antes) => ({ ...antes, ...Object.fromEntries(grupo.bases.map((b) => [ondeFica(b.id, coluna), usar])) }));
-        setNomesGravados((antes) => antes.filter((onde) => !grupo.bases.some((b) => onde === ondeFica(b.id, coluna))));
         setNomesRecusados(null);
         setRecusa(null);
     };
 
-    const confirmarNomes = async (confirmadas: NomeConfirmado[]) => {
+    const confirmarNomes = async (confirmadas: NomeConfirmado[], daLinha?: string) => {
         if (enviandoNomes.current) return;
         enviandoNomes.current = true;
-        setGravandoNomes(true);
+        setCongeladas({ bases, regras });
         setNomesRecusados(null);
         setRecusa(null);
         try {
             await confirmar(confirmadas);
         } catch (erro) {
-            // No rodapé: com a regra ou a base de agora, o painel pode nem existir mais.
-            if (telaAtrasada(erro)) setRecusa({ incerto: false, motivo: mensagemDoErro(erro) ?? "", dosNomes: true });
-            else setNomesRecusados({ confirmadas, erro });
+            setNomesRecusados({ confirmadas, daLinha, erro });
             return;
         } finally {
             enviandoNomes.current = false;
-            setGravandoNomes(false);
+            setCongeladas(null);
         }
-        setNomesGravados(confirmadas.map((c) => ondeFica(c.baseId, c.coluna)));
+        // Se um dia a pergunta voltar, é porque a resposta não serviu.
+        const gravados = confirmadas.map((c) => ondeFica(c.baseId, c.coluna));
+        setNomesEscolhidos((antes) => Object.fromEntries(Object.entries(antes).filter(([onde]) => !gravados.includes(onde))));
         setCobradas((antes) => antes.filter((i) => !confirmadas.some((c) => c.baseId === i)));
         setFaltas([]);
     };
@@ -240,8 +249,7 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
                 escolhidos: nomesEscolhidos,
                 cobradas,
                 esperando: deAntes,
-                gravando: gravandoNomes,
-                recusados: nomesRecusados,
+                recusados: noLugar ?? null,
                 aoEscolher: escolherNome,
                 aoConfirmar: confirmarNomes,
                 regras: etapas.flatMap((tipo) => (escolha[tipo] ? [{ tipo, id: escolha[tipo] }] : [])),
@@ -260,22 +268,25 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
                 centro={<h2 id={`${id}-regras`} className="titulo text-[17px] text-foreground">Regras</h2>}
                 direita={<h2 id={`${id}-b`} className="titulo text-right">{DO_LADO.b.titulo}</h2>}
             />
-            <div className="mx-5 grid min-h-0 flex-1" style={{ gridTemplateColumns: COLUNAS, gridTemplateRows: "minmax(0,1fr)" }}>
-                {lado("a")}
-                <div
-                    role="group"
-                    aria-labelledby={`${id}-regras`}
-                    className="relative min-h-0 min-w-0 space-y-3 overflow-y-auto border-x-2 border-foreground bg-card px-4 py-3 text-sm"
-                >
-                    <NomeDaNova escrito={escrito} sugerido={sugerido} aoEscrever={setEscrito} />
-                    <RegrasDaNova regras={regras} escolha={escolha} aoMudar={mudar} problemas={visiveis} />
+            <GravandoNomesProvider value={gravandoNomes}>
+                <div className="mx-5 grid min-h-0 flex-1" style={{ gridTemplateColumns: COLUNAS, gridTemplateRows: "minmax(0,1fr)" }}>
+                    {lado("a")}
+                    <div
+                        role="group"
+                        aria-labelledby={`${id}-regras`}
+                        className="relative min-h-0 min-w-0 space-y-3 overflow-y-auto border-x-2 border-foreground bg-card px-4 py-3 text-sm"
+                    >
+                        <NomeDaNova escrito={escrito} sugerido={sugerido} aoEscrever={setEscrito} />
+                        <RegrasDaNova regras={regras} escolha={escolha} aoMudar={mudar} problemas={visiveis} />
+                    </div>
+                    {lado("b")}
                 </div>
-                {lado("b")}
-            </div>
+            </GravandoNomesProvider>
             <RodapeDaNova
                 frase={oQueVaiAcontecer(etapas, { a: linhas("a"), b: linhas("b") }, problemas)}
-                recusa={recusa}
-                enviando={envio.isPending || envio.isSuccess || gravandoNomes}
+                recusa={recusa ?? noRodape ?? null}
+                enviando={envio.isPending || envio.isSuccess}
+                gravandoNomes={gravandoNomes}
             />
         </form>
     );

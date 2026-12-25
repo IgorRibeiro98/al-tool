@@ -5,7 +5,8 @@ import type { NomeConfirmado } from "@/services/nomesService";
 import { CaminhosDasRegras } from "./CaminhosDasRegras";
 import { opcoesPara, useColunasDaPlanilha } from "./colunasDaPlanilha";
 import type { RegraQuePede } from "./faltas";
-import { escolhidaPara, porConferir, recusaDe, tituloDoPainel, type GrupoDeNomes, type NomesEscolhidos, type NomesRecusados } from "./nomes";
+import { useGravandoNomes } from "./gravandoNomes";
+import { escolhidaPara, noPainel, porConferir, tituloDoPainel, type GrupoDeNomes, type NomesEscolhidos, type NomesRecusados } from "./nomes";
 import { Problema } from "./Problema";
 import { RecusaDosNomes } from "./RecusaDosNomes";
 import { useFocoNaBase } from "./useFocoNaBase";
@@ -21,15 +22,13 @@ type PainelDosNomesProps = {
     cobradas: number[];
     /** As perguntas ainda são as de antes de a pessoa mudar uma base ou uma regra. */
     esperando: boolean;
-    /** Há nomes sendo gravados, destas bases ou de outras. */
-    gravando: boolean;
     recusados: NomesRecusados | null;
     /** A escolhida em cada etapa. */
     regras: RegraQuePede[];
 };
 
 /** O que mudou de nome numa base, para a pessoa conferir uma vez. Nada é usado sem ela confirmar. */
-export function PainelDosNomes({ id, grupo, escolhidos, aoEscolher, aoConfirmar, cobradas, esperando, gravando, recusados, regras }: PainelDosNomesProps) {
+export function PainelDosNomes({ id, grupo, escolhidos, aoEscolher, aoConfirmar, cobradas, esperando, recusados, regras }: PainelDosNomesProps) {
     const painel = useRef<HTMLDivElement>(null);
     const { planilha, falha } = useColunasDaPlanilha(grupo.bases.map((b) => b.id));
 
@@ -45,7 +44,8 @@ export function PainelDosNomes({ id, grupo, escolhidos, aoEscolher, aoConfirmar,
     // O que se disse sobre outras bases, colunas ou regras não vale para estas.
     const assunto = JSON.stringify([grupo.bases.map((b) => b.id), colunas.map((c) => c.coluna), pedem]);
     const [tentou, setTentou] = useState<string | null>(null);
-    const recusa = recusaDe(grupo, colunas, recusados);
+    const gravando = useGravandoNomes();
+    const recusa = recusados && noPainel(grupo, recusados) ? recusados : null;
     const cobrado = grupo.bases.some((b) => cobradas.includes(b.id));
     const vazia = linhas.find((l) => !l.valor);
 

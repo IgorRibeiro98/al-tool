@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { achada, detalheDaBase, impedimento } from "./basesDaNova";
 import { ColunasQueFaltam } from "./ColunasQueFaltam";
 import type { Falta } from "./faltas";
+import { useGravandoNomes } from "./gravandoNomes";
 import { porConferir, type GrupoDeNomes } from "./nomes";
 import { NomesConferidos } from "./NomesConferidos";
 import { PainelDosNomes } from "./PainelDosNomes";
@@ -42,6 +43,7 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
     const id = useId();
     const [busca, setBusca] = useState("");
     const importar = useImportar();
+    const travada = useGravandoNomes();
     const lista = useRef<HTMLUListElement>(null);
     const { base: qual } = DO_LADO[lado];
 
@@ -127,6 +129,7 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                                             marcada={marcada}
                                             aoMudar={(sim) => aoMarcar(b.id, sim)}
                                             desabilitada={!!semUso || !!motivo}
+                                            travada={travada}
                                             explicadaPor={explicadaPor.filter(Boolean).join(" ")}
                                         />
                                         {motivo && (
@@ -145,7 +148,6 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                                                 grupo={grupo}
                                                 aoTrocar={nomes.aoConfirmar}
                                                 esperando={nomes.esperando}
-                                                gravando={nomes.gravando}
                                                 recusados={nomes.recusados}
                                             />
                                         )}
