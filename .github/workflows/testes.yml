@@ -11,7 +11,12 @@ permissions:
 
 jobs:
   backend:
-    runs-on: ubuntu-latest
+    # O app sai para os dois: o que só falha no Windows tem de aparecer antes da release.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: backend
