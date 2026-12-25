@@ -297,11 +297,12 @@ A rodada lê a regra de conciliação uma vez, ao começar: o que for salvo depo
   estorno e cancelamento. Se falta alguma coluna, não roda e diz qual e em que base.
 - **O que a tela mostrou:** Nova conciliação manda as regras e as bases como as mostrou (`mostrado`). Se desde
   então, em outra janela, uma regra foi excluída, desativada ou mudou no que altera o resultado, ou se uma
-  base foi excluída, lida de novo ou mudou de período, nada é criado (409, `TELA_ATRASADA`), e a tela diz o
-  que mudou (`services/tela_atrasada.py`). Trocar só o nome não impede. Quem não manda `mostrado` usa o que
-  houver. O que muda depois de criada, com ela na fila, vale quando ela rodar.
+  base foi excluída, foi ou está sendo lida de novo ou mudou de período, nada é criado (409,
+  `TELA_ATRASADA`), e a tela diz o que mudou (`services/tela_atrasada.py`). Trocar só o nome não impede.
+  Quem não manda `mostrado` usa o que houver. O que muda depois de criada, com ela na fila, vale quando
+  ela rodar.
 - **Pedido repetido:** o pedido de criação pode levar um `identificador`: repetido, devolve a conciliação que
-  já existe.
+  já existe. A tela repete o mesmo ao tentar de novo, enquanto o que muda o resultado é o que ela mostrava.
 - **Regra excluída:** se a configuração de estorno, cancelamento ou mapeamento escolhida não existe
   mais, o job falha, em vez de rodar sem ela.
 - **Mapeamento:** vale para qualquer base que tenha as colunas. Par sem coluna gera o aviso
@@ -475,8 +476,8 @@ Para cada chave configurada, uma coluna `CHAVE_n` é criada contendo a chave nor
 | `FAILED` | Falhou (erro em `erro`) |
 
 Ao criar, a tela manda as colunas de cada chave como as mostrou. Se a chave mudou ou foi excluída desde
-então, ou se a tabela de uma base já lida não tem mais uma coluna escolhida, nada é criado (409, com
-`codigo`). Vale a tabela, e não a lista de colunas: a `ABS` de uma coluna de valor anterior sai da lista,
+então, se uma das bases está sendo lida de novo, ou se a tabela de uma base já lida não tem mais uma
+coluna escolhida, nada é criado (409, com `codigo`). Vale a tabela, e não a lista de colunas: a `ABS` de uma coluna de valor anterior sai da lista,
 continua na tabela e serve de chave. A rodada usa as colunas com que foi criada: mudar a chave em Regras
 vale a partir da próxima. Quem cria sem mandar as colunas usa as que a chave tiver na hora de rodar.
 

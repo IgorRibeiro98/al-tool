@@ -161,7 +161,7 @@ export function FormularioDaCopia({ bases, pares }: { bases: Base[]; pares: Chav
         aoFalhar: (erro) => {
             const mudou = recusaDaCopia(erro);
             if (mudou?.codigo === "CHAVES_MUDARAM") return setRecusa({ motivo: "", chaves: mudou.chaves });
-            if (mudou) {
+            if (mudou?.codigo === "COLUNAS_SUMIRAM") {
                 const lado = LADOS.find((l) => escolha.bases[l] === mudou.base) ?? origem;
                 const titulos = mudou.colunas.map((c) => escolhidas.find((e) => e.nome === c)?.titulo ?? titulo(lado, c) ?? c);
                 return setRecusa({ motivo: naoTemMais(titulos, lado) });

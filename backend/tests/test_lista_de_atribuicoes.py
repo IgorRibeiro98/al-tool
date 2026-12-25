@@ -763,6 +763,27 @@ def test_coluna_que_a_base_relida_nao_tem_mais_nao_cria(c: Copias) -> None:
     assert _quantas(c) == 0
 
 
+@pytest.mark.parametrize("status", ["PENDING", "RUNNING"])
+@pytest.mark.parametrize("lado", ["fiscal", "contabil"])
+def test_base_que_passou_a_ser_lida_de_novo_nao_cria_ate_terminar(
+    c: Copias, lado: str, status: str
+) -> None:
+    base = getattr(c, lado)
+    c.bases.enqueue_ingest(base, reler=True)
+    with c.store.tx() as con:
+        con.execute("UPDATE ingest_jobs SET status=? WHERE status='PENDING'", (status,))
+    with pytest.raises(atribuicoes.Recusada) as e:
+        c.criar("cfop", **_com_chave(c))
+    nome = {"fiscal": "Livro", "contabil": "Razão"}[lado]
+    assert str(e.value) == f'A base "{nome}" está sendo lida de novo. Espere terminar, confira e copie de novo.'
+    assert e.value.dados == {"codigo": "BASE_SENDO_LIDA", "base": base}
+    assert _quantas(c) == 0
+    with c.store.tx() as con:
+        con.execute("UPDATE ingest_jobs SET status='PENDING' WHERE status='RUNNING'")
+    c.ingerir(base)
+    assert c.criar("cfop", **_com_chave(c))
+
+
 def test_a_coluna_que_falta_aparece_pelo_titulo_que_outra_base_lhe_da(c: Copias) -> None:
     c.base("FISCAL", LIVRO)
     c.reler(c.fiscal, [["Nota", "CFOP"], ["1", "1101"]])

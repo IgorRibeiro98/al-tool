@@ -85,7 +85,8 @@ export type ColunasDaChave = { contabil: string[]; fiscal: string[] };
 /** Por que a cópia não foi criada, quando a tela está atrasada (409). `colunas` nulas: a chave foi excluída. */
 export type RecusaDaCopia =
     | { codigo: 'CHAVES_MUDARAM'; chaves: Array<{ id: number; nome: string | null; colunas: ColunasDaChave | null }> }
-    | { codigo: 'COLUNAS_SUMIRAM'; base: number; colunas: string[] };
+    | { codigo: 'COLUNAS_SUMIRAM'; base: number; colunas: string[] }
+    | { codigo: 'BASE_SENDO_LIDA'; base: number };
 
 export function createRun(data: {
     nome?: string;

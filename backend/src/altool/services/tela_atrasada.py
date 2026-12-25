@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from ..metadata.store import MetadataStore
+from .jobs import sendo_lida
 
 # Por regra: o que a pessoa lê, e os campos dela.
 _PARTES: dict[str, dict[str, tuple[str, ...]]] = {
@@ -74,6 +75,8 @@ def _da_base(store: MetadataStore, antes: dict[str, Any]) -> list[str]:
     frases = []
     if antes.get("leituras") is not None and antes["leituras"] != agora["leituras"]:
         frases.append(f'A base "{nome}" foi lida de novo.')
+    elif antes.get("leituras") is not None and sendo_lida(store, antes["id"]):
+        frases.append(f'A base "{nome}" está sendo lida de novo.')  # `leituras` só cresce no fim
     if (antes.get("periodo") or None) != (agora["periodo"] or None):
         frases.append(f'O período da base "{nome}" agora é {agora["periodo"]}.' if agora["periodo"]
                       else f'A base "{nome}" ficou sem período.')

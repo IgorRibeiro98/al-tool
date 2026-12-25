@@ -31,7 +31,7 @@ from . import colunas_valor, foto_da_atribuicao, versoes
 from .avisos import AvisosService
 from .bases import numeros_das_celulas
 from .busca import como_na_tela_sql, contem, pode_ser_data, pode_ser_dinheiro
-from .jobs import EM_ANDAMENTO, latest_job, mark
+from .jobs import EM_ANDAMENTO, latest_job, mark, sendo_lida
 from .keys import KeysService, exigir_par
 from .maintenance import apagar_exportado
 
@@ -130,7 +130,8 @@ class AtribuicaoService:
     def _conferir_o_que_a_tela_mostrou(
         self, keys_pairs: list[dict[str, Any]], bases: dict[str, Any]
     ) -> None:
-        """Recusada se uma chave não usa mais as `colunas` que vieram com ela, ou se uma base não as tem."""
+        """Recusada se uma chave não usa mais as `colunas` que vieram com ela, se uma base não as tem ou
+        se está sendo lida de novo: a tela só deixa escolher a que não está."""
         mostradas = [kp for kp in keys_pairs if kp.get("colunas")]
         mudaram = []
         for kp in mostradas:
@@ -141,6 +142,11 @@ class AtribuicaoService:
         if mudaram:
             raise Recusada(_o_que_mudou(mudaram), codigo="CHAVES_MUDARAM", chaves=mudaram)
         for tipo, base_id in bases.items():
+            if mostradas and sendo_lida(self._store, base_id):
+                base = self._store.query_one("SELECT nome FROM bases WHERE id = ?", (base_id,))
+                nome = (base and base["nome"]) or f"Base {base_id}"
+                raise Recusada(f'A base "{nome}" está sendo lida de novo. Espere terminar, confira e copie '
+                               "de novo.", codigo="BASE_SENDO_LIDA", base=base_id)
             self._exigir_colunas(base_id, [c for kp in mostradas for c in _cols_for(kp["colunas"], tipo)])
 
     def _exigir_colunas(self, base_id: Any, precisa: list[str]) -> None:

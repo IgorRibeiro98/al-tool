@@ -126,6 +126,13 @@ def enqueue_ingest(
         return {"jobId": int(cur.lastrowid or 0), "status": "PENDING"}
 
 
+def sendo_lida(store: MetadataStore, base_id: object) -> bool:
+    """Se há uma leitura da base na fila ou em andamento."""
+    return store.query_one(
+        "SELECT 1 FROM ingest_jobs WHERE base_id=? AND status IN (?, ?)",
+        (base_id, *EM_ANDAMENTO)) is not None
+
+
 def get_ingest_job(store: MetadataStore, job_id: int) -> sqlite3.Row | None:
     return get_job(store, "ingest_jobs", job_id)
 

@@ -149,6 +149,32 @@ def test_o_mesmo_envio_de_novo_devolve_a_que_ja_existe(c: Nova) -> None:
     assert "identificador" not in primeira
 
 
+@pytest.mark.parametrize("status", ["PENDING", "RUNNING"])
+def test_base_que_passou_a_ser_lida_de_novo_impede_ate_terminar(c: Nova, status: str) -> None:
+    """`leituras` só cresce no fim: até lá, o número é o que a tela mostrou."""
+    pedido = c.pedido(c.tela())
+    c.bases.enqueue_ingest(c.b, reler=True)
+    c.sql("UPDATE ingest_jobs SET status=? WHERE status='PENDING'", status)
+    with pytest.raises(TelaAtrasada) as e:
+        c.concil.create_job(pedido)
+    assert str(e.value) == f'A base "Livro" está sendo lida de novo. {DEPOIS}'
+    assert c.quantas() == 0
+    c.sql("UPDATE ingest_jobs SET status='PENDING' WHERE status='RUNNING'")
+    c.ingerir(c.b)
+    c.concil.create_job(c.pedido(c.tela()))
+    assert c.quantas() == 1
+
+
+def test_a_base_que_a_tela_ja_mostrava_sendo_lida_nao_impede(c: Nova) -> None:
+    c.bases.enqueue_ingest(c.b, reler=True)
+    tela = c.tela()
+    for base in tela["bases"]:
+        if base["id"] == c.b:
+            del base["leituras"]
+    c.concil.create_job(c.pedido(tela))
+    assert c.quantas() == 1
+
+
 def test_pela_api_a_recusa_tem_codigo(c: Nova) -> None:
     pedido = c.pedido(c.tela())
     c.sql("UPDATE configs_estorno SET ativa=0")

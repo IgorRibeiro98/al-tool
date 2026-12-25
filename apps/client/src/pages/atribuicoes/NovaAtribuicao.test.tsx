@@ -255,6 +255,17 @@ it("uma base lida de novo sem a coluna escolhida: a cópia não é criada, e a t
     expect(frase()).toBe("Vai copiar CFOP, trocar o que já existe e gravar na base contábil.");
 });
 
+it("uma base que outra janela mandou ler de novo: a cópia não é criada, e a tela diz e espera", async () => {
+    const usuario = await preenchida();
+    const error = 'A base "Livro" está sendo lida de novo. Espere terminar, confira e copie de novo.';
+    vi.mocked(createRun).mockRejectedValueOnce(recusa(409, error, { codigo: "BASE_SENDO_LIDA", base: 5 }));
+    servidor.bases = servidor.bases.map((b) => (b.id === 5 ? { ...b, ingest_status: "RUNNING", ingest_in_progress: true } : b));
+    await usuario.click(copiar());
+    expect(await screen.findByRole("alert")).toHaveTextContent(`A cópia não foi criada. ${error}`);
+    expect(await within(fiscal()).findByText("O arquivo dela está sendo lido. Espere terminar.")).toBeVisible();
+    expect(startRun).not.toHaveBeenCalled();
+});
+
 // ---------------------------------------------------------------- sem resposta
 
 it.each([
