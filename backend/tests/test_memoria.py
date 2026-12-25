@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,8 @@ from fastapi.testclient import TestClient
 from altool.api.app import create_app
 from altool.engine import db, texto
 from altool.engine.ingest import IngestSpec, ingest
+from altool.engine.uniao import Parte, unir_bases
+from altool.services import versoes
 from altool.services.jobs import SEM_MEMORIA, process_pending_once
 
 
@@ -97,6 +100,25 @@ def test_importar_mantem_a_ordem_com_varios_nucleos(tmp_path) -> None:  # type: 
     assert con.execute(
         "SELECT count(*) FROM (SELECT CAST(nota AS INT) AS n, lag(n) OVER (ORDER BY rowid) AS antes "
         "FROM t) WHERE antes >= n").fetchone() == (0,)
+
+
+def test_copiar_e_unir_mantem_a_ordem_com_varios_nucleos(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    c = Cenario(tmp_path)
+    a = c.base("CONTABIL", [["Nota", "Valor"], [1, 2]])
+    tabela = c.bases.get_base(a)["tabela_sqlite"]
+    with c.data.use() as con:
+        con.execute("SET threads=8")
+        con.execute(f'INSERT INTO "{tabela}" SELECT i, i FROM range(2, 400000) r(i)')
+        con.execute(f"DELETE FROM \"{tabela}\" WHERE CAST(nota AS INT) % 1000 = 0")
+        ordem = con.execute(f'SELECT nota FROM "{tabela}" ORDER BY rowid').fetchall()
+        with c.store.tx() as tx:  # uma conciliação usa a tabela: alterar exige a cópia
+            tx.execute("INSERT INTO jobs_conciliacao (nome, status, fotografia) VALUES "
+                       "('j', 'DONE', ?)", (json.dumps({"base_a": {"tabela": tabela}, "base_b": None}),))
+        copia = versoes.tabela_para_alterar(c.store, con, a)
+        assert copia != tabela
+        unir_bases(con, [Parte(1, "a", "01", tabela), Parte(2, "b", "02", copia)], "u")
+        assert con.execute(f'SELECT nota FROM "{copia}" ORDER BY rowid').fetchall() == ordem
+        assert con.execute("SELECT nota FROM u ORDER BY rowid").fetchall() == ordem * 2
 
 
 def test_falha_no_meio_nao_deixa_o_resultado_pela_metade(

@@ -53,7 +53,8 @@ def tabela_para_alterar(
     if atual not in _em_uso(store):
         return atual
     nova = proxima_tabela(con, base_id)
-    con.execute(f'CREATE TABLE "{nova}" AS SELECT * FROM "{atual}" ORDER BY rowid')
+    # A ordem se mantém sem ORDER BY, que não cabe na memória com 200 colunas.
+    con.execute(f'CREATE TABLE "{nova}" AS SELECT * FROM "{atual}"')
     with store.tx() as tx:
         tx.execute("UPDATE bases SET tabela_sqlite=?, updated_at=datetime('now') WHERE id=?",
                    (nova, base_id))

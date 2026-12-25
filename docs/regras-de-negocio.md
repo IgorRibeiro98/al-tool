@@ -686,7 +686,8 @@ Python compacta e grava. O DuckDB trabalha com até 1 GB de memória e usa o dis
 Juntar e ordenar milhões de linhas de uma vez não cabe nesse limite nem com o disco. Por isso o
 resultado da conciliação é gravado um lado por vez, em partes de até 8 milhões de células
 (`CELULAS_POR_PARTE`, em `engine/db.py`), na mesma ordem e com o mesmo conteúdo. Com 200 mil linhas por
-lado, vai de uma vez só. A importação grava as linhas na ordem em que lê, sem ordenar.
+lado, vai de uma vez só. A importação, a cópia e a união de bases
+gravam as linhas na ordem em que leem, sem ordenar.
 
 Se ainda assim faltar memória ou disco temporário, a operação falha com uma mensagem que pede para
 fechar outros programas, liberar espaço no disco e, se continuar, dividir o arquivo. A tabela da
