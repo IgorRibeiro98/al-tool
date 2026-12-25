@@ -478,7 +478,7 @@ npm run python:setup
 npm --workspace=apps/api run migrate
 
 # 5. Inicie a API em modo desenvolvimento
-npm run api:dev
+npm run backend:dev
 
 # 6. (Em outro terminal) Inicie o frontend
 npm run client:dev
@@ -508,7 +508,7 @@ curl http://localhost:3000/health
 
 | Comando | Descrição |
 |---------|-----------|
-| `npm run api:dev` | Inicia API em modo dev (hot reload) |
+| `npm run backend:dev` | Inicia API em modo dev |
 | `npm run api:build` | Compila API para `apps/api/dist` |
 | `npm run api:start` | Inicia API compilada |
 | `npm run client:dev` | Inicia frontend em modo dev |
@@ -573,10 +573,10 @@ Para desenvolvimento consistente com o Electron:
 
 ```bash
 # Linux
-DATA_DIR=~/.config/AL-Tool/data npm run api:dev
+DATA_DIR=~/.config/AL-Tool/data npm run backend:dev
 
 # Windows (PowerShell)
-$env:DATA_DIR="$env:APPDATA\AL-Tool\data"; npm run api:dev
+$env:DATA_DIR="$env:APPDATA\AL-Tool\data"; npm run backend:dev
 ```
 
 ### Executando Migrations
