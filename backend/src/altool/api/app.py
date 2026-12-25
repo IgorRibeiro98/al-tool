@@ -135,7 +135,7 @@ def _mount_spa(app: FastAPI) -> None:
     client_dist = os.environ.get("CLIENT_DIST")
     if not client_dist or not Path(client_dist).is_dir():
         return
-    root = Path(client_dist)
+    root = Path(client_dist).resolve()
     index = str(root / "index.html")
     assets = root / "assets"
     if assets.is_dir():
@@ -151,10 +151,19 @@ def _mount_spa(app: FastAPI) -> None:
     def spa(full_path: str):  # type: ignore[no-untyped-def]
         if full_path.startswith("api/"):
             return JSONResponse(status_code=404, content={"error": "not found"})
-        candidate = root / full_path
-        if full_path and candidate != root / "index.html" and candidate.is_file():
-            return FileResponse(str(candidate))
+        arquivo = _dentro_de(root, full_path)
+        if arquivo and arquivo != root / "index.html":
+            return FileResponse(str(arquivo))
         return FileResponse(index, headers=no_cache)
+
+
+def _dentro_de(pasta: Path, caminho: str) -> Path | None:
+    """O arquivo que `caminho` aponta, se está em `pasta`: um absoluto, um `..` ou um link podem sair dela."""
+    try:
+        arquivo = (pasta / caminho).resolve()
+        return arquivo if arquivo.is_relative_to(pasta) and arquivo.is_file() else None
+    except (OSError, ValueError, RuntimeError):  # nome que o sistema não aceita, ou link em círculo
+        return None
 
 
 app = create_app()
