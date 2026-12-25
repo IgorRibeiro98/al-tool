@@ -18,6 +18,7 @@ import {
     type NomesDaBase,
     type QueServem,
 } from "@/services/nomesService";
+import { PainelFormato } from "../bases/PainelFormato";
 import NovaConciliacao from "./NovaConciliacao";
 import { esquecerConferencias } from "./useNomes";
 
@@ -2575,6 +2576,105 @@ describe("o formato da base parecida", () => {
         await usuario.click(botao());
         const [antes, depois] = pedidos().map((p) => p.identificador);
         expect(depois).not.toBe(antes);
+    });
+
+    it("a cópia pela metade não some com o tempo, também na base desmarcada e marcada de novo", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        vi.mocked(reuseMonetaryFlags).mockRejectedValueOnce(recusa(500, { error: "banco ocupado" }));
+        const { usuario } = await abrir("?a=2&b=5");
+        await within(lugar(fiscal())).findByText(DO_LIVRO);
+        await usuario.click(usarODela(fiscal()));
+        await within(lugar(fiscal())).findByRole("alert");
+        await usuario.click(opcao(fiscal(), /^11\/2025/));
+        expect(within(fiscal()).queryByRole("alert")).not.toBeInTheDocument();
+        await usuario.click(opcao(fiscal(), /^11\/2025/));
+        await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+        expect(within(lugar(fiscal())).getByRole("alert")).toHaveTextContent(/as marcas de dinheiro não passaram/);
+        await usuario.click(usarODela(fiscal()));
+        expect(await within(lugar(fiscal())).findByText(COPIOU)).toBeInTheDocument();
+    });
+
+    it("a cópia feita no painel da base também segura o Conciliar", async () => {
+        const copia = adiada();
+        vi.mocked(reuseMonetaryFlags).mockReturnValue(copia.promessa);
+        const cache = cacheNovo();
+        const painel = render(
+            <QueryClientProvider client={cache}>
+                <PainelFormato base={LIVRO_11} aberto aoFechar={() => {}} />
+            </QueryClientProvider>,
+        );
+        await userEvent.click(await screen.findByRole("radio", { name: "Livro de Entradas", description: "09/2025" }));
+        await userEvent.click(screen.getByRole("button", { name: "Usar formato" }));
+        await waitFor(() => expect(reuseMonetaryFlags).toHaveBeenCalled());
+        painel.unmount();
+
+        const { usuario } = await abrir("?a=2&b=5", cache);
+        await usuario.click(botao());
+        expect(createConciliacao).not.toHaveBeenCalled();
+        expect(rodape()).toBe("Copiando o formato…");
+        await act(async () => copia.responder({ data: { details: [{ baseId: 5, updated: 3 }] } }));
+        await waitFor(() => expect(botao()).toHaveAttribute("aria-disabled", "false"));
+        await usuario.click(botao());
+        expect(createConciliacao).toHaveBeenCalledTimes(1);
+    });
+
+    it("enquanto a conciliação é enviada, a sugestão espera", async () => {
+        const envio = adiada();
+        vi.mocked(createConciliacao).mockReturnValue(envio.promessa);
+        const { usuario } = await abrir("?a=2&b=5");
+        await within(lugar(fiscal())).findByText(DO_LIVRO);
+        await usuario.click(botao());
+        await waitFor(() => expect(usarODela(fiscal())).toHaveAttribute("aria-disabled", "true"));
+        await usuario.click(usarODela(fiscal()));
+        expect(patchBase).not.toHaveBeenCalled();
+        await act(async () => envio.falhar(recusa(400, { error: "Não serve." })));
+        await waitFor(() => expect(usarODela(fiscal())).not.toHaveAttribute("aria-disabled"));
+    });
+
+    describe("depois de um Conciliar sem resposta, tentar de novo", () => {
+        const SEM_RESPOSTA = "Não dá para saber se a conciliação começou.";
+        const semResposta = async () => {
+            vi.mocked(createConciliacao).mockRejectedValue(new Error("Network Error"));
+            const { usuario } = await abrir("?a=2&b=5");
+            await within(lugar(fiscal())).findByText(DO_LIVRO);
+            await usuario.click(botao());
+            await screen.findByText(SEM_RESPOSTA);
+            return usuario;
+        };
+        const tentarDeNovo = async (usuario: ReturnType<typeof userEvent.setup>) => {
+            await waitFor(() => expect(botao()).toHaveAttribute("aria-disabled", "false"));
+            await usuario.click(botao());
+            await waitFor(() => expect(createConciliacao).toHaveBeenCalledTimes(2));
+            const [antes, depois] = pedidos().map((p) => p.identificador);
+            return depois === antes ? "o mesmo pedido" : "outro pedido";
+        };
+
+        it("é o mesmo pedido se nenhuma coluna mudou", async () => {
+            vi.mocked(reuseMonetaryFlags).mockResolvedValue(resposta({ details: [{ baseId: 5, updated: 0 }] }));
+            const usuario = await semResposta();
+            await usuario.click(usarODela(fiscal()));
+            await within(lugar(fiscal())).findByText("Nenhuma coluna mudou.");
+            expect(screen.getByText(SEM_RESPOSTA)).toBeInTheDocument();
+            expect(await tentarDeNovo(usuario)).toBe("o mesmo pedido");
+        });
+
+        it("é outro se não se sabe se as marcas passaram", async () => {
+            vi.mocked(reuseMonetaryFlags).mockRejectedValue(new Error("Network Error"));
+            const usuario = await semResposta();
+            await usuario.click(usarODela(fiscal()));
+            await within(lugar(fiscal())).findByRole("alert");
+            expect(await tentarDeNovo(usuario)).toBe("outro pedido");
+        });
+
+        it("é o mesmo se a cópia foi numa base que não estava nele", async () => {
+            const usuario = await semResposta();
+            await usuario.click(opcao(fiscal(), /^10\/2025/));
+            const daOutra = opcao(fiscal(), /^10\/2025/).closest("li")!;
+            await usuario.click(await within(daOutra).findByRole("button", { name: "Usar o formato dela" }));
+            await within(daOutra).findByText(COPIOU);
+            await usuario.click(opcao(fiscal(), /^10\/2025/));
+            expect(await tentarDeNovo(usuario)).toBe("o mesmo pedido");
+        });
     });
 
     it("com o painel dos nomes, a sugestão vem embaixo dele, e gravar uma coisa espera a outra", async () => {

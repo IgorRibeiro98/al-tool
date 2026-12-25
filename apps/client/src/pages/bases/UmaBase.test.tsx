@@ -1275,6 +1275,42 @@ it("se só as marcas não passam, diz o que ficou feito e deixa terminar, també
     expect(screen.queryByText(PELA_METADE)).not.toBeInTheDocument();
 });
 
+it("a cópia pela metade não some com o tempo, também para quem saiu e voltou, e terminada não deixa nada", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    comParecida();
+    vi.mocked(reuseMonetaryFlags).mockRejectedValueOnce(recusa(500, "banco ocupado"));
+    const { usuario, cache } = await abrir();
+    await usuario.click(await screen.findByRole("button", { name: "Usar o formato dela" }));
+    await screen.findByText(PELA_METADE);
+    await usuario.click(screen.getByRole("button", { name: "Ir para outra tela" }));
+    await passar(10 * 60_000);
+    await usuario.click(screen.getByRole("button", { name: "Abrir a base" }));
+    await screen.findByText(PELA_METADE);
+    await passar(10 * 60_000);
+    expect(screen.getByText(PELA_METADE)).toBeInTheDocument();
+
+    await usuario.click(usarODela()!);
+    await screen.findByText("3 colunas passaram a ser dinheiro.");
+    await usuario.click(screen.getByRole("button", { name: "Ir para outra tela" }));
+    expect(cache.getMutationCache().getAll()).toEqual([]);
+});
+
+it("se a base foi lida de novo, a leitura já copiou as marcas, e a cópia pela metade não é mais assunto", async () => {
+    comParecida();
+    vi.mocked(reuseMonetaryFlags).mockRejectedValueOnce(recusa(500, "banco ocupado"));
+    mudar(1, { leituras: 1 });
+    const { usuario, cache } = await abrir();
+    await usuario.click(await screen.findByRole("button", { name: "Usar o formato dela" }));
+    await screen.findByText(PELA_METADE);
+    await usuario.click(screen.getByRole("button", { name: "Ir para outra tela" }));
+    outraVersao(1, { leituras: 2 });
+    await act(() => cache.invalidateQueries({ queryKey: ["bases"] }));
+    await usuario.click(screen.getByRole("button", { name: "Abrir a base" }));
+    await planilha();
+    await waitFor(() => expect(screen.queryByText(PELA_METADE)).not.toBeInTheDocument());
+    expect(usarODela()).not.toBeInTheDocument();
+});
+
 it("o que faltou também se termina no painel, e a falha sai da tela", async () => {
     comParecida();
     vi.mocked(reuseMonetaryFlags).mockRejectedValueOnce(recusa(500, "banco ocupado"));
@@ -1286,6 +1322,18 @@ it("o que faltou também se termina no painel, e a falha sai da tela", async () 
     expect(await within(painel).findByText("3 colunas passaram a ser dinheiro.")).toBeInTheDocument();
     expect(screen.queryByText(PELA_METADE)).not.toBeInTheDocument();
     expect(screen.queryByText(FRASE)).not.toBeInTheDocument();
+});
+
+it("a cópia feita no painel também refaz a conferência dos nomes", async () => {
+    comParecida();
+    const { usuario, cache } = await abrir();
+    cache.setQueryData(["nomesDeColuna", "de antes"], { bases: [], impedimentos: [] });
+    const painel = await abrirFormato(usuario);
+    await usuario.click(within(painel).getByRole("radio", { name: "Modelo" }));
+    await usuario.click(within(painel).getByRole("button", { name: "Usar formato" }));
+    await within(painel).findByText("3 colunas passaram a ser dinheiro.");
+    // A de antes não reaparece quando a pessoa for conciliar.
+    expect(cache.getQueryData(["nomesDeColuna", "de antes"])).toBeUndefined();
 });
 
 it("se a parecida foi excluída, diz isso e sugere a que o servidor achar agora", async () => {

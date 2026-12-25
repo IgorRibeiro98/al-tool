@@ -1,16 +1,16 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useId, useLayoutEffect, useState } from "react";
 import { PainelLateral } from "@/components/razonete/PainelLateral";
 import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { useBasesQuery } from "@/hooks/useBases";
+import { basesQueryKey, useBasesQuery } from "@/hooks/useBases";
 import { naoExiste } from "@/hooks/useNotas";
 import { BASE_DO_LADO, ladoDaBase } from "@/lib/bases";
 import { cn } from "@/lib/utils";
 import { patchBase } from "@/services/baseService";
 import { esquecerConferencias } from "../conciliacoes/useNomes";
-import { basesDeFormato, esquecerCopias, porQueNaoTrocou, quantasMudaram, usarFormatoDe } from "./formato";
+import { basesDeFormato, COPIA_NO_PAINEL, esquecerCopias, porQueNaoTrocou, quantasMudaram, usarFormatoDe } from "./formato";
 import { atualizarBase } from "./usePlanilha";
 
 const NENHUMA = "nenhuma";
@@ -36,6 +36,12 @@ export function PainelFormato({ base, aberto, aoFechar }: { base: Base; aberto: 
     // Com clique duplo, a segunda resposta diria que nada mudou.
     const travado = ocupado || (!!fim && !fim.falhou);
 
+    // Um pedido no cache, para Conciliar esperar por ele também em outra tela.
+    const { mutateAsync: copiarDe } = useMutation({
+        mutationKey: [...basesQueryKey, base.id, COPIA_NO_PAINEL],
+        mutationFn: (referencia: number) => usarFormatoDe(base.id, referencia),
+    });
+
     const usar = async () => {
         if (travado) return;
         setOcupado(true);
@@ -45,7 +51,7 @@ export function PainelFormato({ base, aberto, aoFechar }: { base: Base; aberto: 
             if (referencia === null) {
                 await patchBase(base.id, { reference_base_id: null });
                 setFim({ texto: "Esta base não usa mais o formato de outra." });
-            } else setFim({ texto: quantasMudaram(await usarFormatoDe(base.id, referencia)) });
+            } else setFim({ texto: quantasMudaram(await copiarDe(referencia)) });
             esquecerCopias(cache, base.id);
         } catch (erro) {
             const sumiu = naoExiste(erro);

@@ -48,17 +48,19 @@ export const chaveDaParecida = (baseId: number) => [...basesQueryKey, baseId, "p
 
 /** O tipo, em `usePedidos`, das cópias pedidas pela sugestão. */
 export const COPIA_DE_FORMATO = "formato";
-/** As de qualquer base, para `useIsMutating`. */
+/** As pedidas no painel, que mostra ele mesmo o resultado. */
+export const COPIA_NO_PAINEL = "formato no painel";
+/** Todas, de qualquer base, para `useIsMutating`. */
 export const COPIAS_DE_FORMATO = {
     predicate: ({ options: { mutationKey: chave } }: Mutation<unknown, Error, unknown, unknown>) =>
-        chave?.[0] === basesQueryKey[0] && chave[2] === COPIA_DE_FORMATO,
+        chave?.[0] === basesQueryKey[0] && (chave[2] === COPIA_DE_FORMATO || chave[2] === COPIA_NO_PAINEL),
 };
 
-/** O formato foi trocado por outro caminho: o que a sugestão disse antes não vale mais. */
-export function esquecerCopias(cache: QueryClient, baseId: number) {
+/** O que a sugestão disse antes não vale mais, ou já foi visto. `quais`: sem ele, todas as que terminaram. */
+export function esquecerCopias(cache: QueryClient, baseId: number, quais?: "success") {
     const copias = cache.getMutationCache();
     copias
         .findAll({ mutationKey: [...basesQueryKey, baseId, COPIA_DE_FORMATO] })
-        .filter((m) => m.state.status !== "pending")
+        .filter((m) => (quais ? m.state.status === quais : m.state.status !== "pending"))
         .forEach((m) => copias.remove(m));
 }

@@ -202,8 +202,8 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
     });
     // O estado só chega na próxima renderização, e o segundo clique de um duplo vem antes dela.
     const enviando = useRef(false);
-    /** O identificador de cada pedido já feito nesta tela, com o que ela mostrava. */
-    const envios = useRef(new Map<string, string>());
+    /** O identificador e as bases de cada pedido já feito nesta tela, com o que ela mostrava. */
+    const envios = useRef(new Map<string, { identificador: string; bases: number[] }>());
 
     /** As faltas de um pedido têm lugar na tela de agora, e não vão sair dela com a regra. */
     const temLugar = useRef<(novas: Falta[]) => boolean>(() => true);
@@ -231,8 +231,8 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
         setFaltas([]);
         const { mostrado, ...escolhido } = pedido;
         const texto = JSON.stringify([escolhido, oQueMudaOResultado(mostrado!)]);
-        const identificador = envios.current.get(texto) ?? novoIdentificador();
-        envios.current.set(texto, identificador);
+        const identificador = envios.current.get(texto)?.identificador ?? novoIdentificador();
+        envios.current.set(texto, { identificador, bases: [...pedido.basesContabeis, ...pedido.basesFiscais] });
         envio.mutate(
             { ...pedido, identificador },
             {
@@ -289,9 +289,11 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
         setFaltas([]);
     };
 
-    /** O mesmo pedido, agora, dá outro resultado: repetir o de antes traria a conciliação feita sem as marcas. */
-    const formatoMudou = () => {
-        envios.current.clear();
+    /** O mesmo pedido com esta base, agora, dá outro resultado: repetir o de antes traria a conciliação feita sem as marcas. */
+    const formatoMudou = (baseId: number) => {
+        const comEla = [...envios.current].filter(([, { bases }]) => bases.includes(baseId));
+        if (comEla.length === 0) return;
+        comEla.forEach(([texto]) => envios.current.delete(texto));
         setRecusa(null);
     };
     const enviada = envio.isPending || envio.isSuccess;

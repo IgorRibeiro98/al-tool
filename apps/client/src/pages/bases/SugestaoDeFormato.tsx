@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ELO } from "@/components/razonete/estilo";
 import { useBasesQuery } from "@/hooks/useBases";
 import { naoExiste, retry } from "@/hooks/useNotas";
@@ -11,12 +11,14 @@ import { cn } from "@/lib/utils";
 import { getBaseParecida } from "@/services/baseService";
 import { useFocoNaBase } from "../conciliacoes/useFocoNaBase";
 import { esquecerConferencias } from "../conciliacoes/useNomes";
-import { chaveDaParecida, COPIA_DE_FORMATO, MarcasNaoPassaram, porQueNaoTrocou, quantasMudaram, usarFormatoDe } from "./formato";
+import { chaveDaParecida, COPIA_DE_FORMATO, esquecerCopias, MarcasNaoPassaram, porQueNaoTrocou, quantasMudaram, usarFormatoDe } from "./formato";
 import { MensagemDaBase } from "./MensagemDaBase";
 import { usePedidos } from "./usePedidos";
 import { atualizarBase } from "./usePlanilha";
 
 type Parecida = Pick<Base, "id" | "nome" | "periodo">;
+/** `leituras`: as da base que recebe as marcas, na hora do clique. */
+type Copia = Parecida & Pick<Base, "leituras">;
 
 type SugestaoDeFormatoProps = {
     /** Já lida. */
@@ -25,8 +27,8 @@ type SugestaoDeFormatoProps = {
     className?: string;
     /** Por ora, o clique não faz nada. */
     travada?: boolean;
-    /** Marcas de dinheiro podem ter passado, também depois de a sugestão sair da tela. */
-    aoMudar?: () => void;
+    /** Marcas de dinheiro podem ter passado para esta base, também depois de a sugestão sair da tela. */
+    aoMudar?: (baseId: number) => void;
 };
 
 /** A base de que copiar as marcas de dinheiro, se o app achou uma. Nada é copiado sem a pessoa clicar. */
@@ -45,16 +47,19 @@ export function SugestaoDeFormato({ base, className, travada, aoMudar }: Sugesta
     });
     const sugestao = semReferencia ? data : null;
 
-    const { pedidos, pedir, emCurso } = usePedidos<Parecida, number>(base.id, COPIA_DE_FORMATO, {
+    const { pedidos, pedir, emCurso } = usePedidos<Copia, number>(base.id, COPIA_DE_FORMATO, {
+        // Pela metade, o servidor não sugere mais: só esta falha diz que as marcas não passaram.
+        guardar: true,
         fazer: async ({ id }) => {
             try {
                 const quantas = await usarFormatoDe(base.id, id);
                 // Se a pergunta de novo falhar, a sugestão já atendida não pode voltar.
                 cache.setQueryData(chave, null);
-                if (quantas > 0) aoMudar?.();
+                esquecerCopias(cache, base.id);
+                if (quantas > 0) aoMudar?.(base.id);
                 return quantas;
             } catch (erro) {
-                if (erro instanceof MarcasNaoPassaram && !naoCriou(erro)) aoMudar?.();
+                if (erro instanceof MarcasNaoPassaram && !naoCriou(erro)) aoMudar?.(base.id);
                 throw erro;
             } finally {
                 esquecerConferencias(cache);
@@ -62,12 +67,15 @@ export function SugestaoDeFormato({ base, className, travada, aoMudar }: Sugesta
             }
         },
     });
+    // Quem sai da tela já viu o resultado.
+    useEffect(() => () => esquecerCopias(cache, base.id, "success"), [cache, base.id]);
     const ultimo = pedidos.at(-1);
     // O que já tinha terminado quando esta tela abriu é notícia velha, menos a cópia que ficou pela metade.
     const [velho] = useState(ultimo?.estado === "pending" ? undefined : ultimo?.id);
     const copiando = ultimo?.estado === "pending";
-    /** O servidor não sugere mais, porque a referência já está gravada, mas falta copiar as marcas. */
-    const pelaMetade = ultimo?.estado === "error" && referencia === ultimo.pedido.id && !semReferencia;
+    /** A referência já está gravada, mas falta copiar as marcas. Lida de novo, a base já as recebeu na leitura. */
+    const pelaMetade =
+        ultimo?.estado === "error" && referencia === ultimo.pedido.id && !semReferencia && base.leituras === ultimo.pedido.leituras;
     const parecida = copiando || pelaMetade ? ultimo.pedido : sugestao;
     const novo = !!ultimo && ultimo.id !== velho;
     const falha = ultimo?.estado === "error" && (novo || pelaMetade) ? porQueNaoTrocou(ultimo.erro) : null;
@@ -82,7 +90,7 @@ export function SugestaoDeFormato({ base, className, travada, aoMudar }: Sugesta
                     copiando={copiando}
                     travada={travada}
                     aoUsar={() => {
-                        if (!emCurso()) pedir(parecida);
+                        if (!emCurso()) pedir({ ...parecida, leituras: base.leituras });
                     }}
                 />
             )}
