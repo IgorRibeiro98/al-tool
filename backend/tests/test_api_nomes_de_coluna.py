@@ -12,7 +12,7 @@ from meses import Meses
 from passos import PRAZO
 
 from altool.api.app import create_app
-from altool.services import colunas_valor
+from altool.services import colunas_valor, sugestoes_de_nomes
 from altool.services import conciliacoes as servico_de_conciliacoes
 
 CONFERIR = "/api/conciliacoes/nomes/conferir"
@@ -85,6 +85,91 @@ def test_coluna_com_nome_de_apelido_da_consulta(api, m: Meses, cabecalho: str) -
     assert exemplos[cabecalho.lower()] == ["isento", "1,50", "2,50"]
 
 
+def _tabela(m: Meses, base: int) -> str:
+    row = m.store.query_one("SELECT tabela_sqlite FROM bases WHERE id=?", (base,))
+    assert row is not None
+    return str(row["tabela_sqlite"])
+
+
+def _sugestoes(api: TestClient, m: Meses, base: int, coluna: str) -> dict[str, list[str]]:
+    """{coluna sugerida: exemplos}, na ordem das sugestões."""
+    r = api.post(CONFERIR, json=m.corpo(m.a2, base))
+    assert r.status_code == 200, r.text
+    [c] = [c for c in _colunas(r.json(), base) if c["coluna"] == coluna]
+    return {x["coluna"]: x["exemplos"] for x in c["sugestoes"]}
+
+
+def test_colunas_de_varios_tipos_na_mesma_base(api, m: Meses) -> None:
+    tipos = {"VARCHAR": "'R$ 1.234,56'", "DOUBLE": "2.5", "DECIMAL(10, 2)": "3.25",
+             "BIGINT": "7", "BOOLEAN": "true", "DATE": "DATE '2030-03-01'",
+             "TIMESTAMP": "TIMESTAMP '2030-03-01 10:20:30'"}
+    b = m.mes("FISCAL", [*Meses.B2, *(f"Tipo {i}" for i in range(len(tipos)))], "03/2030",
+              [["1", "jan", 1.5, "N", "ok", *["x"] * len(tipos)]])
+    novas = [f"tipo_{i}" for i in range(len(tipos))]
+    with m.data.use() as con:
+        for i, (tipo, valor) in enumerate(tipos.items()):
+            con.execute(f'ALTER TABLE "{_tabela(m, b)}" ALTER "tipo_{i}" TYPE {tipo} USING {valor}')
+        dinheiro, _ = sugestoes_de_nomes._ler_amostra(con, _tabela(m, b), novas, "")
+        exemplos = sugestoes_de_nomes._exemplos(con, _tabela(m, b), novas, dinheiro)
+    assert dinheiro == {"tipo_0", "tipo_1", "tipo_2"}
+    assert [exemplos[c] for c in novas] == [
+        ["1.234,56"], ["2,50"], ["3,25"], ["7"], ["true"], ["01/03/2030"], ["01/03/2030 10:20:30"]]
+    assert set(list(_sugestoes(api, m, b, "vl_icms_st"))[:4]) == {
+        "valor_do_icms_st", "tipo_0", "tipo_1", "tipo_2"}
+
+
+def test_a_amostra_acha_o_mesmo_dinheiro_que_a_coluna_de_valor(m: Meses) -> None:
+    colunas = {
+        "Texto 5%": lambda i: "isento" if i < 2 else "1,50",
+        "Texto 7%": lambda i: "isento" if i < 3 else "1,50",
+        "Quase vazia": lambda i: "(1.234,56)" if i == 9 else "-" if i % 2 else "",
+        "Inteiros": lambda i: i, "Vazia": lambda i: "", "Americano": lambda i: "1,234.56-",
+        "Data": lambda i: "2030-01-02", "Repetido": lambda i: "x" if i % 2 else f"{i},5",
+    }
+    b = m.mes("FISCAL", list(colunas), "03/2030",
+              [[valor(i) for valor in colunas.values()] for i in range(40)])
+    nomes = [c["sqlite_name"] for c in m.bases.get_columns(b)]
+    with m.data.use() as con:
+        dinheiro, _ = sugestoes_de_nomes._ler_amostra(con, _tabela(m, b), nomes, "")
+        assert dinheiro == set(colunas_valor.parecem_dinheiro(con, _tabela(m, b), nomes))
+    assert dinheiro == {nomes[0], nomes[2], nomes[5]}
+
+
+def _repetir(m: Meses, base: int, linhas: int, trocas: str) -> None:
+    """A base com `linhas` cópias da primeira, menos nas `trocas` (SQL; `i` é a linha)."""
+    tabela = _tabela(m, base)
+    with m.data.use() as con:
+        con.execute(f'CREATE OR REPLACE TABLE "{tabela}" AS SELECT uma.* REPLACE ({trocas}) '
+                    f'FROM (SELECT * FROM "{tabela}" LIMIT 1) uma, range({linhas}) r(i) ORDER BY i')
+
+
+@pytest.mark.parametrize(("linhas", "achado"), [(19_999, True), (20_000, False)])
+def test_so_a_base_grande_e_lida_por_amostra(api, m: Meses, linhas: int, achado: bool) -> None:
+    b = m.mes("FISCAL", [*Meses.B2, "SIT"], "03/2030", [["1", "jan", 1.5, "N", "ok", "x"]])
+    # A partir de 20 mil, a amostra pula as linhas ímpares.
+    _repetir(m, b, linhas, "CASE i WHEN 777 THEN 'S' ELSE 'x' END AS indicador, "
+                           "CAST(i AS VARCHAR) || ',5' AS valor_do_icms_st")
+    with m.data.use() as con:
+        _, cancelam = sugestoes_de_nomes._ler_amostra(
+            con, _tabela(m, b), ["obs_", "indicador"], "S,N")
+    assert cancelam == ({"indicador"} if achado else set())
+    # O valor raro que ficou de fora só muda a ordem: há sugestões do mesmo jeito.
+    sugestoes = _sugestoes(api, m, b, "sit_nf")
+    assert len(sugestoes) == 5 and (next(iter(sugestoes)) == "indicador") == achado
+    valor = _sugestoes(api, m, b, "vl_icms_st")
+    assert next(iter(valor.items())) == ("valor_do_icms_st", ["0,50", "1,50", "2,50"])
+
+
+@pytest.mark.parametrize(("rara", "exemplo"), [("2,5", "1.234,00"), ("87.35", "1,23")])
+def test_o_ponto_de_milhar_do_exemplo_olha_a_coluna_inteira(
+    api, m: Meses, rara: str, exemplo: str,
+) -> None:
+    b = m.mes("FISCAL", Meses.B2, "03/2030", [["1", "jan", 1.5, "N", "ok"]])
+    # A linha 7.777 não está nas primeiras nem na amostra.
+    _repetir(m, b, 20_000, f"CASE i WHEN 7777 THEN '{rara}' ELSE '1.234' END AS valor_do_icms_st")
+    assert _sugestoes(api, m, b, "vl_icms_st")["valor_do_icms_st"] == [exemplo]
+
+
 def test_conferir_nao_espera_a_conciliacao_em_curso(api, m: Meses) -> None:
     tomada, fim = Event(), Event()
     solta_sozinha = []
@@ -105,21 +190,21 @@ def test_conferir_nao_espera_a_conciliacao_em_curso(api, m: Meses) -> None:
 
 
 def test_as_sugestoes_sao_lidas_sem_a_trava_do_banco(api, m: Meses, monkeypatch) -> None:
-    lidas = colunas_valor.parecem_dinheiro
+    lidas = sugestoes_de_nomes._ler_amostra
     livre = []
 
     def outra_tela() -> None:
         with m.store.tx():
             pass
 
-    def espiar(*args: Any) -> list[str]:
+    def espiar(*args: Any) -> Any:
         t = Thread(target=outra_tela, daemon=True)
         t.start()
         t.join(2.0)
         livre.append(not t.is_alive())
         return lidas(*args)
 
-    monkeypatch.setattr(colunas_valor, "parecem_dinheiro", espiar)
+    monkeypatch.setattr(sugestoes_de_nomes, "_ler_amostra", espiar)
     _da_base(api, m, m.b2)
     r = api.post(CONFIRMAR, json={**m.corpo(m.a2, m.b2), "confirmadas": []})
     assert r.status_code == 200
@@ -157,14 +242,14 @@ def test_base_que_muda_no_meio_fica_sem_sugestoes(
 
 def test_outro_erro_de_consulta_e_registrado(api, m: Meses, monkeypatch, caplog) -> None:
     b = m.mes("FISCAL", Meses.B2, "03/2030")
-    original = colunas_valor.parecem_dinheiro
+    original = sugestoes_de_nomes._ler_amostra
 
-    def falhar_numa(con: Any, tabela: str, colunas: list[str]) -> list[str]:
+    def falhar_numa(con: Any, tabela: str, *args: Any) -> Any:
         if tabela.startswith(f"base_{m.b2}"):
             con.execute("SELECT CAST('a' AS INTEGER)")
-        return original(con, tabela, colunas)
+        return original(con, tabela, *args)
 
-    monkeypatch.setattr(colunas_valor, "parecem_dinheiro", falhar_numa)
+    monkeypatch.setattr(sugestoes_de_nomes, "_ler_amostra", falhar_numa)
     r = api.post(CONFERIR, json=m.corpo(m.a2, [m.b2, b]))
     assert r.status_code == 200, r.text
     sugestoes = {base: [x["sugestoes"] for x in _colunas(r.json(), base)
@@ -182,7 +267,7 @@ def test_sem_nada_a_escolher_nao_le_os_valores(m: Meses, monkeypatch) -> None:
     def falhar(*args: Any) -> None:
         raise AssertionError("leu os valores")
 
-    monkeypatch.setattr(colunas_valor, "parecem_dinheiro", falhar)
+    monkeypatch.setattr(sugestoes_de_nomes, "_ler_amostra", falhar)
     assert {x for s in m.situacoes(m.a2, m.b2).values() for x in s.values()} == {"lembrada"}
 
 

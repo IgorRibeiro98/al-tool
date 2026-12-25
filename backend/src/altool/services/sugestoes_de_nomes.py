@@ -15,7 +15,7 @@ import duckdb
 from ..domain.nomes_de_coluna import MAX_SUGESTOES, Coluna, ordenar
 from ..engine.data_store import DuckDBStore
 from ..engine.pipeline import indicador_sql
-from ..engine.sql_valores import usa_ponto_milhar, vazio_sql
+from ..engine.sql_valores import usa_ponto_milhar, valor_sql, vazio_sql
 from ..metadata.store import MetadataStore
 from . import colunas_valor
 from .busca import como_na_tela_sql
@@ -25,6 +25,11 @@ _log = logging.getLogger(__name__)
 # Os valores de exemplo de uma sugestão: até tantos, distintos, das primeiras linhas.
 _EXEMPLOS = 3
 _LINHAS_DE_EXEMPLO = 1000
+
+# Apelidos com espaço, que nenhum cabeçalho dá: um nome de coluna como "v" ou "n" tomaria o lugar
+# do apelido, aqui ou dentro de `como_na_tela_sql`.
+_COLUNA, _CELULA, _LINHA, _VEZES = '"a coluna"', '"a celula"', '"a linha"', '"as vezes"'
+_NUMERO, _VAZIO, _CANCELA = '"o numero"', '"e vazio"', '"e da regra"'
 
 
 @dataclass(frozen=True)
@@ -79,50 +84,95 @@ def _sugestoes(con: duckdb.DuckDBPyConnection, s: ASugerir) -> list[list[dict[st
     """As sugestões de cada linha de `s`, na ordem delas."""
     tabela, nomes = s.base["tabela"], [c.nome for c in s.planilha]
     papeis = {linha["papel"] for linha, _ in s.linhas}
-    dinheiro = (set(colunas_valor.parecem_dinheiro(con, tabela, nomes))
-                if papeis & {"valor", "soma"} else set())
-    cancelam = (_com_os_valores(con, tabela, nomes, s.cancelamento)
-                if "cancelamento" in papeis else set())
+    todas = bool(papeis & {"valor", "soma", "cancelamento"})  # os papéis com teste de valores
+    dinheiro: set[str] = set()
+    cancelam: set[str] = set()
+    if todas:
+        dinheiro, cancelam = _ler_amostra(con, tabela, nomes, s.cancelamento)
     passam = {"valor": dinheiro, "soma": dinheiro, "cancelamento": cancelam}
     ordens = [ordenar(linha["titulo"], s.planilha, primeiro=candidatas,
                       passam=passam.get(linha["papel"]))[:MAX_SUGESTOES]
               for linha, candidatas in s.linhas]
 
     sugeridas = list(dict.fromkeys(c for ordem in ordens for c in ordem))
-    if not papeis & {"valor", "soma"}:  # senão, já se sabe de todas
-        dinheiro = set(colunas_valor.parecem_dinheiro(con, tabela, sugeridas))
-    exemplos = {c: _exemplos(con, tabela, c, valor=c in dinheiro) for c in sugeridas}
+    if not todas:  # os exemplos também precisam saber quais são dinheiro
+        dinheiro, _ = _ler_amostra(con, tabela, sugeridas, "")
+    exemplos = _exemplos(con, tabela, sugeridas, dinheiro)
     return [[{"coluna": c, "titulo": s.titulos[c], "exemplos": exemplos[c]}
              for c in ordem] for ordem in ordens]
 
 
-def _com_os_valores(
-    con: duckdb.DuckDBPyConnection, tabela: str, colunas: list[str], valores: str
-) -> set[str]:
-    """Das `colunas`, as que em alguma linha têm um dos `valores` do indicador de cancelamento."""
-    achadas = set()
-    for c in colunas:
-        sql, params = indicador_sql(f'"{c}"', valores)
-        # Só nos distintos: normalizar cada linha de todas as colunas demora várias vezes mais.
-        distintos = f'SELECT DISTINCT "{c}" FROM "{tabela}"'
-        r = con.execute(f"SELECT bool_or({sql}) FROM ({distintos})", params).fetchone()
-        if r and r[0]:
-            achadas.add(c)
-    return achadas
+def _celulas_sql(tabela: str, colunas: list[str], onde: str) -> str:
+    """Uma linha por célula: a posição da coluna em `colunas`, o texto e a linha da planilha.
+
+    Assim a expressão que lê o valor é uma só. Com uma por coluna, só planejar a consulta de uma
+    base de 70 colunas leva mais de um segundo. O texto é porque a lista só aceita um tipo, e quem
+    lê a célula já a converte.
+    """
+    textos = ", ".join(f'CAST("{c}" AS VARCHAR)' for c in colunas)
+    return (f"SELECT unnest(range({len(colunas)})) AS {_COLUNA}, "
+            f"unnest([{textos}]) AS {_CELULA}, "
+            f'rowid AS {_LINHA} FROM "{tabela}" WHERE {onde}')
+
+
+def _ler_amostra(
+    con: duckdb.DuckDBPyConnection, tabela: str, colunas: list[str], cancelamento: str
+) -> tuple[set[str], set[str]]:
+    """Das `colunas`, as que parecem dinheiro e as que têm um dos valores de `cancelamento`.
+
+    Numa base grande, um valor raro do indicador pode ficar fora da amostra. Isso só muda a ordem
+    das sugestões, e com ela quais são as primeiras; nunca o que é lembrado ou comparado.
+    """
+    if not colunas:
+        return set(), set()
+    cancela, params = indicador_sql(_CELULA, cancelamento)
+    celulas = _celulas_sql(tabela, colunas, colunas_valor.na_amostra_sql(con, tabela))
+    # Só nos distintos: ler o valor de cada célula, uma a uma, demora quase o dobro.
+    distintas = f"SELECT {_COLUNA}, {_CELULA}, count(*) AS {_VEZES} FROM ({celulas}) GROUP BY 1, 2"
+    lidas = (f"SELECT {_COLUNA}, {_VEZES}, {vazio_sql(_CELULA)} AS {_VAZIO}, "
+             f"{valor_sql(_CELULA)} AS {_NUMERO}, {cancela} AS {_CANCELA} FROM ({distintas})")
+    dinheiro, cancelam = set(), set()
+    for i, preenchidas, numeros, centavos, tem in con.execute(
+            f"SELECT {_COLUNA}, COALESCE(sum({_VEZES}) FILTER (NOT {_VAZIO}), 0), "
+            f"COALESCE(sum({_VEZES}) FILTER ({_NUMERO} IS NOT NULL), 0), "
+            f"{colunas_valor.tem_centavos_sql(_NUMERO)}, bool_or({_CANCELA}) "
+            f"FROM ({lidas}) GROUP BY 1", params).fetchall():
+        if colunas_valor.parece_dinheiro(preenchidas, numeros, centavos):
+            dinheiro.add(colunas[i])
+        if tem:
+            cancelam.add(colunas[i])
+    return dinheiro, cancelam
 
 
 def _exemplos(
-    con: duckdb.DuckDBPyConnection, tabela: str, coluna: str, *, valor: bool
-) -> list[str]:
-    """Os primeiros valores distintos e não vazios, na ordem da planilha, como a tela os escreve."""
-    ref = f'"{coluna}"'
-    # Apelidos com espaço, que nenhum cabeçalho dá: um nome de coluna como "v" ou "n" tomaria o
-    # lugar do apelido, aqui ou dentro de `como_na_tela_sql`.
-    celula, linha = '"a celula"', '"a linha"'
-    texto = como_na_tela_sql(
-        celula, valor=valor, ponto_milhar=valor and usa_ponto_milhar(con, tabela, coluna))
-    primeiras = (f'SELECT {ref} AS {celula}, rowid AS {linha} FROM "{tabela}" '
-                 f"WHERE rowid < {_LINHAS_DE_EXEMPLO}")
-    return [r[0] for r in con.execute(
-        f"SELECT {texto} FROM ({primeiras}) WHERE NOT {vazio_sql(celula)} "
-        f"GROUP BY 1 ORDER BY min({linha}) LIMIT {_EXEMPLOS}").fetchall()]
+    con: duckdb.DuckDBPyConnection, tabela: str, colunas: list[str], dinheiro: set[str]
+) -> dict[str, list[str]]:
+    """Os primeiros valores distintos e não vazios de cada coluna, como a tela os escreve."""
+    valores = [c for c in colunas if c in dinheiro]
+    exemplos = _primeiros(con, tabela, [c for c in colunas if c not in dinheiro])
+    exemplos |= _primeiros(con, tabela, valores, valor=True)
+    # Saber se "1.234" é 1234 pede a coluna inteira: só se lê quando os exemplos dependem disso.
+    com_milhar = _primeiros(con, tabela, valores, valor=True, ponto_milhar=True)
+    for c in valores:
+        if com_milhar[c] != exemplos[c] and usa_ponto_milhar(con, tabela, c):
+            exemplos[c] = com_milhar[c]
+    return exemplos
+
+
+def _primeiros(
+    con: duckdb.DuckDBPyConnection, tabela: str, colunas: list[str], *,
+    valor: bool = False, ponto_milhar: bool = False,
+) -> dict[str, list[str]]:
+    """`_exemplos` de colunas que se escrevem do mesmo jeito."""
+    primeiros: dict[str, list[str]] = {c: [] for c in colunas}
+    if not colunas:
+        return primeiros
+    texto = como_na_tela_sql(_CELULA, valor=valor, ponto_milhar=ponto_milhar)
+    celulas = _celulas_sql(tabela, colunas, f"rowid < {_LINHAS_DE_EXEMPLO}")
+    for i, exemplo in con.execute(
+            f"SELECT {_COLUNA}, {texto} FROM ({celulas}) WHERE NOT {vazio_sql(_CELULA)} "
+            "GROUP BY 1, 2 QUALIFY row_number() OVER "
+            f"(PARTITION BY {_COLUNA} ORDER BY min({_LINHA})) <= {_EXEMPLOS} "
+            f"ORDER BY {_COLUNA}, min({_LINHA})").fetchall():
+        primeiros[colunas[i]].append(exemplo)
+    return primeiros

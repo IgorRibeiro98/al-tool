@@ -380,10 +380,23 @@ def parecem_dinheiro(
         ref = f't."{c}"'
         n = valor_sql(ref)
         partes.append(f"count(*) FILTER (NOT {vazio_sql(ref)}), count({n}), "
-                      f"COALESCE(bool_or({n} <> trunc({n})), false)")
-    total = con.execute(f'SELECT count(*) FROM "{tabela}"').fetchone()[0]  # type: ignore[index]
-    passo = max(1, total // _AMOSTRA)
+                      f"{tem_centavos_sql(n)}")
     r = con.execute(f'SELECT {", ".join(partes)} FROM (SELECT * FROM "{tabela}" '
-                    f"WHERE rowid % {passo} = 0) t").fetchone() or ()
-    return [c for i, c in enumerate(colunas)
-            if r[3 * i] and r[3 * i + 1] >= 0.95 * r[3 * i] and r[3 * i + 2]]
+                    f"WHERE {na_amostra_sql(con, tabela)}) t").fetchone() or ()
+    return [c for i, c in enumerate(colunas) if parece_dinheiro(*r[3 * i:3 * i + 3])]
+
+
+def na_amostra_sql(con: duckdb.DuckDBPyConnection, tabela: str) -> str:
+    """Condição que deixa umas 10 mil linhas, espalhadas; a tabela com menos de 20 mil vai inteira."""
+    total = con.execute(f'SELECT count(*) FROM "{tabela}"').fetchone()[0]  # type: ignore[index]
+    return f"rowid % {max(1, total // _AMOSTRA)} = 0"
+
+
+def tem_centavos_sql(n: str) -> str:
+    """Agregado: algum dos números `n` não é inteiro."""
+    return f"COALESCE(bool_or({n} <> trunc({n})), false)"
+
+
+def parece_dinheiro(preenchidas: int, numeros: int, centavos: bool) -> bool:
+    """O critério, com as contagens de uma coluna e o `tem_centavos_sql` dela."""
+    return bool(preenchidas and numeros >= 0.95 * preenchidas and centavos)
