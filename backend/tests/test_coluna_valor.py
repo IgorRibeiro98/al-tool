@@ -10,6 +10,7 @@ from cenario import Cenario
 from fastapi.testclient import TestClient
 
 from altool.api.app import create_app
+from altool.services import colunas_valor
 from altool.services.atribuicoes import AtribuicaoService
 from altool.services.jobs import process_pending_once
 from altool.services.keys import KeysService
@@ -429,3 +430,70 @@ def test_api(c: Cenario) -> None:
     assert api.put("/api/bases/999/coluna-valor", json={"coluna": "valor"}).status_code == 404
     assert api.get("/api/bases/999/coluna-valor").status_code == 404
     assert "ABS" in json.dumps(api.get(f"/api/bases/{a}/columns").json())
+
+
+# ------------------------------------------------------------- a derivada em outra base
+
+
+APP = {"do_app": 1, "derivada": None}
+DA_PLANILHA = {"do_app": 0, "derivada": None}
+
+
+@pytest.mark.parametrize("coluna,lado,listadas,valor,esperado", [
+    ("abs_valor", "a", {"valor": DA_PLANILHA, "abs_valor": {"do_app": 1, "derivada": "ABS"}}, "valor", ("valor", "ABS")),
+    ("inverter_a_valor", "a", {"valor": DA_PLANILHA, "inverter_a_valor": {"do_app": 1, "derivada": "INVERTER"}}, "valor", ("valor", "MESMO")),
+    ("inverter_valor", "a", {"valor": DA_PLANILHA, "inverter_valor": APP}, None, ("valor", "INVERTER")),
+    ("inverter_valor", "b", {"valor": DA_PLANILHA, "inverter_valor": {"do_app": 1, "derivada": "INVERTER"}}, "valor", ("valor", "INVERTER")),
+    ("inverter_a_vista", "b", {"a_vista": DA_PLANILHA, "inverter_a_vista": APP}, None, ("a_vista", "INVERTER")),
+    ("abs_valor_2", "b", {"valor": DA_PLANILHA, "abs_valor_2": APP}, None, ("valor", "ABS")),
+    ("abs_da_nota", "a", {"abs_da_nota": DA_PLANILHA}, None, ("abs_da_nota", None)),  # veio da planilha
+    ("abs_valor", "a", {}, None, ("valor", "ABS")),  # base da regra excluída: vale o prefixo
+    ("nota", "a", {}, None, ("nota", None)),
+    ("inverter_a_valor", "a", {}, None, ("valor", "MESMO")),
+    # Cópia de botão sempre troca o sinal: na Base A, é a da coluna "a_x", e não a `Inverter`.
+    ("inverter_a_vista", "a", {"a_vista": DA_PLANILHA, "vista": DA_PLANILHA, "inverter_a_vista": APP},
+     None, ("a_vista", "INVERTER")),
+    # Sem a coluna de valor para dizer a fonte, o efeito continua o da marca.
+    ("inverter_a_valor", "a", {"valor": DA_PLANILHA, "inverter_a_valor": {"do_app": 1, "derivada": "INVERTER"}},
+     None, ("valor", "MESMO")),
+    # O `_2` é do título repetido: a fonte existe com ele.
+    ("abs_valor_2", "a", {"valor": DA_PLANILHA, "valor_2": DA_PLANILHA, "abs_valor_2": APP},
+     None, ("valor_2", "ABS")),
+])
+def test_de_onde_sai_a_derivada(coluna, lado, listadas, valor, esperado) -> None:  # type: ignore[no-untyped-def]
+    assert colunas_valor.origem(coluna, lado, listadas, valor) == esperado
+
+
+def test_a_derivada_equivalente_em_outra_base(c: Cenario) -> None:
+    cab = ["Nota", "Total", "Outro"]
+    a, b = c.base("CONTABIL", [cab, [1, -10.5, 2]]), c.base("FISCAL", [cab, [1, -10.5, 2]])
+    de = lambda base, lado, efeito, valor=None: colunas_valor.derivada_de(  # noqa: E731
+        c.store, base, lado, "total", efeito, valor)
+    assert de(a, "a", "ABS", "total") == ("abs_total", None)  # `garantir` vai criar
+    assert de(b, "b", "INVERTER", "total") == ("inverter_total", None)
+    c.bases.definir_coluna_valor(a, "outro")  # a base já tem outra coluna de valor
+    assert de(a, "a", "ABS", "total") == ("abs_total", "ABS")
+    assert de(a, "a", "INVERTER", "total") == ("inverter_total", "INVERTER")
+    assert de(a, "a", "MESMO", "total") == ("total", None)  # nunca `inverter_total`, que troca o sinal
+    nome, _ = colunas_valor.criar_manual(c.store, c.data, a, "total", "ABS")
+    assert de(a, "a", "ABS", "total") == (nome, None)
+    nome, _ = colunas_valor.criar_manual(c.store, c.data, a, "total", "INVERTER")
+    assert de(a, "a", "INVERTER", "total") == (nome, None)
+    assert de(a, "a", "MESMO", "total") == ("total", None)
+
+
+def test_a_inverter_da_base_a_que_ja_existe_vale_como_o_mesmo_valor(c: Cenario) -> None:
+    a = c.base("CONTABIL", [CAB, [1, -10]])
+    de = lambda efeito: colunas_valor.derivada_de(c.store, a, "a", "valor", efeito, "valor")  # noqa: E731
+    assert de("MESMO") == ("inverter_a_valor", None)  # `garantir` vai criar
+    c.bases.definir_coluna_valor(a, "valor")
+    assert de("MESMO") == ("inverter_a_valor", None)
+    assert de("INVERTER") == ("inverter_valor", "INVERTER")
+
+
+def test_o_nome_previsto_que_e_da_planilha_nao_serve(c: Cenario) -> None:
+    a = c.base("CONTABIL", [["Valor", "ABS Valor"], [-10, "do Excel"]])
+    de = lambda: colunas_valor.derivada_de(c.store, a, "a", "valor", "ABS", "valor")  # noqa: E731
+    assert de() == ("abs_valor", "ABS")
+    c.bases.definir_coluna_valor(a, "valor")
+    assert de() == ("abs_valor_2", None)

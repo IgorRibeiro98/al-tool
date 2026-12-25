@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import duckdb
@@ -25,10 +26,13 @@ from . import versoes
 
 ABS = "ABS"
 INVERTER = "INVERTER"
+MESMO = "MESMO"  # o valor como está: a `Inverter` da Base A
 _TITULOS = {ABS: "ABS", INVERTER: "Inverter"}
 # Na Base A o nome é outro de propósito: `inverter_x` já é a coluna manual, que troca o sinal
 # também na A. Uma configuração que a usa não pode receber outra coisa com o mesmo nome.
 _PREFIXO_INVERTER = {"CONTABIL": "inverter_a_", "FISCAL": "inverter_"}
+# Os começos de nome de uma derivada ou cópia; o mais comprido antes do que ele contém.
+_PREFIXOS = ("abs_", "inverter_a_", "inverter_")
 
 _AMOSTRA = 10_000
 _NOMES_PROVAVEIS = ("valor", "montante")
@@ -160,7 +164,7 @@ def criar_manual(
 
 def _fonte(coluna: str, listadas: dict[str, dict[str, Any]]) -> str:
     """De `abs_x` ou `inverter_x` chega a `x`, para não derivar uma derivada."""
-    for prefixo in ("abs_", "inverter_a_", "inverter_"):
+    for prefixo in _PREFIXOS:
         resto = coluna.removeprefix(prefixo)
         if resto != coluna and resto in listadas:
             return resto
@@ -173,8 +177,67 @@ def origens_possiveis(coluna: str) -> set[str]:
     Como `_fonte`, para quando não há uma base para dizer quais colunas existem.
     """
     return {nome.removeprefix(prefixo)
-            for nome in (coluna, re.sub(r"_\d+$", "", coluna))
-            for prefixo in ("", "abs_", "inverter_a_", "inverter_")}
+            for nome in (coluna, _sem_numero(coluna))
+            for prefixo in ("", *_PREFIXOS)}
+
+
+def _sem_numero(coluna: str) -> str:
+    """`coluna` sem o `_2`, `_3`… do fim."""
+    return re.sub(r"_\d+$", "", coluna)
+
+
+def origem(
+    coluna: str, lado: str, listadas: Mapping[str, Mapping[str, Any]], coluna_valor: str | None
+) -> tuple[str, str | None]:
+    """De que coluna `coluna` sai, e como: ABS, INVERTER (sinal trocado) ou MESMO.
+
+    `listadas` e `coluna_valor` são os da base em que ela está. (`coluna`, None) se não é derivada.
+    """
+    col = listadas.get(coluna)
+    if col is not None and not col["do_app"]:
+        return coluna, None
+    marca = col["derivada"] if col is not None else None
+    if marca == INVERTER and lado == "a":
+        marca = MESMO
+    if marca and coluna_valor:
+        return coluna_valor, marca
+    # Na lista e sem marca é cópia de botão, que troca o sinal também na Base A: ali,
+    # `inverter_a_x` é a cópia da coluna `a_x`.
+    copia = col is not None and not marca
+    efeitos = {"abs_": ABS, "inverter_": INVERTER}
+    if lado == "a" and not copia:
+        efeitos["inverter_a_"] = MESMO
+
+    def fontes(nome: str) -> list[tuple[str, str]]:
+        return [(nome.removeprefix(p), marca or efeitos[p])
+                for p in _PREFIXOS if p in efeitos and nome.startswith(p)]
+
+    achadas = fontes(coluna)
+    for fonte, efeito in achadas + fontes(_sem_numero(coluna)):
+        if fonte in listadas:
+            return fonte, efeito
+    return achadas[0] if achadas else (coluna, None)
+
+
+def derivada_de(
+    store: MetadataStore, base_id: int, lado: str, fonte: str, efeito: str, valor: str | None
+) -> tuple[str, str | None]:
+    """A derivada de `fonte` com esse `efeito` nesta base: o nome e o que falta criar.
+
+    A operação é a que falta pedir a `criar_manual`, ou None. `valor` é a coluna de valor da
+    rodada neste lado, já com o nome que tem nesta base.
+    """
+    listadas = _listadas(store, base_id)
+    escolhida = atual(store, base_id)
+    # As marcadas antes das cópias de botão: o app as recalcula quando o valor muda.
+    do_app = sorted((n for n, col in listadas.items() if col["do_app"]),
+                    key=lambda n: not listadas[n]["derivada"])
+    for nome in (*do_app, *sorted(previstas(store, base_id, valor))):
+        if origem(nome, lado, listadas, escolhida) == (fonte, efeito):
+            return nome, None
+    if efeito == MESMO:  # a própria fonte: `inverter_x` trocaria o sinal
+        return fonte, None
+    return f"{efeito.lower()}_{fonte}", efeito
 
 
 def definir(store: MetadataStore, data: DuckDBStore, base_id: int, coluna: str) -> None:
@@ -266,26 +329,33 @@ def recalcular(
 
 
 def sugerir(store: MetadataStore, data: DuckDBStore, base_id: int) -> list[str]:
-    """Colunas que parecem dinheiro, numa amostra: 95% de números e algum com centavos.
-
-    Alíquota, peso e quantidade também passam: serve para sugerir, não para decidir.
-    """
+    """Colunas que parecem dinheiro, para escolher a de valor; as de nome mais provável antes."""
     with data.use() as con:
         tabela = _tabela(store, base_id)
         listadas = _listadas(store, base_id)
         cols = [n for n in listadas if _fonte(n, listadas) == n]
-        if not cols:
-            return []
-        partes = []
-        for c in cols:
-            ref = f't."{c}"'
-            n = valor_sql(ref)
-            partes.append(f"count(*) FILTER (NOT {vazio_sql(ref)}), count({n}), "
-                          f"COALESCE(bool_or({n} <> trunc({n})), false)")
-        total = con.execute(f'SELECT count(*) FROM "{tabela}"').fetchone()[0]  # type: ignore[index]
-        passo = max(1, total // _AMOSTRA)
-        r = con.execute(f'SELECT {", ".join(partes)} FROM (SELECT * FROM "{tabela}" '
-                        f"WHERE rowid % {passo} = 0) t").fetchone() or ()
-    boas = [c for i, c in enumerate(cols)
-            if r[3 * i] and r[3 * i + 1] >= 0.95 * r[3 * i] and r[3 * i + 2]]
+        boas = parecem_dinheiro(con, tabela, cols)
     return sorted(boas, key=lambda c: not any(p in c for p in _NOMES_PROVAVEIS))
+
+
+def parecem_dinheiro(
+    con: duckdb.DuckDBPyConnection, tabela: str, colunas: Sequence[str]
+) -> list[str]:
+    """Das `colunas`, as que numa amostra têm 95% de números e algum com centavos.
+
+    Alíquota, peso e quantidade também passam: serve para sugerir, não para decidir.
+    """
+    if not colunas:
+        return []
+    partes = []
+    for c in colunas:
+        ref = f't."{c}"'
+        n = valor_sql(ref)
+        partes.append(f"count(*) FILTER (NOT {vazio_sql(ref)}), count({n}), "
+                      f"COALESCE(bool_or({n} <> trunc({n})), false)")
+    total = con.execute(f'SELECT count(*) FROM "{tabela}"').fetchone()[0]  # type: ignore[index]
+    passo = max(1, total // _AMOSTRA)
+    r = con.execute(f'SELECT {", ".join(partes)} FROM (SELECT * FROM "{tabela}" '
+                    f"WHERE rowid % {passo} = 0) t").fetchone() or ()
+    return [c for i, c in enumerate(colunas)
+            if r[3 * i] and r[3 * i + 1] >= 0.95 * r[3 * i] and r[3 * i + 2]]
