@@ -81,11 +81,12 @@ def _difere(con: duckdb.DuckDBPyConnection, tabela: str, coluna: str, expr: str)
 
 def _alvo(
     con: duckdb.DuckDBPyConnection, tabela: str, listadas: dict[str, dict[str, Any]],
-    nome: str, expr: str, *, derivada: str | None,
+    nome: str, expr: str, *, derivada: str | None, copia_de: tuple[str, str] | None = None,
 ) -> tuple[str, bool]:
     """A coluna para guardar `expr`, e se falta gravar: `nome`, ou `nome_2`… se ele é de outra coisa.
 
     Só serve uma coluna existente se já tem esses valores, ou se é do mesmo dono (`derivada`).
+    Cópia de botão não tem marca: o dono é a coluna e a operação (`copia_de`) que o nome diz.
     """
     existentes = colunas_da_tabela(con, tabela)
     n, alvo = 1, nome
@@ -94,7 +95,9 @@ def _alvo(
         if col is None or col["derivada"] or col["excel_name"] == alvo:  # não veio da planilha
             if not _difere(con, tabela, alvo, expr):
                 return alvo, False
-            if col is not None and col["derivada"] == derivada:
+            # "b": cópia de botão troca o sinal nos dois lados, e `inverter_a_x` é a de `a_x`.
+            if col is not None and col["derivada"] == derivada and (
+                    derivada or origem(alvo, "b", listadas, None) == copia_de):
                 return alvo, True
         n += 1
         alvo = f"{nome}_{n}"
@@ -154,7 +157,8 @@ def criar_manual(
         tabela = _tabela(store, base_id)
         expr = _expressao(f'"{coluna}"', op, troca_sinal=True,
                           ponto_milhar=usa_ponto_milhar(con, tabela, coluna))
-        nome, falta = _alvo(con, tabela, listadas, nome, expr, derivada=None)
+        nome, falta = _alvo(con, tabela, listadas, nome, expr, derivada=None,
+                            copia_de=(coluna, op))
         tabela = _gravar_na_base(store, con, base_id, tabela, {nome: expr} if falta else {})
         with store.tx() as tx:
             _listar(tx, base_id, nome, nome, None)

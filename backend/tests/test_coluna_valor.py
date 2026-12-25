@@ -538,3 +538,45 @@ def test_a_copia_ambigua_nao_serve_a_nenhuma_das_fontes(c: Cenario, op: str, ocu
         # Só pode vir com a operação a criar, que confere os valores; nunca como a que já existe.
         assert colunas_valor.derivada_de(c.store, b, "b", fonte, op, None) == (
             f"{op.lower()}_{fonte}", op)
+
+
+# ------------------------------------------------------- um botão não regrava a cópia de outra
+
+
+@pytest.mark.parametrize("op,ocupado,sinal", [
+    ("ABS", "ABS Total", ["10.0", "20.0"]), ("INVERTER", "Inverter Total", ["10.0", "20.0"])])
+def test_a_copia_de_outra_coluna_nao_e_regravada(
+    c: Cenario, op: str, ocupado: str, sinal: list[str]
+) -> None:
+    b = c.base("FISCAL", [["Total", "Total", ocupado], [-10, -20, "do Excel"]])
+    primeira, _ = colunas_valor.criar_manual(c.store, c.data, b, "total", op)
+    segunda, _ = colunas_valor.criar_manual(c.store, c.data, b, "total_2", op)
+    assert primeira == f"{op.lower()}_total_2"
+    assert segunda != primeira
+    assert [_valores(c, b, primeira), _valores(c, b, segunda)] == [[sinal[0]], [sinal[1]]]
+
+
+def test_a_coluna_da_planilha_com_o_nome_da_copia_nao_e_regravada(c: Cenario) -> None:
+    a = c.base("CONTABIL", [["Valor", "abs_valor"], [-10, "do Excel"]])
+    nome, _ = colunas_valor.criar_manual(c.store, c.data, a, "valor", "ABS")
+    assert nome == "abs_valor_2"
+    assert _valores(c, a, "abs_valor") == ["do Excel"]
+
+
+@pytest.mark.parametrize("cabecalho,coluna,op,nome,depois", [
+    (["Valor"], "valor", "ABS", "abs_valor", "30.0"),
+    (["Valor"], "valor", "INVERTER", "inverter_valor", "30.0"),
+    # Na Base A, a cópia de botão da coluna "A Valor" não é a `Inverter` de "Valor".
+    (["A Valor", "Valor"], "a_valor", "INVERTER", "inverter_a_valor", "30.0"),
+    (["Valor", "ABS Valor"], "valor", "ABS", "abs_valor_2", "30.0"),
+])
+def test_a_copia_velha_e_refeita_com_o_mesmo_nome(
+    c: Cenario, cabecalho: list[str], coluna: str, op: str, nome: str, depois: str
+) -> None:
+    a = c.base("CONTABIL", [cabecalho, [-10] * len(cabecalho)])
+    assert colunas_valor.criar_manual(c.store, c.data, a, coluna, op) == (nome, False)
+    tabela = c.bases.get_base(a)["tabela_sqlite"]
+    with c.data.use() as con:
+        con.execute(f'UPDATE "{tabela}" SET "{coluna}" = \'-30\'')
+    assert colunas_valor.criar_manual(c.store, c.data, a, coluna, op) == (nome, True)
+    assert _valores(c, a, nome) == [depois]
