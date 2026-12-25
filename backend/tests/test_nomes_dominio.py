@@ -87,6 +87,18 @@ def test_achar(coluna: str, titulo: str, nomes: list[Nome], achado: Achado) -> N
     assert achar(coluna, titulo, BASE, nomes) == achado
 
 
+def test_entre_dois_layouts_parecidos_vale_o_mais_parecido() -> None:
+    quatro, seis = AQUI[:4], (*AQUI, "Nova")  # 80% e 83% em comum com o desta base
+    nomes = [Nome("Período", "x", quatro), Nome("Série", "y", seis)]
+    for na_ordem in (nomes, nomes[::-1]):
+        assert achar("c", "Comp", BASE, na_ordem) == Achado(LEMBRADA, "s_rie")
+
+
+def test_o_titulo_e_um_nome_de_outro_layout_apontam_colunas_diferentes() -> None:
+    nomes = [Nome("Período", "per_odo", LONGE)]
+    assert achar("serie", "Serie", BASE, nomes) == Achado(ESCOLHER, None, ("per_odo", "s_rie"))
+
+
 def test_uma_coluna_nao_ocupa_dois_lugares_da_mesma_chave() -> None:
     reconhecida, igual = Achado(RECONHECIDA, "valor"), Achado(IGUAL, "valor")
     escolher = Achado(ESCOLHER, None, ("valor",))

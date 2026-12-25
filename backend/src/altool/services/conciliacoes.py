@@ -132,7 +132,9 @@ class ConciliacaoService:
     def conferir_nomes(self, body: dict[str, Any]) -> dict[str, Any]:
         """O que mudou de nome nas bases do pedido (`Conferencia.conferir`). Não grava nada."""
         with self._store.tx():  # uma versão só das regras e das bases
-            return self.nomes.conferir(*self._para_conferir(body))
+            conferencia, a_sugerir = self.nomes.conferir(*self._para_conferir(body))
+        self.nomes.sugerir(a_sugerir)  # fora da transação: as outras telas não esperam
+        return conferencia
 
     def confirmar_nomes(self, body: dict[str, Any]) -> dict[str, Any]:
         """Guarda os nomes em `confirmadas` e devolve a nova conferência.
@@ -143,7 +145,9 @@ class ConciliacaoService:
         with self._store.tx():
             job, bases = self._para_conferir(body)
             self.nomes.confirmar(job, bases, body.get("confirmadas") or [])
-            return self.nomes.conferir(job, bases)
+            conferencia, a_sugerir = self.nomes.conferir(job, bases)
+        self.nomes.sugerir(a_sugerir)
+        return conferencia
 
     def _para_conferir(
         self, body: dict[str, Any]

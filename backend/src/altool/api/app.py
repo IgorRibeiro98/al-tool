@@ -39,6 +39,7 @@ from .routers.debug import router as debug_router
 from .routers.keys import keys_pairs_router, keys_router
 from .routers.license import router as license_router
 from .routers.maintenance import router as maintenance_router
+from .routers.nomes_de_coluna import router as nomes_de_coluna_router
 
 
 def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = None) -> FastAPI:
@@ -120,6 +121,7 @@ def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = No
     app.include_router(keys_router, prefix="/api")
     app.include_router(keys_pairs_router, prefix="/api")
     app.include_router(maintenance_router, prefix="/api")
+    app.include_router(nomes_de_coluna_router, prefix="/api")
     app.include_router(debug_router, prefix="/api")
     for r in ALL_CONFIG_ROUTERS:
         app.include_router(r, prefix="/api")
