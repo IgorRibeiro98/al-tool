@@ -7,7 +7,9 @@ substituindo toda a matemática manual de batch/RAM da v1.
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 import duckdb
 
@@ -22,6 +24,36 @@ def connect(db_path: str | os.PathLike[str] | None = None) -> duckdb.DuckDBPyCon
         con.execute(f"SET temp_directory='.tmp-{os.getpid()}'")
     _ensure_excel_extension(con)
     return con
+
+
+def configurar_sessao(con: duckdb.DuckDBPyConnection) -> None:
+    """O que vale só para a sessão: cada cursor novo precisa receber de novo.
+
+    O resto de `connect` (threads, memória, pasta temporária, extensões) vale para o banco.
+    """
+    # Sidecar headless: sem barra de progresso no stderr.
+    con.execute("SET enable_progress_bar=false")
+
+
+def colunas_da_tabela(con: duckdb.DuckDBPyConnection, tabela: str) -> set[str]:
+    """As que ela tem mesmo. `base_columns` pode ter menos: a ABS de antes sai da lista e fica aqui."""
+    return {d[0] for d in con.execute(f'SELECT * FROM "{tabela}" LIMIT 0').description}
+
+
+@contextmanager
+def transacao(con: duckdb.DuckDBPyConnection) -> Iterator[None]:
+    """Os comandos aparecem juntos para quem lê por outro cursor, ou nenhum aparece.
+
+    Não aninhe: um `begin()` dentro de outro falha e aborta a transação de fora, cujo `commit`
+    então descarta o trabalho sem avisar.
+    """
+    con.begin()
+    try:
+        yield
+    except BaseException:
+        con.rollback()
+        raise
+    con.commit()
 
 
 def _ensure_excel_extension(con: duckdb.DuckDBPyConnection) -> None:
@@ -56,8 +88,7 @@ def _apply_pragmas(con: duckdb.DuckDBPyConnection) -> None:
     con.execute(f"PRAGMA threads={threads}")
     # Deixa o DuckDB spillar para disco em vez de estourar RAM.
     con.execute("PRAGMA memory_limit='1GB'")
-    # Sidecar headless: sem barra de progresso no stderr.
-    con.execute("SET enable_progress_bar=false")
+    configurar_sessao(con)
 
 
 def duckdb_version() -> str:

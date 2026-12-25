@@ -8,6 +8,7 @@ por polling. `process` é o processador chamado pelo JobWorker.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from math import ceil
 from pathlib import Path
@@ -16,8 +17,11 @@ from typing import Any
 import re
 import unicodedata
 
+import duckdb
+
 from ..domain.avisos import ALERTA, Aviso
 from ..domain.chaves import normalizar_parte
+from ..domain.periodo import normalizar_periodo
 from ..engine.conciliacao import KeyDef
 from ..engine.data_store import DuckDBStore
 from ..engine.export_combined import (
@@ -32,11 +36,16 @@ from ..engine.export_combined import (
 from ..engine.pipeline import CancelamentoConfig, EstornoConfig, run_conciliacao
 from ..engine.uniao import Parte, unir_bases
 from ..metadata.store import MetadataStore
-from . import busca, colunas_valor, fotografia, verificacao, versoes
+from . import busca, colunas_valor, fotografia, notas, verificacao, versoes
 from .avisos import AvisosService
 from .configs import ConfigsService
+from .jobs import EM_ANDAMENTO, latest_job, mark
+from .maintenance import apagar_exportado, apagar_pasta
+from .pendencias import o_que_falta
+from .tela_atrasada import conferir as conferir_o_que_a_tela_mostrou
 
 TABLE = "jobs_conciliacao"
+_log = logging.getLogger(__name__)
 
 _MEDIA = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -56,9 +65,8 @@ _CAMPOS_DO_JOB = {
 
 
 def _export_dir() -> Path:
-    d = Path(os.environ.get("EXPORT_DIR") or (Path(os.environ.get("DATA_DIR", ".")) / "exports"))
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    # Quem cria é a exportação: excluir não pode depender de a pasta estar ao alcance.
+    return Path(os.environ.get("EXPORT_DIR") or (Path(os.environ.get("DATA_DIR", ".")) / "exports"))
 
 
 class ConciliacaoService:
@@ -71,6 +79,18 @@ class ConciliacaoService:
 
     # ------------------------------------------------------------------ create
     def create_job(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Com um `identificador` já usado, devolve a que ele criou. TelaAtrasada se algo mudou desde
+        o que a tela mostrou (`mostrado`)."""
+        # Conferir e criar na mesma transação: outra janela pode mudar a regra, ou repetir o pedido, no meio.
+        with self._store.tx():
+            return self._criar(body)
+
+    def _criar(self, body: dict[str, Any]) -> dict[str, Any]:
+        identificador = body.get("identificador") or None
+        # A resposta da primeira vez pode ter se perdido.
+        if identificador and (ja := self._store.query_one(
+                f"SELECT id FROM {TABLE} WHERE identificador = ?", (identificador,))):
+            return _publico(self._job(int(ja["id"])) or {})
         job: dict[str, Any] = {
             coluna: _int_or_none(body.get(campo)) for campo, coluna in _CAMPOS_DO_JOB.items()}
         job["etapas"] = _etapas_pedidas(body.get("etapas"), job)
@@ -82,24 +102,40 @@ class ConciliacaoService:
             job[lado] = json.dumps(ids) if len(ids) > 1 else None
             if ids:
                 job[uma] = ids[0]
-        self._conferir_regras(job)
-        if self._fotos.importadas(job):
-            bases = self._fotos.bases(job)
-            self._conferir_colunas(self._fotos.montar({**job, "id": 0}, bases), bases)
+        lido = self._fotos.com_regra(job)
+        if mostrado := body.get("mostrado"):
+            conferir_o_que_a_tela_mostrou(self._store, mostrado, self._regras_usadas(lido), [
+                int(i) for campo in ("basesContabeis", "basesFiscais") for i in body.get(campo) or []])
+        self._conferir_regras(lido)
+        if self._fotos.importadas(lido):
+            bases = self._fotos.bases(lido)
+            self._conferir_colunas(lido, self._fotos.montar({**lido, "id": 0}, bases), bases)
         with self._store.tx() as con:
             cur = con.execute(
-                f"INSERT INTO {TABLE} (nome, status, {', '.join(job)}, pipeline_stage, "
-                f"pipeline_progress) VALUES (?, 'PENDING', {'?, ' * len(job)}'queued', 0)",
-                (body.get("nome"), *job.values()),
+                f"INSERT INTO {TABLE} (nome, status, {', '.join(job)}, identificador, pipeline_stage, "
+                f"pipeline_progress) VALUES (?, 'PENDING', {'?, ' * len(job)}?, 'queued', 0)",
+                (body.get("nome"), *job.values(), identificador),
             )
             jid = int(cur.lastrowid or 0)
         return _publico(self._job(jid) or {})
 
+    def _regras_usadas(self, job: Any) -> dict[str, dict[str, Any] | None]:
+        """As das etapas do job, como estão agora. None: não existe mais."""
+        etapas = fotografia.etapas(job)
+        obter = {"estorno": self._configs.get_estorno, "cancelamento": self._configs.get_cancelamento,
+                 "mapeamento": self._configs.get_mapeamento}
+        return {**({"conciliacao": job["regra"]} if "regra" in job else {}),
+                **{tipo: ler(int(i)) for tipo, ler in obter.items()
+                   if (i := job[f"config_{tipo}_id"])
+                   and ("conciliacao" if tipo == "mapeamento" else tipo) in etapas}}
+
     def _conferir_regras(self, job: Any) -> None:
         """Uma regra escolhida e excluída depois não pode ser ignorada em silêncio."""
         etapas = fotografia.etapas(job)
+        lida = job.get("regra")
         for regra, obter, nome in (
-            ("conciliacao", self._configs.get_conciliacao, "conciliação"),
+            ("conciliacao", lambda i: lida if "regra" in job else self._configs.get_conciliacao(i),
+             "conciliação"),
             ("estorno", self._configs.get_estorno, "estorno"),
             ("cancelamento", self._configs.get_cancelamento, "cancelamento"),
             ("mapeamento", self._configs.get_mapeamento, "mapeamento"),
@@ -109,24 +145,32 @@ class ConciliacaoService:
                 raise ValueError(f"Escolha a configuração de {nome}.")
             if config_id and obter(int(config_id)) is None:
                 raise ValueError(f"A configuração de {nome} escolhida não existe mais.")
+        if lida:
+            verificacao.conferir_chaves(lida["chaves_contabil"], lida["chaves_fiscal"])
 
     def _conferir_colunas(
-        self, foto: dict[str, Any], bases: dict[str, list[dict[str, Any]]]
+        self, job: Any, foto: dict[str, Any], bases: dict[str, list[dict[str, Any]]]
     ) -> None:
         """Levanta `ColunasAusentes` se a configuração usa coluna que alguma base não tem."""
         def na_tabela(base: dict[str, Any]) -> set[str]:
-            with self._data.use() as con:
+            # `ler`: quem está criando uma conciliação não pode esperar a que está rodando.
+            with self._data.ler() as con:
                 return {d[0] for d in con.execute(
                     f'SELECT * FROM "{base["tabela"]}" LIMIT 0').description}
 
-        def conferir(lado: str, base: dict[str, Any]) -> list[str]:
+        def conferir(lado: str, base: dict[str, Any]) -> list[verificacao.Falta]:
             valor = foto["valor_a" if lado == "base_a" else "valor_b"]
             colunas = {c["nome"] for c in base["colunas"]} | colunas_valor.previstas(
                 self._store, base["id"], valor)
-            # A tabela pode ter colunas fora da lista (ABS de uma escolha anterior). Só a consulta
-            # em caso de falta: o banco pode estar ocupado com outro trabalho.
-            return verificacao.faltas_da_base(foto, lado, base["nome"], colunas) and (
-                verificacao.faltas_da_base(foto, lado, base["nome"], colunas | na_tabela(base)))
+            titulos = {**{c["nome"]: c["titulo"] for c in base["colunas"]},
+                       **self._fotos.titulos_da_regra(job, lado)}
+
+            def faltando(existentes: set[str]) -> list[verificacao.Falta]:
+                return verificacao.faltas_da_base(
+                    foto, lado, base["id"], _rotulo_da_base(base), existentes, titulos)
+
+            # A tabela pode ter colunas fora da lista (ABS de uma escolha anterior).
+            return faltando(colunas) and faltando(colunas | na_tabela(base))
 
         if faltas := [f for lado in fotografia.LADOS for b in bases[lado] for f in conferir(lado, b)]:
             raise verificacao.ColunasAusentes(faltas)
@@ -134,26 +178,30 @@ class ConciliacaoService:
     # ------------------------------------------------------------------ process
     def process(self, job: Any) -> None:
         job_id = int(job["id"])
+        job = self._fotos.com_regra(job)
         self._conferir_regras(job)
-        bases = self._fotos.bases(job)
-        previa = self._fotos.montar(job, bases)
-        self._conferir_colunas(previa, bases)
-        # Antes da fotografia definitiva, para que ABS e Inverter façam parte dela.
-        for lado, valor in (("base_a", previa["valor_a"]), ("base_b", previa["valor_b"])):
-            for base in bases[lado]:
-                colunas_valor.garantir(self._store, self._data, base["id"], valor)
-        bases = self._fotos.bases(job)
-        foto = self._fotos.montar(job, bases)
-        avisos = [*verificacao.aviso_mapeamento(foto.pop("mapeamentos_ignorados")),
-                  *verificacao.aviso_inversao_dupla(foto),
-                  *verificacao.avisos_de_varias_bases(foto, bases)]
-        with self._store.tx() as con:
-            con.execute(f"UPDATE {TABLE} SET fotografia=? WHERE id=?",
-                        (json.dumps(foto, ensure_ascii=False), job_id))
-
-        a, b, e, c = foto["base_a"], foto["base_b"], foto["estorno"], foto["cancelamento"]
         result_table = f"conciliacao_result_{job_id}"
+        # A trava começa antes de ver quais são as tabelas: outra janela pode trocá-las ou apagá-las.
         with self._data.use() as con:
+            if not self.existe(job_id):  # excluída enquanto se esperava: ninguém apagaria o que se criasse
+                raise ValueError("A conciliação foi excluída.")
+            bases = self._fotos.bases(job)
+            previa = self._fotos.montar(job, bases)
+            self._conferir_colunas(job, previa, bases)
+            # Antes da fotografia definitiva, para que ABS e Inverter façam parte dela.
+            for lado, valor in (("base_a", previa["valor_a"]), ("base_b", previa["valor_b"])):
+                for base in bases[lado]:
+                    colunas_valor.garantir(self._store, self._data, base["id"], valor)
+            bases = self._fotos.bases(job)
+            foto = self._fotos.montar(job, bases)
+            avisos = [*verificacao.aviso_mapeamento(foto.pop("mapeamentos_ignorados")),
+                      *verificacao.aviso_inversao_dupla(foto),
+                      *verificacao.avisos_de_varias_bases(foto, bases)]
+            with self._store.tx() as tx:
+                tx.execute(f"UPDATE {TABLE} SET fotografia=? WHERE id=?",
+                           (json.dumps(foto, ensure_ascii=False), job_id))
+
+            a, b, e, c = foto["base_a"], foto["base_b"], foto["estorno"], foto["cancelamento"]
             for lado in fotografia.LADOS:
                 if len(bases[lado]) > 1:
                     valores = {x["nome"] for x in foto[lado]["colunas"] if x["monetaria"]} | {
@@ -170,14 +218,22 @@ class ConciliacaoService:
                 cancelamento=CancelamentoConfig(**c) if c else None,
                 table_a=a and a["tabela"], table_b=b and b["tabela"],
                 result=result_table, conciliar=fotografia.CONCILIACAO in foto["etapas"],
+                etapa=lambda nome: self._set_etapa(job_id, nome),
             )
-        self._avisos.registrar("conciliacao", job_id, [*feito.avisos, *avisos])
-        with self._store.tx() as con:
-            con.execute(
-                f"UPDATE {TABLE} SET pipeline_stage='done', pipeline_progress=100, "
-                "result_table_name=?, updated_at=datetime('now') WHERE id=?",
-                (result_table, job_id),
-            )
+            try:
+                resumo = json.dumps(notas.contar(con, result_table), ensure_ascii=False)
+            except Exception as erro:  # a contagem é acessória; a mensagem pode ter dado do cliente
+                _log.warning("Conciliação %s: contagem não gravada (%s)",
+                             job_id, type(erro).__name__)
+                resumo = None
+            # Ainda com a trava: a exclusão, que espera por ela, apaga também os avisos.
+            self._avisos.registrar("conciliacao", job_id, [*feito.avisos, *avisos])
+            with self._store.tx() as tx:
+                tx.execute(
+                    f"UPDATE {TABLE} SET pipeline_stage='done', pipeline_progress=100, "
+                    "result_table_name=?, resumo=?, updated_at=datetime('now') WHERE id=?",
+                    (result_table, resumo, job_id),
+                )
 
     # ------------------------------------------------------------------ read
     def list_jobs(self, *, page: int = 1, page_size: int = 20, status: str | None = None) -> dict:
@@ -190,21 +246,120 @@ class ConciliacaoService:
             f"SELECT * FROM {TABLE}{where} ORDER BY id DESC LIMIT ? OFFSET ?",
             params + (page_size, offset),
         )
+        jobs = [dict(r) for r in rows]
+        bases = self._bases_da_lista(jobs)
+        avisos = self._avisos.resumir("conciliacao", [j["id"] for j in jobs])
         return {
             "page": page, "pageSize": page_size, "total": total,
             "totalPages": ceil(total / page_size) if page_size else 0,
-            "data": [_publico(dict(r)) for r in rows],
+            "data": [{**_publico(j), "bases": bases[j["id"]],
+                      "avisos": avisos[j["id"]]["quantidade"]} for j in jobs],
         }
+
+    def _bases_da_lista(self, jobs: list[dict[str, Any]]) -> dict[int, dict[str, list[Any]]]:
+        """Por job, as bases de cada lado. Antes de rodar, faltando uma, o lado fica vazio."""
+        rodaram = {job["id"] for job in jobs if job["fotografia"]}
+        return {i: {x: [] if excluidas[x] and i not in rodaram else bases[x] for x in "ab"}
+                for i, (bases, excluidas) in self._bases_dos_jobs(jobs).items()}
+
+    def _bases_dos_jobs(
+        self, jobs: list[dict[str, Any]]
+    ) -> dict[int, tuple[dict[str, list[Any]], dict[str, list[int]]]]:
+        """Por job, (as bases de cada lado, os ids das que foram excluídas).
+
+        As bases são as da fotografia, também as excluídas, ou, antes de rodar, as de hoje.
+        `linhas` é sempre a de hoje; None se a base foi excluída ou ainda não foi contada. Um job
+        estragado fica com os lados vazios; não derruba a lista.
+        """
+        out: dict[int, dict[str, list[Any]]] = {j["id"]: {"a": [], "b": []} for j in jobs}
+        ids: dict[int, dict[str, list[int]]] = {j["id"]: {"a": [], "b": []} for j in jobs}
+        for job in jobs:
+            try:
+                if job["fotografia"]:
+                    out[job["id"]] = bases = _bases_da_foto(json.loads(job["fotografia"]))
+                    ids[job["id"]] = {x: [b["id"] for b in bases[x]] for x in "ab"}
+                else:
+                    previstas = self._fotos.ids(job, tolerante=True)
+                    ids[job["id"]] = {x: previstas[f"base_{x}"] for x in "ab"}
+            except Exception as e:
+                _log.warning("Conciliação %s sem as bases na lista (%s)",
+                             job["id"], type(e).__name__)
+        hoje = self._bases_de_hoje(
+            [i for lados in ids.values() for lado in lados.values() for i in lado])
+        for job in jobs:
+            lados = out[job["id"]]
+            if not job["fotografia"]:
+                for x in "ab":
+                    lados[x] = [{"id": i, "nome": hoje[i]["nome"], "periodo": hoje[i]["periodo"]}
+                                for i in ids[job["id"]][x] if i in hoje]
+            _completar_periodo(lados, hoje)
+            for base in (*lados["a"], *lados["b"]):
+                base["linhas"] = hoje[base["id"]]["linhas"] if base["id"] in hoje else None
+        return {j: (out[j], {x: [i for i in lados[x] if i not in hoje] for x in "ab"})
+                for j, lados in ids.items()}
+
+    def _bases_de_hoje(self, ids: list[int]) -> dict[int, dict[str, Any]]:
+        """O cadastro atual das que ainda existem, em uma consulta."""
+        unicos = tuple(set(ids))
+        if not unicos:
+            return {}
+        return {r["id"]: {"nome": str(r["nome"] or f"Base {r['id']}"),
+                          "periodo": r["periodo"] or None, "linhas": r["linhas"]}
+                for r in self._store.query_all(
+                    "SELECT id, nome, periodo, linhas FROM bases "
+                    f"WHERE id IN ({', '.join('?' * len(unicos))})", unicos)}
+
+    def pendencias(self) -> list[dict[str, Any]]:
+        """O que falta conciliar (`o_que_falta`). Só o SQLite: o DuckDB pode estar ocupado."""
+        lendo = {r["base_id"] for r in self._store.query_all(
+            f"SELECT base_id FROM ingest_jobs WHERE status IN {EM_ANDAMENTO}")}
+        bases = [
+            {"id": r["id"], "tipo": r["tipo"], "nome": str(r["nome"] or f"Base {r['id']}"),
+             "periodo": r["periodo"], "linhas": r["linhas"],
+             "pronta": bool(r["tabela_sqlite"]) or r["id"] in lendo}
+            for r in self._store.query_all(
+                "SELECT id, tipo, nome, periodo, linhas, tabela_sqlite FROM bases")]
+        jobs = [dict(r) for r in self._store.query_all(
+            f"SELECT * FROM {TABLE} WHERE status IN {('DONE', *EM_ANDAMENTO)}")]
+        jobs = [j for j in jobs if fotografia.CONCILIACAO in _etapas_gravadas(j)]
+        das_rodadas = self._bases_da_lista(jobs)
+        hoje = {b["id"]: b["periodo"] for b in bases}
+        concluidas: list[dict[str, list[Any]]] = []
+        em_andamento: list[dict[str, list[Any]]] = []
+        for job in jobs:
+            # A pessoa pode ter corrigido o período; o da fotografia vale para a base excluída.
+            (concluidas if job["status"] == "DONE" else em_andamento).append(
+                {x: [hoje.get(b["id"], b["periodo"]) for b in das_rodadas[job["id"]][x]]
+                 for x in "ab"})
+        return o_que_falta(bases, concluidas, em_andamento=em_andamento)
+
+    def existe(self, job_id: int) -> bool:
+        return self._store.query_one(f"SELECT 1 FROM {TABLE} WHERE id = ?", (job_id,)) is not None
 
     def get_with_metrics(self, job_id: int) -> dict[str, Any] | None:
         job = self._job(job_id)
         if job is None:
             return None
-        foto = json.loads(job["fotografia"]) if job.get("fotografia") else {}
-        bases = {lado: [{"nome": p["nome"], "periodo": p["periodo"]} for p in
-                        fotografia.partes(foto.get(f"base_{lado}")) if p["nome"]] for lado in "ab"}
-        return {"job": {**_publico(job), "bases": bases},
+        lados, excluidas = self._bases_dos_jobs([job])[job_id]
+        bases = {lado: [{k: v for k, v in b.items() if k != "linhas"} for b in do_lado]
+                 for lado, do_lado in lados.items()}
+        return {"job": {**_publico(job), **self._nomes_das_regras(job), "bases": bases,
+                        "basesExcluidas": excluidas},
                 "metrics": self._metrics(job)}
+
+    def _nomes_das_regras(self, job: dict[str, Any]) -> dict[str, str | None]:
+        """O nome de hoje. None: a rodada não usou a regra (sem id no job) ou ela foi excluída."""
+        nomes: dict[str, str | None] = {}
+        for regra, obter in (
+            ("conciliacao", self._configs.get_conciliacao),
+            ("estorno", self._configs.get_estorno),
+            ("cancelamento", self._configs.get_cancelamento),
+            ("mapeamento", self._configs.get_mapeamento),
+        ):
+            config_id = job[f"config_{regra}_id"]
+            config = obter(int(config_id)) if config_id else None
+            nomes[f"config_{regra}_nome"] = config["nome"] if config else None
+        return nomes
 
     def resultado(
         self, job_id: int, *, page: int = 1, page_size: int = 50,
@@ -216,8 +371,9 @@ class ConciliacaoService:
         table = job.get("result_table_name") or f"conciliacao_result_{job_id}"
         foto = json.loads(job["fotografia"]) if job.get("fotografia") else None
         colunas = busca.colunas_pesquisaveis(foto, fotografia.pares_ligados(foto)) if foto else {}
-        with self._data.use() as con:
-            if not _table_exists(con, table):
+        with self._data.ler() as con:
+            # Job em andamento não mostra resultado, mesmo que a tabela já exista.
+            if job["status"] in EM_ANDAMENTO or not _table_exists(con, table):
                 return {"page": page, "pageSize": page_size, "total": 0, "totalPages": 0,
                         "data": [], "keys": [], "searchColumns": [], "rowColumns": []}
             cols = [d[0] for d in con.execute(f'SELECT * FROM "{table}" LIMIT 0').description]
@@ -251,6 +407,42 @@ class ConciliacaoService:
             "rowColumns": _colunas_da_linha(foto),
         }
 
+    def notas(self, job_id: int, **filtros: Any) -> dict[str, Any] | None:
+        """O resultado por nota (`notas.listar`). None: o job ou o resultado dele não existe mais."""
+        job = self._job(job_id)
+        if job is None:
+            return None
+        table = job.get("result_table_name") or f"conciliacao_result_{job_id}"
+        foto = json.loads(job["fotografia"]) if job.get("fotografia") else None
+        vazia = notas.vazia(**filtros)
+        with self._data.ler() as con:
+            # Job em andamento não mostra resultado, mesmo que a tabela já exista.
+            if job["status"] in EM_ANDAMENTO:
+                return vazia
+            if not _table_exists(con, table):
+                return None if job["status"] == "DONE" else vazia
+            try:
+                return notas.listar(con, tabela=table, foto=foto, **filtros)
+            except duckdb.CatalogException as e:  # o resultado existe, a tabela de uma base não
+                _log.warning("Conciliação %s sem uma das tabelas dela: %s", job_id, e)
+                return None
+
+    def nota(self, job_id: int, nota_id: str, **colunas: Any) -> dict[str, Any] | None:
+        """Uma nota com o detalhe (`notas.uma`). None: não há o que abrir."""
+        job = self._job(job_id)
+        if job is None or job["status"] in EM_ANDAMENTO:
+            return None
+        table = job.get("result_table_name") or f"conciliacao_result_{job_id}"
+        foto = json.loads(job["fotografia"]) if job.get("fotografia") else None
+        with self._data.ler() as con:
+            if not _table_exists(con, table):
+                return None
+            try:
+                return notas.uma(con, tabela=table, foto=foto, nota_id=nota_id, **colunas)
+            except duckdb.CatalogException as e:  # o resultado existe, a tabela de uma base não
+                _log.warning("Conciliação %s sem uma das tabelas dela: %s", job_id, e)
+                return None
+
     # ------------------------------------------------------------------ export
     def exportar(
         self, job_id: int, sheets: list[str] | None = None
@@ -267,7 +459,7 @@ class ConciliacaoService:
         if job.get("status") != "DONE":
             return 409, {"error": "job not completed yet"}
         arq = job.get("arquivo_exportado")
-        if sheets is None and arq and Path(arq).exists():
+        if sheets is None and arq and os.path.exists(arq):
             return 200, {"path": arq, "filename": Path(arq).name}
         sel = normalize_sheets(sheets)
         with self._store.tx() as con:
@@ -293,58 +485,82 @@ class ConciliacaoService:
         job = self._job(job_id)
         if job is None:
             raise ValueError("job de conciliação não encontrado")
-        if job.get("fotografia"):
+        antiga = not job.get("fotografia")
+        if not antiga:
             foto = json.loads(job["fotografia"])
         else:  # job de versão anterior do app: só resta a configuração atual
-            foto = self._fotos.montar(job)
+            foto = self._fotos.montar(
+                self._fotos.com_regra(job, como_antes=True), sem_fotografia=True)
             self._avisos.registrar("conciliacao", job_id, [Aviso(
                 "JOB_SEM_FOTOGRAFIA", ALERTA,
                 "Conciliação feita em versão anterior do app: o arquivo usa a base e a "
                 "configuração de hoje. Se elas mudaram, rode a conciliação de novo.", 1)])
         meta_a, meta_b = (foto[lado] and self._sheet_meta(foto[lado], foto[valor])
                           for lado, valor in (("base_a", "valor_a"), ("base_b", "valor_b")))
-        key_ids = [k["id"] for k in foto["chaves"]]
-
         table = job.get("result_table_name") or f"conciliacao_result_{job_id}"
-        out_path = _export_dir() / f"{_safe_filename(job.get('nome'), job_id)}.zip"
+        pasta = _export_dir() / str(job_id)
+        out_path = pasta / f"{_safe_filename(job.get('nome'), job_id)}.zip"
         self._set_export(job_id, "STARTING", 0)
-        try:
-            with self._data.use() as con:
+        # A trava vai até o caminho gravado: a exclusão vê o arquivo ou a exportação vê que sumiu.
+        with self._data.use() as con:
+            job = self._job(job_id)
+            if job is None:
+                raise ValueError("job de conciliação não encontrado")
+            try:
+                # Sem fotografia, a regra pode ter mudado de chaves desde a rodada: valem as
+                # colunas que o resultado tem.
+                key_ids = (_chaves_do_resultado(con, table) if antiga
+                           else [k["id"] for k in foto["chaves"]])
                 export_zip(
                     con, str(out_path), result_table=table, meta_a=meta_a, meta_b=meta_b,
                     key_ids=key_ids, mapping_pairs=fotografia.pares_ligados(foto),
-                    sheets=_planilhas(foto, sheets),
+                    sheets=_planilhas(foto, key_ids, sheets),
                     inverter=foto["inverter"],
                     progress=lambda code, pct: self._set_export(job_id, code, pct),
                 )
-        except Exception:
-            self._set_export(job_id, "FAILED", None)
-            raise
-        with self._store.tx() as con:
-            con.execute(
-                f"UPDATE {TABLE} SET arquivo_exportado=?, export_status='READY', "
-                "export_progress=100, updated_at=datetime('now') WHERE id=?",
-                (str(out_path), job_id),
-            )
+            except Exception as e:
+                # O motivo primeiro: a tela pode consultar entre uma gravação e a outra.
+                mark(self._store, "export_jobs", int(export_row["id"]), "FAILED", str(e) or "erro")
+                self._set_export(job_id, "FAILED", None)
+                raise
+            with self._store.tx() as tx:
+                tx.execute(
+                    f"UPDATE {TABLE} SET arquivo_exportado=?, export_status='READY', "
+                    "export_progress=100, updated_at=datetime('now') WHERE id=?",
+                    (str(out_path), job_id),
+                )
+            anterior = job.get("arquivo_exportado")
+            if anterior:
+                apagar_exportado(self._store, Path(anterior), _export_dir())
 
     def export_status(self, job_id: int) -> dict[str, Any] | None:
         job = self._job(job_id)
         if job is None:
             return None
+        status, progresso, erro = job["export_status"], job["export_progress"], None
+        ultima = latest_job(self._store, "export_jobs", "conciliacao_id", job_id)
+        if ultima and ultima["status"] == "FAILED":
+            # Se falhou antes de começar, ou o app fechou antes, a conciliação ainda diz "na fila".
+            if status not in (None, "READY", "DONE", "FAILED"):
+                status, progresso = "FAILED", None
+            erro = ultima["erro"] if status == "FAILED" else None
         return {
-            "id": job_id, "export_status": job.get("export_status"),
-            "export_progress": job.get("export_progress"),
-            "arquivo_exportado": job.get("arquivo_exportado"),
+            "id": job_id, "export_status": status, "export_progress": progresso,
+            "arquivo_exportado": job["arquivo_exportado"], "erro": erro,
         }
 
     def download_info(self, job_id: int) -> dict[str, Any] | None:
         job = self._job(job_id)
         arq = job.get("arquivo_exportado") if job else None
-        if not arq or not Path(arq).exists():
+        if not arq or not os.path.exists(arq):
             return None
         p = Path(arq)
         return {"path": str(p), "filename": p.name,
                 "media_type": _MEDIA.get(p.suffix.lower(), "application/octet-stream")}
+
+    def _set_etapa(self, job_id: int, etapa: str) -> None:
+        with self._store.tx() as con:
+            con.execute(f"UPDATE {TABLE} SET pipeline_stage=? WHERE id=?", (etapa, job_id))
 
     def _set_export(self, job_id: int, status: str, progress: float | None) -> None:
         with self._store.tx() as con:
@@ -354,20 +570,36 @@ class ConciliacaoService:
             )
 
     def delete(self, job_id: int) -> dict[str, Any]:
-        job = self._job(job_id)
-        table = (job or {}).get("result_table_name") or f"conciliacao_result_{job_id}"
+        falhas = 0
         with self._data.use() as con:
+            # Lido com a trava: uma exportação pode ter acabado de gravar o caminho.
+            job = self._job(job_id)
+            table = (job or {}).get("result_table_name") or f"conciliacao_result_{job_id}"
             for t in (table, f"conciliacao_{job_id}_a", f"conciliacao_{job_id}_b"):
                 con.execute(f'DROP TABLE IF EXISTS "{t}"')
-        with self._store.tx() as con:
-            con.execute(f"DELETE FROM {TABLE} WHERE id = ?", (job_id,))
+            with self._store.tx() as tx:
+                tx.execute(f"DELETE FROM {TABLE} WHERE id = ?", (job_id,))
+            if job:
+                falhas = self._apagar_exportados(job_id, job.get("arquivo_exportado"))
         self._avisos.apagar("conciliacao", job_id)
         if job and job.get("fotografia"):
             foto = json.loads(job["fotografia"])
             for lado in fotografia.LADOS:
                 for parte in fotografia.partes(foto[lado]):
                     versoes.limpar(self._store, self._data, parte["id"])
-        return {"success": True}
+        return {"success": True, "failedFiles": falhas}
+
+    def _apagar_exportados(self, job_id: int, gravado: str | None) -> int:
+        """A pasta da conciliação e o ZIP de versão anterior. Devolve quantos arquivos ficaram."""
+        pasta = _export_dir() / str(job_id)
+        falhas = apagar_pasta(pasta)[1]
+        try:
+            if gravado and not Path(gravado).resolve().is_relative_to(pasta.resolve()):
+                falhas += apagar_exportado(self._store, Path(gravado), _export_dir())
+        except OSError as e:
+            _log.warning("Não foi possível apagar %s: %s", gravado, e)
+            falhas += 1
+        return falhas
 
     # ------------------------------------------------------------------ helpers
     def _job(self, job_id: int) -> dict[str, Any] | None:
@@ -388,9 +620,9 @@ class ConciliacaoService:
 
     def _metrics(self, job: dict[str, Any]) -> dict[str, Any]:
         table = job.get("result_table_name") or f"conciliacao_result_{job['id']}"
-        with self._data.use() as con:
-            if not _table_exists(con, table):
-                return {"totalRows": 0, "byStatus": [], "byGroup": []}
+        with self._data.ler() as con:
+            if job["status"] in EM_ANDAMENTO or not _table_exists(con, table):
+                return {"totalRows": 0, "byStatus": [], "byGroup": [], "notas": None}
             total = con.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
             by_status = [
                 {"status": r[0], "count": r[1]}
@@ -404,7 +636,8 @@ class ConciliacaoService:
                     f'SELECT grupo, count(*) FROM "{table}" GROUP BY grupo ORDER BY 2 DESC'
                 ).fetchall()
             ]
-        return {"totalRows": total, "byStatus": by_status, "byGroup": by_group}
+            contagem = notas.contar(con, table)
+        return {"totalRows": total, "byStatus": by_status, "byGroup": by_group, "notas": contagem}
 
 
 def _etapas_pedidas(pedidas: Any, job: dict[str, Any]) -> str:
@@ -421,15 +654,64 @@ def _etapas_pedidas(pedidas: Any, job: dict[str, Any]) -> str:
 
 def _publico(job: dict[str, Any]) -> dict[str, Any]:
     """O job como a API devolve: as etapas em lista e sem o que é interno."""
-    internos = {"fotografia", "bases_a", "bases_b"}
+    internos = {"fotografia", "bases_a", "bases_b", "identificador"}
     return {**{k: v for k, v in job.items() if k not in internos},
-            "etapas": fotografia.etapas(job)}
+            "etapas": _etapas_gravadas(job), "resumo": _resumo_gravado(job)}
 
 
-def _planilhas(foto: dict[str, Any], pedidas: list[str] | None) -> list[str]:
+def _etapas_gravadas(job: dict[str, Any]) -> list[str]:
+    try:
+        return fotografia.etapas(job)
+    except (ValueError, TypeError):  # não é JSON, ou não é uma lista
+        _log.warning("Conciliação %s com as etapas ilegíveis", job.get("id"))
+        return []
+
+
+def _resumo_gravado(job: dict[str, Any]) -> dict[str, Any] | None:
+    try:
+        return json.loads(job["resumo"]) if job.get("resumo") else None
+    except ValueError:
+        _log.warning("Conciliação %s com o resumo ilegível", job.get("id"))
+        return None
+
+
+def _rotulo_da_base(base: dict[str, Any]) -> str:
+    """"Razão, 11/2025": bases de meses diferentes costumam ter o mesmo nome."""
+    return ", ".join(x for x in (base["nome"], base["periodo"]) if x)
+
+
+def _bases_da_foto(foto: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    return {x: [{"id": p["id"], "nome": p["nome"], "periodo": p["periodo"]} for p in
+                fotografia.partes(foto.get(f"base_{x}"))
+                # Id que não é número é fotografia estragada, e derrubaria a consulta de todas.
+                if p["nome"] and isinstance(p["id"], int)] for x in "ab"}
+
+
+def _completar_periodo(
+    bases: dict[str, list[dict[str, Any]]], hoje: dict[int, dict[str, Any]]
+) -> None:
+    """Fotografia sem período (as de antes de "partes"): vale o de hoje, se a base existe.
+
+    `periodoChave` é para a tela juntar e comparar períodos escritos de jeitos diferentes.
+    """
+    for base in (*bases["a"], *bases["b"]):
+        if base["periodo"] is None and base["id"] in hoje:
+            base["periodo"] = hoje[base["id"]]["periodo"]
+        base["periodoChave"] = normalizar_periodo(base["periodo"])
+
+
+def _chaves_do_resultado(con: Any, table: str) -> list[str]:
+    """As colunas de chave de um resultado: as que ficam entre `difference` e `a_values`."""
+    cols = [d[0] for d in con.execute(f'SELECT * FROM "{table}" LIMIT 0').description]
+    return cols[cols.index("difference") + 1:cols.index("a_values")]
+
+
+def _planilhas(
+    foto: dict[str, Any], key_ids: list[str], pedidas: list[str] | None
+) -> list[str]:
     """As pedidas que existem neste job: só das bases usadas, e Comparativo só se conciliou."""
     existem = [SHEET_A] * bool(foto["base_a"]) + [SHEET_B] * bool(foto["base_b"])
-    if foto["chaves"]:
+    if key_ids:
         existem.append(SHEET_COMBINED)
     return [p for p in normalize_sheets(pedidas) if p in existem] or existem
 
@@ -438,12 +720,9 @@ def _colunas_da_linha(foto: dict[str, Any] | None) -> list[dict[str, str]]:
     """Sem chaves para mostrar, o que identifica a linha: documento, estorno e indicador."""
     if foto is None or foto["chaves"]:
         return []
-    e, c = foto["estorno"], foto["cancelamento"]
-    usadas = [("base_a", e[x]) for x in ("col_a", "col_b") if e] + (
-        [("base_b", c["coluna"])] if c else [])
     return [{"id": nome, "label": next(
         (x["titulo"] for x in foto[lado]["colunas"] if x["nome"] == nome), nome)}
-        for lado, nome in usadas]
+        for lado, nomes in fotografia.colunas_da_regra(foto).items() for nome in nomes]
 
 
 def _por_periodo(con: Any, foto: dict[str, Any], linhas: list[dict[str, Any]]) -> None:
@@ -478,13 +757,13 @@ def _parse_sheets(export_row: Any) -> list[str] | None:
 def _safe_filename(nome: object, job_id: int) -> str:
     """Nome de arquivo seguro a partir do nome do job (fiel à v1): sem acento/char inseguro.
 
-    Remove diacríticos, mantém só [a-zA-Z0-9-_. espaço] e troca espaços por '_'. Vazio →
-    `conciliacao_{job_id}`.
+    Remove diacríticos, mantém só [a-zA-Z0-9-_. espaço], troca espaços por '_' e corta em 80
+    caracteres. Vazio → `conciliacao_{job_id}`.
     """
     raw = str(nome).strip() if nome and str(nome).strip() else f"conciliacao_{job_id}"
     no_accents = unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode("ascii")
     sanitized = re.sub(r"[^a-zA-Z0-9\-_. ]+", "", no_accents)
-    sanitized = re.sub(r"\s+", "_", sanitized).strip("_")
+    sanitized = re.sub(r"\s+", "_", sanitized).strip("_")[:80].rstrip("_")
     return sanitized or f"conciliacao_{job_id}"
 
 

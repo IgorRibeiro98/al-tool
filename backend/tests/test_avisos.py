@@ -10,6 +10,7 @@ from altool.api.app import create_app
 from altool.domain.avisos import Aviso
 from altool.metadata.store import MetadataStore
 from altool.services.avisos import AvisosService
+from altool.services.conciliacoes import ConciliacaoService
 from altool.services.maintenance import MaintenanceService
 
 
@@ -62,6 +63,12 @@ def test_api(tmp_path) -> None:  # type: ignore[no-untyped-def]
     assert api.get(f"/api/conciliacoes/{job}/avisos").json()["data"][0]["quantidade"] == 2
     for rota in ("bases/99", "conciliacoes/99", "atribuicoes/runs/99"):
         assert api.get(f"/api/{rota}/avisos").status_code == 404
+
+
+def test_ler_os_avisos_nao_conta_o_resultado(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    c, _a, _b, job = _cenario(tmp_path)
+    monkeypatch.setattr(ConciliacaoService, "_metrics", lambda *_: pytest.fail("leu o resultado inteiro"))
+    assert TestClient(create_app(c.store, c.data)).get(f"/api/conciliacoes/{job}/avisos").status_code == 200
 
 
 def test_excluir_o_dono_apaga_os_avisos(tmp_path) -> None:  # type: ignore[no-untyped-def]

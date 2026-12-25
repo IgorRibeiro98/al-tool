@@ -5,8 +5,8 @@
 **Escopo:** Módulo API (`apps/api`)
 
 > **Atenção.** O documento nasceu do código da v1 (Node). A referência hoje é a **conciliação
-> feita pelo contador**; onde ela diverge da v1, vale o que está aqui. As seções 1.1, 1.5, 1.6, 1.6.1, 2.4 a
-> 2.8.1, 2.11 a 2.13, 3.4, 3.5, 3.10, 4, 5 e 7 descrevem o app atual (Python). As demais ainda descrevem a v1.
+> feita pelo contador**; onde ela diverge da v1, vale o que está aqui. As seções 1.1, 1.5 a 1.7, 2.4 a
+> 2.8.1, 2.11 a 2.13, 3.4, 3.5, 3.10, 4, 5, 7 e 8.2.1 descrevem o app atual (Python). As demais ainda descrevem a v1.
 
 Este documento consolida todas as regras de negócio extraídas do código-fonte da API do AL-Tool, organizadas por domínio funcional.
 
@@ -111,6 +111,9 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
 
 - **Quem define:** a base de referência na importação, a tela da base, ou a primeira conciliação
   que usar a base. Vale o que vier primeiro, e a tela pode trocar depois.
+- **Pela referência:** é a coluna com o mesmo título da de lá, pela regra das monetárias (1.7), e não a de
+  mesmo nome interno: "Valor R$" e "Valor R%" dão o mesmo. Se o título não está na planilha, ou se repete
+  numa das duas, nenhuma é escolhida, e o aviso `COLUNA_VALOR_AUSENTE` pede para escolher.
 - As três colunas ficam monetárias.
 - Se a planilha já tem uma coluna com esse nome, a do app se chama `ABS (AL-Tool)`; a original não
   muda.
@@ -121,11 +124,22 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
 - Os botões "Adicionar novas colunas" criam `abs_x` e `inverter_x` para outras colunas. Ali, o
   `INVERTER` troca o sinal nos dois tipos de base.
 
-### 1.7 Limpeza Pós-Ingestão
+### 1.7 Depois da leitura
 
-1. Arquivos fonte (`.xlsx`, `.arrow`) são **removidos** após ingestão bem-sucedida
-2. Caminhos `arquivo_arrow_path` e `arquivo_caminho` são limpos no banco
-3. Flags monetários são copiados da base de referência (quando `reference_base_id` está definido)
+- A planilha enviada fica guardada, porque é dela que se lê de novo. Sai com a base excluída, ou na
+  limpeza de arquivos da manutenção.
+- **Colunas monetárias:** com base de referência (`reference_base_id`), já entram na lista como
+  monetárias as colunas que são monetárias lá. A mesma regra vale para "Usar formato de outra base",
+  na tela da base. Na dúvida, a coluna fica sem a marca: uma chave marcada por engano leria o vazio
+  como zero, e a conciliação mudaria sem aviso.
+  - **Com título:** o mesmo título, sem contar espaços nas pontas nem maiúsculas. Acento conta.
+  - **Título repetido:** se as duas bases o têm o mesmo número de vezes, a primeira vale para a
+    primeira, a segunda para a segunda. Se não, só marca quando todas as de lá são monetárias.
+  - **Sem título:** só a do mesmo lugar na planilha (`col_5`), e se lá ela também não tem título.
+  - As que o app cria (`ABS` e `Inverter`) não contam, de nenhum dos lados: vêm da coluna de valor
+    (1.6.1).
+- **Ler de novo** refaz as marcas: valem as da referência e a da coluna de valor, e as feitas à mão
+  se perdem. O mesmo vale sem referência, ou se ela foi excluída: aí só fica a da coluna de valor.
 
 ### 1.8 Pipeline de Streaming (IDEIA 5)
 
@@ -256,14 +270,42 @@ Se falta outra parte da chave, a linha não usa essa chave.
 
 O job grava uma **fotografia** de bases, colunas, chaves e regras. O export lê só dela: mudar a
 base ou a configuração depois não altera uma conciliação já feita. A exceção é o formato
-monetário das colunas, que segue o atual.
+monetário das colunas, que segue o atual. Uma conciliação feita antes da fotografia é exportada com
+a base e a regra de hoje, mas as colunas de chave são as que o resultado dela já tem.
+
+A rodada lê a regra de conciliação uma vez, ao começar: o que for salvo depois vale na próxima.
 
 ### 2.8.1 Conferência da configuração (`services/verificacao.py`)
 
 - **Chaves:** a configuração guarda quais chaves usa e lê as colunas delas na hora de rodar. Editar
-  uma chave vale na próxima conciliação. Uma chave ou par em uso não pode ser excluído.
+  uma chave vale na próxima conciliação. O tipo de base de uma chave usada por um par ou por uma
+  regra não muda.
+- **Chave que não existe:** um par ou uma regra só passa a citar uma chave que existe e é do lado em
+  que entra. O que a regra já citava não é conferido ao editá-la, e as colunas gravadas continuam.
+- **Chave sem colunas:** a conciliação nunca roda deixando uma chave da regra de fora. Se uma chave
+  não tem colunas num dos lados, o app não cria nem inicia a conciliação e diz qual é.
+- **Nome repetido:** se duas chaves da regra têm o mesmo identificador, ou uma não tem, todas são
+  renomeadas pela ordem (`CHAVE_1`, `CHAVE_2`...), sem perguntar nada: nenhuma fica de fora.
+- **Excluir chave:** um par usado por uma regra de conciliação, ou por uma atribuição não concluída
+  (inclusive a que falhou, que pode ser iniciada de novo), não pode ser excluído. Excluir o par apaga
+  também a chave de cada lado que nenhum outro par e nenhuma regra usa. Uma chave que está num par
+  não é excluída sozinha. O que já foi feito continua abrindo.
+- **Onde é usado:** as listas de pares dizem quais regras e atribuições usam cada um; as de regras,
+  quantas conciliações da lista foram feitas, ou estão sendo feitas, com cada uma.
+- **Excluir uma regra:** o que já foi feito continua abrindo. A conciliação que espera na fila com ela
+  falha. As feitas antes da fotografia ainda a leem ao exportar: sem a regra de conciliação, não geram
+  mais o ZIP; sem o mapeamento, o Comparativo sai sem os pares dele. As listas dizem quantas são
+  (`usos_sem_copia`).
 - **Colunas ausentes:** ao criar a conciliação, e de novo ao iniciar, o app confere chaves, valor,
   estorno e cancelamento. Se falta alguma coluna, não roda e diz qual e em que base.
+- **O que a tela mostrou:** Nova conciliação manda as regras e as bases como as mostrou (`mostrado`). Se desde
+  então, em outra janela, uma regra foi excluída, desativada ou mudou no que altera o resultado, ou se uma
+  base foi excluída, foi ou está sendo lida de novo ou mudou de período, nada é criado (409,
+  `TELA_ATRASADA`), e a tela diz o que mudou (`services/tela_atrasada.py`). Trocar só o nome não impede.
+  Quem não manda `mostrado` usa o que houver. O que muda depois de criada, com ela na fila, vale quando
+  ela rodar.
+- **Pedido repetido:** o pedido de criação pode levar um `identificador`: repetido, devolve a conciliação que
+  já existe. A tela repete o mesmo ao tentar de novo, enquanto o que muda o resultado é o que ela mostrava.
 - **Regra excluída:** se a configuração de estorno, cancelamento ou mapeamento escolhida não existe
   mais, o job falha, em vez de rodar sem ela.
 - **Mapeamento:** vale para qualquer base que tenha as colunas. Par sem coluna gera o aviso
@@ -370,7 +412,12 @@ da chave precisam ter o mesmo número de colunas.
 ### 3.6 Seleção de Colunas
 
 - `selected_columns`: Lista de colunas a copiar da origem
-- Colunas devem existir na base origem (validado em runtime)
+- Colunas devem existir na base origem. Se a base foi lida de novo e não tem mais alguma, a
+  atribuição falha e diz qual, pelo título.
+- **Título das colunas copiadas:** é o da planilha de origem na hora da cópia, guardado com a
+  atribuição (`fotografia`), junto do nome, do período e das linhas das duas bases. Reler ou excluir
+  a base não o muda. Sem título na planilha, ou numa cópia antiga cuja base já foi relida ou
+  excluída, aparece o nome interno.
 
 ### 3.7 Atualização da Base Original
 
@@ -380,10 +427,32 @@ update_original_base: boolean  // default: true
 
 **Quando `true`:** Valores são copiados diretamente para a tabela da base destino.
 
+O que foi gravado **continua na base** quando a atribuição é excluída: some só o resultado e o XLSX.
+Ler a base de novo troca os dados dela pelos do arquivo, e o que foi copiado se perde.
+A atribuição guarda qual era a leitura de cada base quando rodou (`bases.leituras`, que cresce a cada
+leitura): se o número de hoje é outro, a cópia se perdeu. A de versão anterior não o tem, e compara a
+hora da leitura com a da rodada. O app não afirma nem que a cópia se perdeu nem que continua lá quando
+as duas são do mesmo segundo, quando a hora da rodada não está guardada (exportada e sem avisos), ou quando
+uma leitura falhou da rodada em diante: ela pode ter trocado a tabela antes de falhar.
+
+A versão anterior do app lê a base sem mudar `leituras` nem o número de linhas. Ao abrir, uma base que
+trocou de tabela e tem uma leitura que esta versão não fez conta como lida de novo, e também a que tem
+outro número de linhas. Todas são contadas a cada abertura, em segundo plano.
+
 ### 3.8 Tabela de Resultados
 
 - Nome: `atribuicao_result_{runId}`
-- Contém todas as colunas da base destino + colunas copiadas da origem
+- Uma linha para cada linha do destino que achou par: a linha do destino, a da origem e a chave que
+  casou; as colunas copiadas; e as chaves. As outras colunas do destino não entram.
+- Na tela, as copiadas vêm primeiro, depois as chaves e, por fim, as três que dizem de que linha é.
+- A tela conta as linhas a partir da 1, e o XLSX a partir da 0. Ela mostra a chave pelo nome que tinha
+  quando a atribuição rodou.
+- A busca olha o que a tela mostra, como ela escreve (`03/05/2024`, `1.034,00`) e como está guardado
+  (`2024-05-03`, `1034`): as copiadas, inteiras ou em parte; as chaves; o nome da chave que casou; e, para
+  um número inteiro, com ou sem ponto de milhar, a linha com exatamente esse número.
+- Copiadas de mesmo título na planilha dizem também a letra da coluna: "Valor, coluna C". A coluna
+  que o app criou não tem letra; a criada pela versão anterior, só quando é certo que não veio da planilha.
+- Sem nenhum par, a cópia que grava ainda cria na base as colunas que ela não tinha, vazias. A tela diz quais.
 
 ### 3.9 Colunas Reservadas
 
@@ -408,10 +477,22 @@ Para cada chave configurada, uma coluna `CHAVE_n` é criada contendo a chave nor
 
 | Status | Descrição |
 |--------|-----------|
-| `PENDING` | Aguardando execução |
+| `CREATED` | Criada, ainda não iniciada |
+| `PENDING` | Na fila |
 | `RUNNING` | Em execução |
 | `DONE` | Concluído com sucesso |
 | `FAILED` | Falhou (erro em `erro`) |
+
+Ao criar, a tela manda as colunas de cada chave como as mostrou. Se a chave mudou ou foi excluída desde
+então, se uma das bases está sendo lida de novo, ou se a tabela de uma base já lida não tem mais uma
+coluna escolhida, nada é criado (409, com `codigo`). Vale a tabela, e não a lista de colunas: a `ABS` de uma coluna de valor anterior sai da lista,
+continua na tabela e serve de chave. A rodada usa as colunas com que foi criada: mudar a chave em Regras
+vale a partir da próxima. Quem cria sem mandar as colunas usa as que a chave tiver na hora de rodar.
+
+O pedido de criação pode levar um `identificador`: repetido, devolve a atribuição que já existe.
+
+Só `CREATED` e `FAILED` podem ser iniciadas; pedir duas vezes roda uma. Na fila ou rodando, ela não
+pode ser excluída.
 
 ---
 
@@ -543,6 +624,13 @@ qual chave casou a linha, `Estorno c/` ou `NULL`.
 
 O Excel aceita 1.048.576 linhas por aba. Acima disso, o arquivo continua em `Resultado (2)`.
 
+Cada conciliação grava o ZIP na própria pasta, `exports/{id}/nome.zip`, com o nome dela sem
+acentos nem símbolos e com até 80 caracteres. Sem nome aproveitável, `conciliacao_{id}.zip`.
+Excluir a conciliação apaga a pasta. Um ZIP gravado por versão anterior continua baixando de onde
+está, e só é apagado se estiver dentro de `exports/` e nada mais apontar para ele. Arquivo aberto
+em outro programa não impede a exclusão: fica no disco, e a resposta traz a contagem em
+`failedFiles`.
+
 ### 7.2 Valores
 
 - A coluna de valor, `ABS`, `Inverter` e as marcadas como monetárias são números, `#,##0.00`.
@@ -591,15 +679,29 @@ Define correspondência entre colunas de bases diferentes:
   nome: string,
   descricao?: string,
   base_tipo: 'CONTABIL' | 'FISCAL',
-  base_subtipo: string,           // Deve existir em base_subtypes
+  base_subtipo: string,           // Nome de um subtipo; a API não confere se ele existe
   columns: string[]               // Lista de colunas que compõem a chave
 }
 ```
 
 **Validações:**
-- `nome` único por `base_tipo` + `base_subtipo`
-- `columns` não pode ser vazio
-- Cada coluna deve ser string não-vazia
+- Ao criar, `nome` e `columns` não podem ser vazios (400).
+- `nome` pode se repetir, inclusive no mesmo tipo e subtipo. Quem identifica a chave é o id; a tela mostra o que
+  distingue as de mesmo nome.
+- `base_tipo` não muda enquanto um par ou uma regra de conciliação usa a chave (400).
+- Não dá para excluir a que está em uso por um par, por uma regra ou por uma atribuição que ainda pode rodar (409).
+
+### 8.2.1 Subtipos (`base_subtypes`)
+
+O subtipo separa bases do mesmo tipo, como razão e balancete. Bases (`bases.subtype`) e chaves
+(`keys_definitions.base_subtipo`) guardam o **nome** dele, e não o id.
+
+- O nome é gravado sem espaço nas pontas e não pode ser vazio (400).
+- Não há dois com o mesmo nome, sem diferença entre maiúsculas e minúsculas (409).
+- **Renomear** troca o nome também nas bases e nas chaves que o usam, tudo ou nada. Vale quem tem o texto
+  exatamente como estava gravado.
+- **Excluir** não mexe nas bases nem nas chaves: elas continuam com o nome.
+- A lista e a consulta de um trazem quantas `bases` e quantas `chaves` têm o nome dele.
 
 ### 8.3 Pares de Chaves (`keys_pairs`)
 
@@ -612,10 +714,12 @@ Define correspondência entre colunas de bases diferentes:
 ```
 
 **Validações:**
+- Os dois ids são obrigatórios ao criar, e cada chave precisa existir (400).
 - `contabil_key_id` deve referenciar chave com `base_tipo = 'CONTABIL'`
 - `fiscal_key_id` deve referenciar chave com `base_tipo = 'FISCAL'`
-- `base_subtipo` das chaves deve ser compatível
-- Par de IDs deve ser único
+- `nome` e o par de ids podem se repetir, e o subtipo de um lado não é comparado com o do outro.
+- Não dá para excluir o par em uso por uma regra ou por uma atribuição que ainda pode rodar (409). Ao excluir, vão
+  junto as chaves dos lados que mais ninguém usa.
 
 ### 8.4 Configuração de Conciliação (`configs_conciliacao`)
 
@@ -646,7 +750,7 @@ Define correspondência entre colunas de bases diferentes:
   coluna_b: string,          // Coluna de referência B
   coluna_soma: string,       // Coluna de valor para soma
   limite_zero?: number,      // Tolerância (default: 0)
-  ativa?: boolean            // default: true
+  ativa?: boolean            // default: true; ver 8.7
 }
 ```
 
@@ -659,9 +763,21 @@ Define correspondência entre colunas de bases diferentes:
   coluna_indicador: string,  // Coluna que indica status
   valor_cancelado: string,   // Valor que indica cancelamento
   valor_nao_cancelado: string,
-  ativa?: boolean            // default: true
+  ativa?: boolean            // default: true; ver 8.7
 }
 ```
+
+### 8.7 Regra inativa
+
+Só as regras de estorno e de cancelamento têm `ativa`. Com `ativa = false`:
+
+- A regra não é oferecida em Nova conciliação. Se todas as de um tipo estão inativas, a etapa não pode ser marcada.
+- **Rodar de novo** uma conciliação que a usou deixa a regra de fora e diz isso na tela. Se só uma outra do mesmo
+  tipo está ativa, ela entra no lugar.
+- As conciliações já feitas não mudam, e a regra continua na lista de Regras, onde se ativa de novo.
+
+Quem aplica isso é a tela. A API só confere o pedido que diz o que a tela mostrou (ver 2.8.1): sem isso, um que cita
+uma regra inativa roda com ela.
 
 ---
 
@@ -901,6 +1017,8 @@ Ver a seção 1.1.
 | 01/02/2026 | 1.0 | Versão inicial extraída do código-fonte |
 | 23/12/2026 | 1.1 | Valores, chaves, três passadas, estorno e cancelamento conforme o contador |
 | 23/12/2026 | 1.2 | Exportação: números, sinal da Base B, coluna chave e limite de linhas |
+| 24/12/2026 | 1.3 | Subtipos: nome único, e renomear leva junto bases e chaves |
+| 24/12/2026 | 1.4 | Regra inativa; chaves e pares: nomes podem se repetir |
 
 ---
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence, TypedDict
 
 from ..domain.avisos import ALERTA, MAX_EXEMPLOS, Aviso, numero
 from ..domain.chaves import rotulo_chave
@@ -12,44 +12,93 @@ from ..domain.chaves import rotulo_chave
 Par = tuple[str, str]
 
 
-class ColunasAusentes(ValueError):
-    """A configuração usa colunas que as bases não têm. `faltas`: uma frase por coluna."""
+class Falta(TypedDict):
+    """Uma coluna que uma base não tem. A tela se guia por `baseId` e `regras`; o resto é para ler."""
 
-    def __init__(self, faltas: Sequence[str]) -> None:
-        super().__init__("\n".join(faltas))
+    lado: str  # "a" ou "b"
+    coluna: str  # o título na planilha
+    base: str
+    baseId: int
+    regras: list[str]  # as que usam a coluna, na ordem de `REGRAS`
+    mensagem: str
+
+
+REGRAS = ("conciliacao", "estorno", "cancelamento")
+
+
+class ColunasAusentes(ValueError):
+    """A configuração usa colunas que as bases não têm."""
+
+    def __init__(self, faltas: Sequence[Falta]) -> None:
+        super().__init__("\n".join(f["mensagem"] for f in faltas))
         self.faltas = list(faltas)
 
 
-def _usos(fotografia: dict[str, Any], lado: str) -> list[tuple[str, str]]:
-    """[(coluna, para quê)] que a configuração usa em um lado."""
+def _usos(fotografia: dict[str, Any], lado: str) -> list[tuple[str, str, str]]:
+    """[(coluna, para quê, regra)] que a configuração usa em um lado."""
     letra = lado[-1]
-    usos = [(c, rotulo_chave(k["id"])) for k in fotografia["chaves"] for c in k[letra]]
+    chaves = fotografia["chaves"]
+    usos = [(c, rotulo_chave(k["id"]), "conciliacao") for k in chaves for c in k[letra]]
     if valor := fotografia[f"valor_{letra}"]:
-        usos.append((valor, "valor"))
+        # Sem chaves não há conciliação, e o valor é o do estorno.
+        usos.append((valor, "valor", "conciliacao" if chaves else "estorno"))
     if (e := fotografia["estorno"]) and letra == "a":
-        usos += [(e[c], "estorno") for c in ("col_a", "col_b", "col_soma")]
+        usos += [(e[c], "estorno", "estorno") for c in ("col_a", "col_b", "col_soma")]
     if (c := fotografia["cancelamento"]) and letra == "b":
-        usos.append((c["coluna"], "cancelamento"))
+        usos.append((c["coluna"], "cancelamento", "cancelamento"))
     return usos
 
 
+def _ausentes(
+    fotografia: dict[str, Any], lado: str, existentes: set[str]
+) -> dict[str, list[tuple[str, str]]]:
+    """{coluna que a base não tem: [(para quê, regra)]}."""
+    ausentes: dict[str, list[tuple[str, str]]] = {}
+    for coluna, uso, regra in _usos(fotografia, lado):
+        if coluna not in existentes:
+            ausentes.setdefault(coluna, []).append((uso, regra))
+    return ausentes
+
+
+def _frase(coluna: str, usos: Sequence[tuple[str, str]], base: str) -> str:
+    para = ", ".join(dict.fromkeys(uso for uso, _ in usos))
+    return f'A coluna "{coluna}" ({para}) não existe na base "{base}".'
+
+
 def faltas_da_base(
-    fotografia: dict[str, Any], lado: str, nome: str, existentes: set[str]
-) -> list[str]:
-    ausentes: dict[str, list[str]] = {}
-    for coluna, uso in _usos(fotografia, lado):
-        if coluna not in existentes and uso not in ausentes.setdefault(coluna, []):
-            ausentes[coluna].append(uso)
-    return [f'A coluna "{coluna}" ({", ".join(para)}) não existe na base "{nome}".'
-            for coluna, para in ausentes.items()]
+    fotografia: dict[str, Any], lado: str, base_id: int, base: str, existentes: set[str],
+    titulos: Mapping[str, str],
+) -> list[Falta]:
+    """`base` é como a tela chama a base; `titulos`, {coluna: título na planilha}."""
+    faltas: list[Falta] = []
+    for coluna, usos in _ausentes(fotografia, lado, existentes).items():
+        titulo = titulos.get(coluna) or coluna
+        faltas.append({
+            "lado": lado[-1], "coluna": titulo, "base": base, "baseId": base_id,
+            "regras": sorted({regra for _, regra in usos}, key=REGRAS.index),
+            "mensagem": _frase(titulo, usos, base)})
+    return faltas
+
+
+def conferir_chaves(chaves_a: Mapping[str, list[str]], chaves_b: Mapping[str, list[str]]) -> None:
+    """Uma chave sem colunas num lado ficaria de fora, e a conciliação sairia sem avisar."""
+    vazias = [rotulo_chave(k) for k in {**chaves_a, **chaves_b}
+              if not (chaves_a.get(k) and chaves_b.get(k))]
+    if len(vazias) == 1:
+        raise ValueError(f"A {vazias[0]} da regra está sem colunas. "
+                         "Abra a regra e escolha essa chave de novo.")
+    if vazias:
+        raise ValueError(f"{', '.join(vazias)} da regra estão sem colunas. "
+                         "Abra a regra e escolha essas chaves de novo.")
 
 
 def verificar_colunas(
     fotografia: dict[str, Any], colunas_a: set[str], colunas_b: set[str]
 ) -> list[str]:
     """O que a configuração usa e a base não tem: chaves, valor, estorno e cancelamento."""
-    return [f for lado, cols in (("base_a", colunas_a), ("base_b", colunas_b))
-            if fotografia[lado] for f in faltas_da_base(fotografia, lado, fotografia[lado]["nome"], cols)]
+    return [_frase(coluna, usos, fotografia[lado]["nome"])
+            for lado, cols in (("base_a", colunas_a), ("base_b", colunas_b)) if fotografia[lado]
+            for coluna, usos in _ausentes(fotografia, lado, cols).items()]
 
 
 def separar_mapeamento(

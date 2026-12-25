@@ -5,7 +5,8 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-    { ignores: ["dist"] },
+    // O segundo é o arquivo que o Vite cria e apaga ao ler a configuração dele.
+    { ignores: ["dist", "vite.config.ts.timestamp-*.mjs"] },
     {
         extends: [js.configs.recommended, ...tseslint.configs.recommended],
         files: ["**/*.{ts,tsx}"],

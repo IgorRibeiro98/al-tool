@@ -3,24 +3,21 @@ import tailwindcssAnimate from "tailwindcss-animate";
 
 export default {
     darkMode: ["class"],
-    content: ["./pages/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}", "./app/**/*.{ts,tsx}", "./src/**/*.{ts,tsx}"],
-    prefix: "",
+    content: ["./src/**/*.{ts,tsx}"],
     theme: {
-        container: {
-            center: true,
-            padding: "2rem",
-            screens: {
-                "2xl": "1400px",
-            },
-        },
         extend: {
             fontFamily: {
-                sans: ['Inter', 'system-ui', 'sans-serif'],
+                sans: ['"Archivo Variable"', 'system-ui', 'sans-serif'],
             },
             colors: {
                 border: "hsl(var(--border))",
                 input: "hsl(var(--input))",
                 ring: "hsl(var(--ring))",
+                linha: "hsl(var(--linha))",
+                marca: {
+                    aviso: "hsl(var(--marca-aviso))",
+                    erro: "hsl(var(--marca-erro))",
+                },
                 background: "hsl(var(--background))",
                 foreground: "hsl(var(--foreground))",
                 primary: {
@@ -74,32 +71,29 @@ export default {
                     ring: "hsl(var(--sidebar-ring))",
                 },
             },
+            // Menu, diálogo e recolher em 120ms; painel lateral em 180ms.
+            transitionDuration: {
+                120: "120ms",
+                180: "180ms",
+            },
             borderRadius: {
                 lg: "var(--radius)",
                 md: "calc(var(--radius) - 2px)",
                 sm: "calc(var(--radius) - 4px)",
             },
             keyframes: {
-                "accordion-down": {
+                // De ponta a ponta, para uma barra com 35% da largura do trilho.
+                vaivem: {
                     from: {
-                        height: "0",
+                        transform: "translateX(0)",
                     },
                     to: {
-                        height: "var(--radix-accordion-content-height)",
-                    },
-                },
-                "accordion-up": {
-                    from: {
-                        height: "var(--radix-accordion-content-height)",
-                    },
-                    to: {
-                        height: "0",
+                        transform: "translateX(calc(65 / 35 * 100%))",
                     },
                 },
             },
             animation: {
-                "accordion-down": "accordion-down 0.2s ease-out",
-                "accordion-up": "accordion-up 0.2s ease-out",
+                vaivem: "vaivem 1.4s ease-in-out infinite alternate",
             },
         },
     },
