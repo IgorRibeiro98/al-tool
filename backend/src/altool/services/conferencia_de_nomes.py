@@ -8,6 +8,7 @@ troca cada coluna da regra pela da base.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -26,6 +27,8 @@ from . import colunas_valor, fotografia, versoes
 from .busca import como_na_tela_sql
 from .nomes_de_coluna import Dono, colunas_da_planilha, lembrados, lembrar
 from .titulos import titulo_unico
+
+_log = logging.getLogger(__name__)
 
 # Por lado: o campo da base na regra de conciliação.
 _BASE_DA_REGRA = {"base_a": "base_contabil_id", "base_b": "base_fiscal_id"}
@@ -305,7 +308,8 @@ class Conferencia:
         """Põe nas linhas de `conferir` as sugestões, com os valores de exemplo.
 
         Ler os valores demora nas bases grandes: chame fora da transação dos metadados. Da base que
-        foi excluída ou lida de novo nesse meio tempo, as linhas ficam sem sugestão.
+        foi excluída ou lida de novo nesse meio tempo, as linhas ficam sem sugestão; de outro erro
+        de consulta também, e ele é registrado.
         """
         if not a_sugerir:
             return
@@ -313,8 +317,18 @@ class Conferencia:
             for s in a_sugerir:
                 try:
                     sugestoes = _sugestoes(con, s)
-                except (duckdb.CatalogException, duckdb.BinderException):
-                    continue  # a tabela ou a coluna não existe mais
+                except duckdb.OutOfMemoryException:
+                    raise  # a API tem a resposta própria para ela
+                except duckdb.Error:
+                    # O erro pode ter invalidado a transação: as outras bases precisam de outra.
+                    con.execute("ROLLBACK")
+                    con.execute("BEGIN TRANSACTION READ ONLY")
+                    existe = con.execute(
+                        "SELECT 1 FROM information_schema.tables WHERE table_name=?",
+                        [s.base["tabela"]]).fetchone()
+                    if (existe and self._leituras(s.base["id"]) == s.leituras):
+                        _log.exception("Sugestões não lidas da base %s", s.base["id"])
+                    continue
                 if self._leituras(s.base["id"]) == s.leituras:
                     for (linha, _), lista in zip(s.linhas, sugestoes):
                         linha["sugestoes"] = lista
@@ -720,11 +734,16 @@ def _exemplos(
 ) -> list[str]:
     """Os primeiros valores distintos e não vazios, na ordem da planilha, como a tela os escreve."""
     ref = f'"{coluna}"'
+    # Apelidos com espaço, que nenhum cabeçalho dá: um nome de coluna como "v" ou "n" tomaria o
+    # lugar do apelido, aqui ou dentro de `como_na_tela_sql`.
+    celula, linha = '"a celula"', '"a linha"'
     texto = como_na_tela_sql(
-        ref, valor=valor, ponto_milhar=valor and usa_ponto_milhar(con, tabela, coluna))
+        celula, valor=valor, ponto_milhar=valor and usa_ponto_milhar(con, tabela, coluna))
+    primeiras = (f'SELECT {ref} AS {celula}, rowid AS {linha} FROM "{tabela}" '
+                 f"WHERE rowid < {_LINHAS_DE_EXEMPLO}")
     return [r[0] for r in con.execute(
-        f'SELECT {texto} AS v FROM "{tabela}" WHERE rowid < {_LINHAS_DE_EXEMPLO} '
-        f"AND NOT {vazio_sql(ref)} GROUP BY v ORDER BY min(rowid) LIMIT {_EXEMPLOS}").fetchall()]
+        f"SELECT {texto} FROM ({primeiras}) WHERE NOT {vazio_sql(celula)} "
+        f"GROUP BY 1 ORDER BY min({linha}) LIMIT {_EXEMPLOS}").fetchall()]
 
 
 def _impedimento(

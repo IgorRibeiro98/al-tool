@@ -6,7 +6,7 @@ from typing import Any, Callable
 
 from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
+from pydantic import BaseModel, StrictInt, StrictStr, TypeAdapter, ValidationError
 
 from ...services.conciliacoes import ConciliacaoService
 from ...services.tela_atrasada import TelaAtrasada
@@ -25,11 +25,7 @@ class _Confirmada(BaseModel):
     usar: StrictStr
 
 
-class _Confirmacao(BaseModel):
-    """O pedido de criação, mais as colunas confirmadas."""
-
-    model_config = ConfigDict(extra="allow")
-    confirmadas: list[_Confirmada] = []
+_CONFIRMADAS = TypeAdapter(list[_Confirmada])
 
 
 def _responder(fazer: Callable[[], Any], status: int = 200) -> JSONResponse:
@@ -57,8 +53,13 @@ def conferir_nomes(request: Request, body: dict[str, Any] = Body(default={})):  
 
 
 @router.post("/nomes")
-def confirmar_nomes(request: Request, body: _Confirmacao):  # type: ignore[no-untyped-def]
-    return _responder(lambda: _svc(request).confirmar_nomes(body.model_dump()))
+def confirmar_nomes(request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
+    try:
+        _CONFIRMADAS.validate_python(body.get("confirmadas", []))
+    except ValidationError:
+        return JSONResponse(status_code=400, content={
+            "error": "As colunas confirmadas vieram em um formato que não é aceito."})
+    return _responder(lambda: _svc(request).confirmar_nomes(body))
 
 
 @router.get("")

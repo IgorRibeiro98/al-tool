@@ -70,6 +70,20 @@ def test_exemplos_sao_os_primeiros_distintos_e_nao_vazios(api, m: Meses) -> None
     assert {x["coluna"]: x["exemplos"] for x in s["sugestoes"]}["obs_"] == ["b", "a", "c"]
 
 
+@pytest.mark.parametrize("cabecalho", ["V", "v", "N"])
+def test_coluna_com_nome_de_apelido_da_consulta(api, m: Meses, cabecalho: str) -> None:
+    # "v" já foi o apelido do valor de exemplo; "n" é o do número em `como_na_tela_sql`.
+    linhas = [["1", "jan", 1.5, "N", "ok", "isento" if i == 0 else i + 0.5] for i in range(30)]
+    b = m.mes("FISCAL", [*Meses.B2, cabecalho], "03/2030", linhas)
+    r = api.post(CONFERIR, json=m.corpo(m.a2, b))
+    assert r.status_code == 200, r.text
+    colunas = [c for c in _colunas(r.json(), b) if c["situacao"] == "escolher"]
+    assert colunas and all(c["sugestoes"] for c in colunas)
+    [v] = [c for c in colunas if c["coluna"] == "vl_icms_st"]
+    exemplos = {x["coluna"]: x["exemplos"] for x in v["sugestoes"]}
+    assert exemplos[cabecalho.lower()] == ["isento", "1,50", "2,50"]
+
+
 def test_conferir_nao_espera_a_conciliacao_em_curso(api, m: Meses) -> None:
     tomada, fim = Event(), Event()
     solta_sozinha = []
@@ -111,9 +125,9 @@ def test_as_sugestoes_sao_lidas_sem_a_trava_do_banco(api, m: Meses, monkeypatch)
     assert livre and all(livre)
 
 
-@pytest.mark.parametrize("mudanca", ["excluida", "relida", "relida_antes_de_ler"])
+@pytest.mark.parametrize("mudanca", ["excluida", "relida", "relida_antes_de_ler", "sem_tabela"])
 def test_base_que_muda_no_meio_fica_sem_sugestoes(
-    api, m: Meses, monkeypatch, mudanca: str,
+    api, m: Meses, monkeypatch, caplog, mudanca: str,
 ) -> None:
     b = m.mes("FISCAL", Meses.B2, "03/2030")
     conciliacoes = api.app.state.conciliacoes
@@ -122,10 +136,10 @@ def test_base_que_muda_no_meio_fica_sem_sugestoes(
     def mudar_antes(a_sugerir: Any) -> None:
         if mudanca == "excluida":
             m.bases.delete_base(m.b2)
-        else:
+        elif mudanca != "sem_tabela":
             with m.store.tx() as tx:
                 tx.execute("UPDATE bases SET leituras=leituras+1 WHERE id=?", (m.b2,))
-        if mudanca == "relida_antes_de_ler":  # a tabela lida com a trava já não existe
+        if mudanca in ("relida_antes_de_ler", "sem_tabela"):  # a tabela anotada já não existe
             with m.data.use() as con:
                 tabela = next(s.base["tabela"] for s in a_sugerir if s.base["id"] == m.b2)
                 con.execute(f'DROP TABLE "{tabela}"')
@@ -138,6 +152,27 @@ def test_base_que_muda_no_meio_fica_sem_sugestoes(
                         if x["situacao"] == "escolher"] for base in (m.b2, b)}
     assert sugestoes[m.b2] and not any(sugestoes[m.b2])
     assert sugestoes[b] and all(sugestoes[b])
+    assert not caplog.records  # base que mudou não é erro
+
+
+def test_outro_erro_de_consulta_e_registrado(api, m: Meses, monkeypatch, caplog) -> None:
+    b = m.mes("FISCAL", Meses.B2, "03/2030")
+    original = colunas_valor.parecem_dinheiro
+
+    def falhar_numa(con: Any, tabela: str, colunas: list[str]) -> list[str]:
+        if tabela.startswith(f"base_{m.b2}"):
+            con.execute("SELECT CAST('a' AS INTEGER)")
+        return original(con, tabela, colunas)
+
+    monkeypatch.setattr(colunas_valor, "parecem_dinheiro", falhar_numa)
+    r = api.post(CONFERIR, json=m.corpo(m.a2, [m.b2, b]))
+    assert r.status_code == 200, r.text
+    sugestoes = {base: [x["sugestoes"] for x in _colunas(r.json(), base)
+                        if x["situacao"] == "escolher"] for base in (m.b2, b)}
+    assert sugestoes[m.b2] and not any(sugestoes[m.b2])
+    assert sugestoes[b] and all(sugestoes[b])  # o erro de uma não leva as outras
+    [registro] = caplog.records
+    assert (registro.levelname, registro.exc_info[0].__name__) == ("ERROR", "ConversionException")
 
 
 def test_sem_nada_a_escolher_nao_le_os_valores(m: Meses, monkeypatch) -> None:
@@ -186,7 +221,8 @@ def test_confirmar_o_que_nao_serve_e_400(api, m: Meses) -> None:
 ])
 def test_confirmada_mal_formada_e_recusada(api, m: Meses, confirmadas: Any) -> None:
     r = api.post(CONFIRMAR, json={**m.corpo(m.a2, m.b2), "confirmadas": confirmadas})
-    assert r.status_code == 422, r.text
+    assert r.status_code == 400, r.text
+    assert r.json() == {"error": "As colunas confirmadas vieram em um formato que não é aceito."}
 
 
 def test_remover_faz_perguntar_de_novo(api, m: Meses) -> None:
