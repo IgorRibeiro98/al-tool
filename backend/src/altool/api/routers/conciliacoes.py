@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, StrictInt, StrictStr, TypeAdapter, ValidationError
 
 from ...services.conciliacoes import ConciliacaoService
 from ...services.tela_atrasada import TelaAtrasada
@@ -18,10 +19,19 @@ def _svc(request: Request) -> ConciliacaoService:
     return request.app.state.conciliacoes  # type: ignore[no-any-return]
 
 
-@router.post("")
-def create(request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
+class _Confirmada(BaseModel):
+    baseId: StrictInt
+    coluna: StrictStr
+    usar: StrictStr
+
+
+_CONFIRMADAS = TypeAdapter(list[_Confirmada])
+
+
+def _responder(fazer: Callable[[], Any], status: int = 200) -> JSONResponse:
+    """O que `fazer` devolve, ou o erro dele como a criação o responde."""
     try:
-        job = _svc(request).create_job(body)
+        resposta = fazer()
     except ColunasAusentes as e:
         return JSONResponse(status_code=400, content={
             "error": "A configuração não serve para estas bases.", "faltas": e.faltas})
@@ -29,7 +39,27 @@ def create(request: Request, body: dict[str, Any] = Body(default={})):  # type: 
         return JSONResponse(status_code=409, content={"error": str(e), "codigo": "TELA_ATRASADA"})
     except ValueError as e:
         return JSONResponse(status_code=400, content={"error": str(e)})
-    return JSONResponse(status_code=201, content=job)
+    return JSONResponse(status_code=status, content=resposta)
+
+
+@router.post("")
+def create(request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
+    return _responder(lambda: _svc(request).create_job(body), 201)
+
+
+@router.post("/nomes/conferir")
+def conferir_nomes(request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
+    return _responder(lambda: _svc(request).conferir_nomes(body))
+
+
+@router.post("/nomes")
+def confirmar_nomes(request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
+    try:
+        _CONFIRMADAS.validate_python(body.get("confirmadas", []))
+    except ValidationError:
+        return JSONResponse(status_code=400, content={
+            "error": "As colunas confirmadas vieram em um formato que não é aceito."})
+    return _responder(lambda: _svc(request).confirmar_nomes(body))
 
 
 @router.get("")

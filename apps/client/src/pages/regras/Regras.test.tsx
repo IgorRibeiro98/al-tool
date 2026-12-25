@@ -1,3 +1,4 @@
+import { QueryObserver } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import api from "@/services/api";
@@ -317,6 +318,191 @@ it("cancelamento: só o lado fiscal se escolhe, e o contábil diz por quê", asy
     expect(texto("Nota válida, fiscal")).toHaveValue("Normal");
     expect(screen.getByText("O cancelamento só olha a base fiscal")).toBeInTheDocument();
     expect(screen.getByText("outro valor gera aviso")).toBeInTheDocument();
+});
+
+const TOTAL: OutroNome = { id: 7, lado: "a", coluna: "valor", titulo: "Total", vistoEm: "Razão, 02/2030", tambemEm: ["Chave Nota"] };
+const TAMBEM_TOTAL = "Também aceita Total, como em Razão, 02/2030. Vale também em Chave Nota.";
+const REMOVER_TOTAL = "Remover Total de Valor";
+const comNomes = (id: number, ...outrosNomes: OutroNome[]) => mudarNoServidor("/configs/estorno", id, { outrosNomes });
+const removerTotal = () => screen.getByRole("button", { name: REMOVER_TOTAL });
+const remocoes = () => servidor.pedidos.filter((p) => p.url === "/nomes-de-coluna/7");
+
+it("a regra mostra os outros nomes da coluna, e Remover vale na hora", async () => {
+    comNomes(20, TOTAL);
+    const { usuario, cache } = await abrir("/regras/estorno/20");
+    const dito = screen.getByText(TAMBEM_TOTAL);
+    expect(campo(VALOR)).toHaveAccessibleDescription(expect.stringContaining(TAMBEM_TOTAL));
+    expect(campo(NUMERO)).not.toHaveAccessibleDescription();
+    await escrever(usuario, "Nome", "Digitado e não salvo");
+    cache.setQueryData(["nomesDeColuna", "de antes"], { bases: [], impedimentos: [] });
+    servidor.pedidos.length = 0;
+
+    await usuario.click(removerTotal());
+    await waitFor(() => expect(dito).not.toBeInTheDocument());
+    expect(servidor.pedidos).toContainEqual({ metodo: "delete", url: "/nomes-de-coluna/7" });
+    semDialogo();
+    expect(campo(VALOR)).toHaveFocus();
+    await waitFor(() => expect(cache.isFetching()).toBe(0));
+    expect(texto("Nome")).toHaveValue("Digitado e não salvo");
+    expect(situacao()).toBe("Mudanças não salvas");
+    expect(screen.queryByText(/mudada em outra janela/)).not.toBeInTheDocument();
+    // O nome pode estar em qualquer lista, e Nova conciliação tem de perguntar de novo.
+    const lidas = servidor.pedidos.filter((p) => p.metodo === "get").map((p) => p.url);
+    expect(lidas).toEqual(expect.arrayContaining(["/configs/conciliacao", "/configs/estorno", "/configs/cancelamento", "/configs/mapeamento", "/keys-pairs", "/keys", "/bases/subtypes"]));
+    expect(cache.getQueryData(["nomesDeColuna", "de antes"])).toBeUndefined();
+});
+
+it("o nome que está em mais de uma regra sai de todas", async () => {
+    comNomes(20, { ...TOTAL, tambemEm: ["Estorno antigo"] });
+    comNomes(21, { ...TOTAL, id: 8, tambemEm: ["Estorno por documento"] });
+    const { usuario, cache } = await abrir("/regras/estorno/21");
+    expect(screen.getByText(/Vale também em Estorno por documento\./)).toBeInTheDocument();
+    await usuario.click(naLista("Estorno por documento"));
+    await usuario.click(await screen.findByRole("button", { name: REMOVER_TOTAL }));
+    await waitFor(() => expect(screen.queryByText(/^Também aceita/)).not.toBeInTheDocument());
+    await waitFor(() => expect(cache.isFetching()).toBe(0));
+    await usuario.click(naLista(/^Estorno antigo/));
+    await waitFor(() => expect(titulo()).toBe("Estorno antigo"));
+    expect(screen.queryByText(/^Também aceita/)).not.toBeInTheDocument();
+});
+
+it("se não deu para remover, diz isso, a linha fica, e dá para tentar de novo", async () => {
+    comNomes(20, TOTAL);
+    const { usuario, cache } = await abrir("/regras/estorno/20");
+    cache.setQueryData(["nomesDeColuna", "de antes"], { bases: [], impedimentos: [] });
+    servidor.antes = (pedido) => {
+        if (pedido.metodo === "delete") throw recusa(503, "Banco ocupado");
+    };
+    await usuario.click(removerTotal());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível remover: Banco ocupado");
+    expect(screen.getByText(TAMBEM_TOTAL)).toBeInTheDocument();
+    expect(removerTotal()).toHaveFocus();
+    expect(cache.getQueryData(["nomesDeColuna", "de antes"])).toBeDefined();
+
+    servidor.antes = () => undefined;
+    await usuario.click(removerTotal());
+    await waitFor(() => expect(screen.queryByText(TAMBEM_TOTAL)).not.toBeInTheDocument());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("Remover não vai duas vezes, e quem já foi para outro campo fica nele", async () => {
+    comNomes(20, TOTAL);
+    const { usuario } = await abrir("/regras/estorno/20");
+    const soltar = segurar((p) => p.metodo === "delete");
+    await usuario.dblClick(removerTotal());
+    await usuario.click(removerTotal());
+    expect(remocoes()).toHaveLength(1);
+    expect(removerTotal()).toHaveAttribute("aria-disabled", "true");
+    expect(removerTotal()).toHaveFocus();
+    await usuario.click(texto("Nome"));
+    await soltar();
+    await waitFor(() => expect(screen.queryByText(TAMBEM_TOTAL)).not.toBeInTheDocument());
+    expect(texto("Nome")).toHaveFocus();
+    expect(remocoes()).toHaveLength(1);
+});
+
+it("quem sai da regra e volta com a remoção a caminho não manda outra, e a linha sai quando ela termina", async () => {
+    comNomes(20, TOTAL);
+    const { usuario } = await abrir("/regras/estorno/20");
+    const soltar = segurar((p) => p.metodo === "delete");
+    await usuario.click(removerTotal());
+    await usuario.click(naLista(/^Estorno antigo/));
+    await waitFor(() => expect(titulo()).toBe("Estorno antigo"));
+    await usuario.click(naLista("Estorno por documento"));
+    const deVolta = await screen.findByRole("button", { name: REMOVER_TOTAL });
+    expect(deVolta).toHaveAttribute("aria-disabled", "true");
+    await usuario.click(deVolta);
+    expect(remocoes()).toHaveLength(1);
+    // A lista nova demora: o que já saiu não volta à tela enquanto isso.
+    const lista = segurar((p) => p.url === "/configs/estorno");
+    await soltar();
+    await waitFor(() => expect(screen.queryByText(TAMBEM_TOTAL)).not.toBeInTheDocument());
+    expect(campo(VALOR)).toHaveFocus();
+    await usuario.click(naLista(/^Estorno antigo/));
+    await waitFor(() => expect(titulo()).toBe("Estorno antigo"));
+    await usuario.click(naLista("Estorno por documento"));
+    await screen.findByRole("combobox", { name: VALOR });
+    expect(screen.queryByText(TAMBEM_TOTAL)).not.toBeInTheDocument();
+    await lista();
+});
+
+it("a falha de antes não aparece de novo para quem volta à regra", async () => {
+    comNomes(20, TOTAL);
+    const { usuario } = await abrir("/regras/estorno/20");
+    servidor.antes = (pedido) => {
+        if (pedido.metodo === "delete") throw recusa(503, "Banco ocupado");
+    };
+    await usuario.click(removerTotal());
+    await screen.findByRole("alert");
+    await usuario.click(naLista(/^Estorno antigo/));
+    await waitFor(() => expect(titulo()).toBe("Estorno antigo"));
+    await usuario.click(naLista("Estorno por documento"));
+    expect(await screen.findByRole("button", { name: REMOVER_TOTAL })).not.toHaveAttribute("aria-disabled");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await usuario.click(removerTotal());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Banco ocupado");
+});
+
+it("Remover refaz também a conferência que está na tela", async () => {
+    comNomes(20, TOTAL);
+    const { usuario, cache } = await abrir("/regras/estorno/20");
+    const conferir = vi.fn(async () => ({ bases: [], impedimentos: [] }));
+    const parar = new QueryObserver(cache, { queryKey: ["nomesDeColuna", "na tela"], queryFn: conferir }).subscribe(() => {});
+    await waitFor(() => expect(cache.isFetching()).toBe(0));
+    expect(conferir).toHaveBeenCalledTimes(1);
+    await usuario.click(removerTotal());
+    await waitFor(() => expect(conferir).toHaveBeenCalledTimes(2));
+    parar();
+});
+
+it("com a base excluída, o foco vai ao Remover seguinte e, sem outro, à Base da regra", async () => {
+    servidor.bases = servidor.bases.filter((b) => b.id !== 2);
+    comNomes(20, TOTAL, { ...TOTAL, id: 8, titulo: "Montante" });
+    const { usuario } = await abrir("/regras/estorno/20");
+    expect(campo(VALOR)).toBeDisabled();
+    await usuario.click(removerTotal());
+    await waitFor(() => expect(screen.getAllByText(/^Também aceita/)).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Remover Montante de Valor" })).toHaveFocus();
+    await usuario.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByText(/^Também aceita/)).not.toBeInTheDocument());
+    expect(campo(BASE)).toHaveFocus();
+});
+
+it("a resposta de Remover se perde: tentar de novo acha que ele já saiu, e a linha sai", async () => {
+    comNomes(20, TOTAL);
+    const { usuario } = await abrir("/regras/estorno/20");
+    servidor.depois = (pedido) => {
+        if (pedido.metodo === "delete") throw new Error("Network Error");
+    };
+    await usuario.click(removerTotal());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível remover. O app não respondeu.");
+    await usuario.click(removerTotal());
+    await waitFor(() => expect(screen.queryByText(TAMBEM_TOTAL)).not.toBeInTheDocument());
+    expect(campo(VALOR)).toHaveFocus();
+});
+
+it("nome sem título, sem a base em que foi visto, e o da coluna que saiu do campo", async () => {
+    comNomes(
+        20,
+        { ...TOTAL, titulo: "", tambemEm: ["Chave Nota", "Notas canceladas"] },
+        { ...TOTAL, id: 8, vistoEm: null, tambemEm: [] },
+        { ...TOTAL, id: 9, lado: "b", titulo: "Do outro lado" },
+    );
+    const { usuario } = await abrir("/regras/estorno/20");
+    const ditos = () => screen.queryAllByText(/^Também aceita/).map((d) => d.textContent);
+    expect(ditos()).toEqual(["Também aceita uma coluna sem título, como em Razão, 02/2030. Vale também em Chave Nota e Notas canceladas.", "Também aceita Total."]);
+    expect(screen.getByRole("button", { name: "Remover a coluna sem título de Valor" })).toBeInTheDocument();
+    await escolher(usuario, VALOR, "Documento");
+    expect(ditos()).toEqual([]);
+});
+
+it("cancelamento também mostra os outros nomes da coluna que indica", async () => {
+    mudarNoServidor("/configs/cancelamento", 30, { outrosNomes: [{ ...TOTAL, lado: "b", coluna: "situacao", titulo: "Status", vistoEm: "Livro, 02/2030", tambemEm: [] }] });
+    const { usuario } = await abrir("/regras/cancelamento/30");
+    expect(screen.getByText("Também aceita Status, como em Livro, 02/2030.")).toBeInTheDocument();
+    await usuario.click(screen.getByRole("button", { name: "Remover Status de Situação" }));
+    await waitFor(() => expect(screen.queryByText(/^Também aceita/)).not.toBeInTheDocument());
+    expect(campo("Coluna que indica, fiscal")).toHaveFocus();
 });
 
 // ---------------------------------------------------------------- 4. as bases da regra

@@ -60,23 +60,35 @@ def _ausentes(
     return ausentes
 
 
+def _para(usos: Sequence[tuple[str, str]]) -> str:
+    return ", ".join(dict.fromkeys(uso for uso, _ in usos))
+
+
 def _frase(coluna: str, usos: Sequence[tuple[str, str]], base: str) -> str:
-    para = ", ".join(dict.fromkeys(uso for uso, _ in usos))
-    return f'A coluna "{coluna}" ({para}) não existe na base "{base}".'
+    return f'A coluna "{coluna}" ({_para(usos)}) não existe na base "{base}".'
+
+
+def _falta_conferir(coluna: str, usos: Sequence[tuple[str, str]], base: str) -> str:
+    return (f'Falta conferir, em Nova conciliação, qual coluna da base "{base}" é a "{coluna}" '
+            f"da regra ({_para(usos)}).")
 
 
 def faltas_da_base(
     fotografia: dict[str, Any], lado: str, base_id: int, base: str, existentes: set[str],
-    titulos: Mapping[str, str],
+    titulos: Mapping[str, str], sem_titulo: Mapping[str, str] = {},
 ) -> list[Falta]:
-    """`base` é como a tela chama a base; `titulos`, {coluna: título na planilha}."""
+    """`base` é como a tela chama a base; `titulos`, {coluna: título na planilha}.
+
+    `sem_titulo`, {coluna: como se diz}: a base pode ter uma com o mesmo nome, e não se sabe se é ela.
+    """
     faltas: list[Falta] = []
     for coluna, usos in _ausentes(fotografia, lado, existentes).items():
-        titulo = titulos.get(coluna) or coluna
+        titulo = sem_titulo.get(coluna) or titulos.get(coluna) or coluna
+        frase = _falta_conferir if coluna in sem_titulo else _frase
         faltas.append({
             "lado": lado[-1], "coluna": titulo, "base": base, "baseId": base_id,
             "regras": sorted({regra for _, regra in usos}, key=REGRAS.index),
-            "mensagem": _frase(titulo, usos, base)})
+            "mensagem": frase(titulo, usos, base)})
     return faltas
 
 
@@ -109,13 +121,19 @@ def separar_mapeamento(
     return valem, [p for p in pares if p not in valem]
 
 
-def aviso_mapeamento(ignorados: Sequence[Par]) -> list[Aviso]:
+def aviso_mapeamento(ausentes: Sequence[Par], sem_titulo: Sequence[Par] = ()) -> list[Aviso]:
+    """`sem_titulo`: os pares de que só o nome interno diz qual é a coluna."""
+    ignorados = [*sem_titulo, *ausentes]
     if not ignorados:
         return []
+    motivo = "falta a coluna em uma delas"
+    if sem_titulo:
+        motivo = (f"{motivo} ou, sem título, não dá para saber qual é" if ausentes
+                  else "a coluna não tem título, e não dá para saber qual é")
     return [Aviso(
         "MAPEAMENTO_PARCIAL", ALERTA,
-        f"{numero(len(ignorados))} par(es) do mapeamento não valem para estas bases, porque falta "
-        "a coluna em uma delas. No Comparativo, essas colunas saem sem os dados da Base B.",
+        f"{numero(len(ignorados))} par(es) do mapeamento não valem para estas bases, porque "
+        f"{motivo}. No Comparativo, essas colunas saem sem os dados da Base B.",
         len(ignorados), [{"Base A": a, "Base B": b} for a, b in ignorados[:MAX_EXEMPLOS]])]
 
 

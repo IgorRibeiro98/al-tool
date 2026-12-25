@@ -10,6 +10,8 @@ type OpcaoProps = {
     marcada: boolean;
     aoMudar: (marcada: boolean) => void;
     desabilitada?: boolean;
+    /** Por ora, `aoMudar` não faz nada. Ao contrário da desabilitada, não perde o foco nem apaga. */
+    travada?: boolean;
     /** `id` de outros textos que explicam esta opção, como um erro logo abaixo dela. */
     explicadaPor?: string;
     /** Numa lista comprida, que é uma parada só do Tab. */
@@ -42,7 +44,7 @@ function Moldura({ id, nome, detalhe, marcada, desabilitada, children }: Moldura
 }
 
 /** Uma escolha de marcar, com o nome, o detalhe embaixo e a área inteira clicável. */
-export function Opcao({ aoMudar, explicadaPor, parada, ...moldura }: OpcaoProps) {
+export function Opcao({ aoMudar, travada, explicadaPor, parada, ...moldura }: OpcaoProps) {
     const id = useId();
     const { nome, detalhe, marcada, desabilitada } = moldura;
     return (
@@ -53,6 +55,7 @@ export function Opcao({ aoMudar, explicadaPor, parada, ...moldura }: OpcaoProps)
                 className="mt-0.5 disabled:opacity-100"
                 aria-label={nome}
                 aria-describedby={[detalhe && id, explicadaPor].filter(Boolean).join(" ") || undefined}
+                aria-disabled={travada || undefined}
                 checked={marcada}
                 disabled={desabilitada}
                 onCheckedChange={(sim) => aoMudar(sim === true)}

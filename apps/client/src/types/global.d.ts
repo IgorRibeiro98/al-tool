@@ -73,6 +73,20 @@ declare global {
         chaves: number;
     }
 
+    /** Um nome com que alguma base trouxe uma coluna da regra ou da chave, confirmado em Nova conciliação. */
+    type OutroNome = {
+        id: number;
+        lado: 'a' | 'b';
+        // a que a regra usa, pelo nome interno
+        coluna: string;
+        // na planilha; vazio: a coluna não tem título
+        titulo: string;
+        // a base da última confirmação: "Livro de Entradas, 02/2030"
+        vistoEm: string | null;
+        // as outras regras e chaves que também o guardam, e de que ele sai junto
+        tambemEm: string[];
+    };
+
     /** `usos`: quantas conciliações da lista a usam; só vem na lista de regras. */
     interface ConfigCancelamento {
         id: number;
@@ -83,6 +97,7 @@ declare global {
         valor_cancelado: string;
         valor_nao_cancelado: string;
         ativa: boolean;
+        outrosNomes?: OutroNome[];
         created_at?: string | null;
         updated_at?: string | null;
     }
@@ -97,6 +112,7 @@ declare global {
         coluna_soma: string;
         limite_zero?: number | null;
         ativa: boolean;
+        outrosNomes?: OutroNome[];
         created_at?: string | null;
         updated_at?: string | null;
     }
@@ -116,6 +132,8 @@ declare global {
         coluna_conciliacao_fiscal: string | null;
         inverter_sinal_fiscal?: boolean;
         limite_diferenca_imaterial?: number | null;
+        // só os das colunas dela: os das chaves cadastradas ficam nas chaves
+        outrosNomes?: OutroNome[];
         created_at?: string | null;
         updated_at?: string | null;
     }
@@ -148,6 +166,8 @@ declare global {
         bases?: { a: BaseDoJob[]; b: BaseDoJob[] };
         // só nos detalhes: os ids das que não existem mais; as de quem já rodou continuam em `bases`
         basesExcluidas?: { a: number[]; b: number[] };
+        // só nos detalhes: as colunas da regra que tinham outro nome nas bases desta rodada
+        nomes?: Array<{ lado: 'a' | 'b'; coluna: string; titulo: string; usada: string; tituloUsada: string }>;
         // contagens gravadas quando a rodada termina; nulo antes disso
         resumo?: import('@/hooks/useNotas').NotasContadas | null;
         // quantos avisos, sem os informativos (só na lista)

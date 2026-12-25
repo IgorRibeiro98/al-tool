@@ -776,3 +776,18 @@ def test_transacao_dentro_de_outra_so_grava_com_a_de_fora() -> None:
             pass
         raise RuntimeError
     assert store.query_all("SELECT 1 FROM base_subtypes") == []
+
+
+@pytest.mark.parametrize("tipo,corpo", [
+    ("estorno", {"nome": "e", "coluna_a": "a", "coluna_b": "b", "coluna_soma": "v"}),
+    ("cancelamento", {"nome": "c", "coluna_indicador": "ind", "valor_cancelado": "S"})])
+def test_editar_sem_uma_coluna_e_recusado_e_nada_muda(tipo: str, corpo: dict) -> None:
+    client = _client()
+    antes = client.post(f"/api/configs/{tipo}", json=corpo).json()
+    url = f"/api/configs/{tipo}/{antes['id']}"
+    for coluna in (c for c in corpo if c.startswith("coluna_")):
+        for sem_ela in ({k: v for k, v in corpo.items() if k != coluna}, {**corpo, coluna: None}):
+            r = client.put(url, json={**sem_ela, "nome": "outro"})
+            assert (r.status_code, r.json()) == (400, {"error": f"{coluna} é obrigatória"})
+    assert client.get(url).json() == antes
+    assert client.put(f"/api/configs/{tipo}/999", json={}).status_code == 404

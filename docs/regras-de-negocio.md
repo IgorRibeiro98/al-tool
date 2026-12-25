@@ -123,6 +123,23 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
 - Uma atribuição que altera a coluna de valor recalcula as duas.
 - Os botões "Adicionar novas colunas" criam `abs_x` e `inverter_x` para outras colunas. Ali, o
   `INVERTER` troca o sinal nos dois tipos de base.
+- **Coluna que o app cria sozinho:** a regra pode usar uma `ABS`, `Inverter` ou cópia que a base
+  não tem (2.8.1). Se a base ainda não tem coluna de valor, a origem da de valor da rodada (sem
+  conciliação, a da soma do estorno) passa a ser ela, e o app cria a `ABS` e a `Inverter` de sempre:
+  na Base A, `inverter_a_x`. Só para o que isso não cobre o app cria, ao começar a rodada, a mesma
+  coluna do botão a partir da origem (`abs_x` ou `inverter_x`, monetária); no lugar de
+  `inverter_a_x`, na Base A, que mantém o sinal, ele usa a própria `x`.
+- **Quando sai uma coluna numerada:** o app nunca grava por cima ao rodar. Se o nome da cópia é de
+  uma coluna da planilha, ela se chama `abs_x_2`, `abs_x_3`...: os valores da planilha nem são
+  comparados. Se é de outra coluna criada pelo app, esta é usada quando já tem os mesmos valores;
+  senão, a cópia é numerada. Coluna com título igual ao nome interno pode ser cópia antiga do app, e
+  é tratada como criada por ele. O botão também refaz no lugar a cópia velha da mesma coluna e
+  operação. Se o nome não diz de onde ela saiu (`abs_total_2`, numa base com `total` e `total_2`),
+  ele numera; mas o botão de `total_2` a refaz no lugar quando a tabela não tem `abs_total`, porque
+  então o `_2` não é número de desempate.
+- **Limite:** uma coluna trazida por uma atribuição e chamada `abs_x` ou `inverter_x`, numa base que
+  tem `x`, é lida como cópia de botão. Ela não serve a uma regra em cuja base a coluna veio da
+  planilha, e o botão de `x` pode gravar por cima dela.
 
 ### 1.7 Depois da leitura
 
@@ -140,6 +157,10 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
     (1.6.1).
 - **Ler de novo** refaz as marcas: valem as da referência e a da coluna de valor, e as feitas à mão
   se perdem. O mesmo vale sem referência, ou se ela foi excluída: aí só fica a da coluna de valor.
+- **Colunas lembradas** (2.8.1): ao começar cada rodada, o app marca como monetária, na base, a
+  coluna usada no lugar de uma que era monetária na regra, também depois de **Ler de novo**. Vale a
+  marca da coluna de origem: a de uma `ABS` não torna monetária a coluna de onde ela sai. Sem isso, a
+  chave compararia como número no mês da confirmação e como texto no seguinte.
 
 ### 1.8 Pipeline de Streaming (IDEIA 5)
 
@@ -314,6 +335,89 @@ A rodada lê a regra de conciliação uma vez, ao começar: o que for salvo depo
   contrária. Grupos zero × zero não contam.
 - **`INVERSAO_DUPLA`:** a coluna de valor da Base B é a `Inverter`, e "Inverter Sinal" está ligado.
 - **Diferença imaterial:** uma configuração nova começa em R$ 1,00; vazio vale zero.
+
+#### Colunas que mudaram de nome (`services/conferencia_de_nomes.py`)
+
+A regra guarda o nome interno de cada coluna. Para cada base marcada, e para cada coluna que as
+etapas escolhidas usam naquele lado, o app fica numa destas quatro situações, nesta ordem:
+
+| Situação | Quando | O que acontece |
+|----------|--------|----------------|
+| **igual** | o nome da regra existe na base, e a coluna tem título na regra (a sem título, abaixo) | usa, sem dizer nada |
+| **lembrada** | um nome foi confirmado numa planilha parecida com a da base | usa |
+| **reconhecida** | uma única coluna tem o mesmo título, sem contar acento, maiúscula, espaço nem pontuação (o `%` conta); ou um nome confirmado em outra planilha existe aqui | vem preenchida e espera a confirmação |
+| **escolher** | nenhuma das anteriores | campo vazio, com até 5 sugestões, nenhuma marcada |
+
+Só entram na comparação colunas **iguais** ou **confirmadas**. Uma reconhecida sem confirmação é uma
+coluna que falta: a conciliação não é criada. Cada base responde só por si: o nome confirmado numa
+não vale em outra em que ninguém confirmou.
+
+- **Planilha parecida:** os títulos, sem as colunas do app, têm em comum pelo menos 80% dos títulos
+  da maior, sem contar espaços nas pontas nem maiúsculas; acento conta. Uma coluna a mais ou a menos
+  não faz o app perguntar de novo, e um nome confirmado para um cliente não entra calado na planilha
+  de outro.
+- **Lembrada:** o título confirmado tem de estar na base uma vez só, igual também nos acentos e
+  sinais. Título vazio ou repetido só vale em planilha com exatamente os mesmos títulos, pelo lugar
+  da coluna entre eles, e não pelo nome interno: `col_2` pode ser outra se a tabela começa em outra
+  coluna da planilha. Se planilhas parecidas dão respostas diferentes, vale a mais parecida; no
+  empate, o app pergunta.
+- **A mesma coluna em dois papéis** pode (valor e soma do estorno, por exemplo), mas não em dois
+  lugares da mesma chave ou do mesmo estorno: aí o app pergunta, e recusa a confirmação que repetir.
+  Também recusa respostas diferentes para planilhas com os mesmos títulos no mesmo lado.
+- **Nome igual, coluna outra:** a coluna da base com o nome da regra é **igual**, também a que o
+  app criou, menos nestes casos:
+  - na base da regra ela é `ABS`, `Inverter` ou cópia, e a daqui, criada pelo app, não se sabe que
+    saiu da coluna correspondente com o mesmo efeito;
+  - na base da regra não é, mas a daqui é derivada de uma coluna diferente da que alguém confirmou
+    para ela;
+  - na base da regra ela com certeza veio da planilha (título diferente do nome interno), e a daqui é
+    `ABS`, `Inverter` ou cópia do app, que também não se cria para substituí-la.
+
+  Uma coluna trazida por atribuição serve pelo nome, com o limite de 1.6.1.
+- **Coluna sem título na regra:** a base ter uma coluna com o mesmo nome interno (`col_2`) não prova que
+  é a mesma, porque a tabela do mês pode começar em outra coluna da planilha. Vale, nesta ordem:
+  1. a confirmada para uma planilha com exatamente os mesmos títulos, pelo lugar: **lembrada**, ou
+     **igual**, sem dizer nada, se é a de mesmo nome;
+  2. se os títulos são exatamente os da base da regra, a do mesmo lugar: **igual** se tem o mesmo nome,
+     **reconhecida** se tem outro;
+  3. se a base tem uma com o nome da regra, ela é **reconhecida**: a pessoa confirma uma vez para esses
+     títulos. Se um título já confirmado aponta para outra, é **escolher**, com as duas no topo;
+  4. senão, as situações de sempre.
+
+  Uma base comparada com ela mesma, ou lida de novo sem mudar, nunca pergunta. A `ABS`, a `Inverter` e
+  as cópias seguem a origem. Uma confirmada com o nome da regra não aparece na conferência nem nos
+  detalhes da conciliação; desfaz-se em Regras, removendo o nome. Se a base da regra foi excluída e nada
+  foi confirmado, não há com que comparar, e vale o nome. Duas regras da rodada que usam a mesma coluna,
+  criadas com bases diferentes, fazem uma pergunta só. Se nelas o mesmo `col_2` quer dizer colunas
+  diferentes, nenhuma resposta serve às duas: a saída é refazer uma das regras com a base da outra.
+
+  Na tela, a sem título é dita pela letra na planilha ("Sem título, coluna C"), e a conferência avisa que
+  ela não tem título na regra. **Limite:** ler de novo a base da regra com outra coluna inicial muda qual
+  é a `col_2` da regra; confira a coluna em Regras.
+- **`ABS`, `Inverter` e cópias:** quem se procura, se mostra e se lembra é a coluna de origem. Achada
+  ela, vale a derivada de mesmo efeito: a que o app já marcou; a que a escolha da coluna de valor
+  ainda vai criar; para a `Inverter` da Base A, a própria origem; ou uma cópia criada ao rodar
+  (1.6.1).
+- **Quem lembra:** a chave, para as colunas dela; a regra de conciliação, para a de valor e as de
+  chave sem chave cadastrada; a regra de estorno ou de cancelamento, para as suas. Uma confirmação
+  vale para todos os donos da rodada que usam a coluna naquele lado, e confirmar de novo na mesma
+  planilha troca a resposta. A de outras planilhas fica: um mês antigo não volta a perguntar.
+- **O que limpa:** editar a chave ou a regra tira os nomes das colunas que ela não usa mais; excluir
+  o dono tira todos os dele. Remover um nome o tira de todas as chaves e regras que o têm para a
+  mesma coluna. "Apagar bases e conciliações" mantém os nomes, como mantém regras e chaves. Uma
+  conciliação já feita não muda.
+- **Ao rodar:** a fotografia sai com os nomes da base e anota em `nomes` o que foi trocado. Os
+  nomes são conferidos de novo: se um foi removido com a conciliação na fila, ela falha por coluna
+  ausente. Fotografia sem `nomes` é de antes, e nada foi trocado.
+- **Várias bases no mesmo lado:** só se juntam se cada coluna da regra tem o mesmo nome em todas
+  elas; senão o app diz quais são os nomes e pede para conciliar uma de cada vez.
+- **Limite:** duas bases contábeis com colunas de valor diferentes não se juntam quando a regra usa
+  `inverter_a_valor`: uma usa essa coluna e a outra, a `valor`, embora os valores sejam os mesmos.
+- **Mapeamento:** não muda situação, grupo nem valor, então não pede confirmação nem impede de
+  conciliar. A coluna reconhecida é usada direto; a que não se acha fica no aviso
+  `MAPEAMENTO_PARCIAL`, e também a sem título de que só o nome interno diz que é a mesma, porque aqui
+  não se pergunta. **Limite:** uma `abs_x` que o app criou na base vale pelo nome, mesmo que
+  tenha saído de outra coluna; só o Comparativo a mostra.
 
 ### 2.9 Uso de Workers
 
@@ -1038,6 +1142,7 @@ Ver a seção 1.1.
 | 24/12/2026 | 1.3 | Subtipos: nome único, e renomear leva junto bases e chaves |
 | 24/12/2026 | 1.4 | Regra inativa; chaves e pares: nomes podem se repetir |
 | 25/12/2026 | 1.5 | Exportação: a coluna de valor mantém o sinal original, e a `Inverter` é a que zera |
+| 25/12/2026 | 1.6 | Colunas que mudaram de nome: confirmação, memória na chave e na regra, e cópias criadas ao rodar (1.6.1, 1.7 e 2.8.1) |
 
 ---
 

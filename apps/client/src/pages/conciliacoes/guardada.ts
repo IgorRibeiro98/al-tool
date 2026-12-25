@@ -1,5 +1,6 @@
 import type { Lado } from "@/lib/bases";
 import { ativas, type Escolha, type Regras, type TipoDeRegra } from "./escolhaInicial";
+import type { NomesEscolhidos } from "./nomes";
 
 type Decisao = { marcada: boolean; id: number | null };
 /** Falta o tipo sobre o qual não havia o que decidir. */
@@ -15,6 +16,8 @@ export type Guardada = {
     decisoes: Decisoes;
     /** As marcadas. Quais são, quem diz é o endereço; isto é para dar o nome de uma que foi excluída. */
     bases: Record<Lado, BaseDoJob[]>;
+    /** Os nomes de coluna escolhidos e ainda não gravados. */
+    nomes?: NomesEscolhidos;
 };
 
 export function paraGuardar(escolha: Escolha, regras: Regras, marcadas: Record<Lado, Base[]>): Guardada {

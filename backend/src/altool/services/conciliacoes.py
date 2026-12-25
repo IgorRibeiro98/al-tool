@@ -38,10 +38,12 @@ from ..engine.uniao import Parte, unir_bases
 from ..metadata.store import MetadataStore
 from . import busca, colunas_valor, fotografia, notas, verificacao, versoes
 from .avisos import AvisosService
+from .conferencia_de_nomes import Conferencia, Criadas, Traducao
 from .configs import ConfigsService
 from .jobs import EM_ANDAMENTO, latest_job, mark
 from .maintenance import apagar_exportado, apagar_pasta
 from .pendencias import o_que_falta
+from .sugestoes_de_nomes import sugerir
 from .tela_atrasada import conferir as conferir_o_que_a_tela_mostrou
 
 TABLE = "jobs_conciliacao"
@@ -78,6 +80,7 @@ class ConciliacaoService:
         self._configs = configs
         self._avisos = AvisosService(store)
         self._fotos = fotografia.Fotografo(store, configs)
+        self.nomes = Conferencia(store, data, self._fotos)
 
     # ------------------------------------------------------------------ create
     def create_job(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -93,6 +96,25 @@ class ConciliacaoService:
         if identificador and (ja := self._store.query_one(
                 f"SELECT id FROM {TABLE} WHERE identificador = ?", (identificador,))):
             return _publico(self._job(int(ja["id"])) or {})
+        lido = self.ler_pedido(body)
+        job = {k: v for k, v in lido.items() if k != "regra"}  # as colunas do job
+        self._conferir_regras(lido)
+        if self._fotos.importadas(lido):
+            self._traduzida({**lido, "id": 0}, self._fotos.bases(lido))
+        with self._store.tx() as con:
+            cur = con.execute(
+                f"INSERT INTO {TABLE} (nome, status, {', '.join(job)}, identificador, pipeline_stage, "
+                f"pipeline_progress) VALUES (?, 'PENDING', {'?, ' * len(job)}?, 'queued', 0)",
+                (body.get("nome"), *job.values(), identificador),
+            )
+            jid = int(cur.lastrowid or 0)
+        return _publico(self._job(jid) or {})
+
+    def ler_pedido(self, body: dict[str, Any]) -> dict[str, Any]:
+        """O job que o corpo pede, ainda sem gravar, com a regra de conciliação em `regra`.
+
+        TelaAtrasada se algo mudou desde o que a tela mostrou (`mostrado`).
+        """
         job: dict[str, Any] = {
             coluna: _int_or_none(body.get(campo)) for campo, coluna in _CAMPOS_DO_JOB.items()}
         job["etapas"] = _etapas_pedidas(body.get("etapas"), job)
@@ -108,18 +130,34 @@ class ConciliacaoService:
         if mostrado := body.get("mostrado"):
             conferir_o_que_a_tela_mostrou(self._store, mostrado, self._regras_usadas(lido), [
                 int(i) for campo in ("basesContabeis", "basesFiscais") for i in body.get(campo) or []])
-        self._conferir_regras(lido)
-        if self._fotos.importadas(lido):
-            bases = self._fotos.bases(lido)
-            self._conferir_colunas(lido, self._fotos.montar({**lido, "id": 0}, bases), bases)
-        with self._store.tx() as con:
-            cur = con.execute(
-                f"INSERT INTO {TABLE} (nome, status, {', '.join(job)}, identificador, pipeline_stage, "
-                f"pipeline_progress) VALUES (?, 'PENDING', {'?, ' * len(job)}?, 'queued', 0)",
-                (body.get("nome"), *job.values(), identificador),
-            )
-            jid = int(cur.lastrowid or 0)
-        return _publico(self._job(jid) or {})
+        return lido
+
+    def conferir_nomes(self, body: dict[str, Any]) -> dict[str, Any]:
+        """O que mudou de nome nas bases do pedido (`Conferencia.conferir`). Não grava nada."""
+        with self._store.tx():  # uma versão só das regras e das bases
+            conferencia, a_sugerir = self.nomes.conferir(*self._para_conferir(body))
+        sugerir(self._store, self._data, a_sugerir)  # fora da transação: as outras telas não esperam
+        return conferencia
+
+    def confirmar_nomes(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Guarda os nomes em `confirmadas` e devolve a nova conferência.
+
+        TelaAtrasada ou ValueError se algo não serve; aí, nada é gravado.
+        """
+        # Como em `create_job`: outra janela pode mudar a regra ou a base no meio.
+        with self._store.tx():
+            job, bases = self._para_conferir(body)
+            self.nomes.confirmar(job, bases, body.get("confirmadas") or [])
+            conferencia, a_sugerir = self.nomes.conferir(job, bases)
+        sugerir(self._store, self._data, a_sugerir)
+        return conferencia
+
+    def _para_conferir(
+        self, body: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
+        job = self.ler_pedido(body)
+        self._conferir_regras(job)  # antes: `usos` não vê falta em etapa de regra excluída
+        return job, self._fotos.bases(job, so_lidas=True)
 
     def _regras_usadas(self, job: Any) -> dict[str, dict[str, Any] | None]:
         """As das etapas do job, como estão agora. None: não existe mais."""
@@ -150,29 +188,42 @@ class ConciliacaoService:
         if lida:
             verificacao.conferir_chaves(lida["chaves_contabil"], lida["chaves_fiscal"])
 
+    def _traduzida(
+        self, job: Any, bases: dict[str, list[dict[str, Any]]], criadas: Criadas | None = None
+    ) -> tuple[dict[str, Any], Traducao]:
+        """A fotografia com os nomes destas bases. ValueError se elas não servem à regra.
+
+        Sem `criadas` é a prévia, com o nome previsto das colunas que `Conferencia.preparar` vai
+        criar. Com elas, é a definitiva, e toda coluna já tem de existir.
+        """
+        with self._store.tx():  # uma versão só das regras e dos nomes
+            traducao = self.nomes.traduzir(job, bases, criadas or {})
+            if traducao.impedimento:
+                raise ValueError(traducao.impedimento)
+            foto = self._fotos.montar(
+                job, bases, nomes=traducao.nomes, fora_do_mapeamento=traducao.fora_do_mapeamento)
+            foto["nomes"] = traducao.trocas
+            self._conferir_colunas(job, bases, traducao, definitiva=criadas is not None)
+        return foto, traducao
+
     def _conferir_colunas(
-        self, job: Any, foto: dict[str, Any], bases: dict[str, list[dict[str, Any]]]
+        self, job: Any, bases: dict[str, list[dict[str, Any]]], traducao: Traducao, *,
+        definitiva: bool,
     ) -> None:
-        """Levanta `ColunasAusentes` se a configuração usa coluna que alguma base não tem."""
-        def na_tabela(base: dict[str, Any]) -> set[str]:
-            # `ler`: quem está criando uma conciliação não pode esperar a que está rodando.
-            with self._data.ler() as con:
-                return {d[0] for d in con.execute(
-                    f'SELECT * FROM "{base["tabela"]}" LIMIT 0').description}
+        """Levanta `ColunasAusentes` se a configuração usa coluna que alguma base não tem.
+
+        Quem diz é a tradução, por base e com os nomes da regra: a base ter uma coluna com o nome
+        usado na fotografia não basta. Antes da `definitiva`, vale também a que vai ser criada
+        quando a rodada começar.
+        """
+        com_a_regra = self._fotos.montar(job, bases)
 
         def conferir(lado: str, base: dict[str, Any]) -> list[verificacao.Falta]:
-            valor = foto["valor_a" if lado == "base_a" else "valor_b"]
-            colunas = {c["nome"] for c in base["colunas"]} | colunas_valor.previstas(
-                self._store, base["id"], valor)
-            titulos = {**{c["nome"]: c["titulo"] for c in base["colunas"]},
-                       **self._fotos.titulos_da_regra(job, lado)}
-
-            def faltando(existentes: set[str]) -> list[verificacao.Falta]:
-                return verificacao.faltas_da_base(
-                    foto, lado, base["id"], _rotulo_da_base(base), existentes, titulos)
-
-            # A tabela pode ter colunas fora da lista (ABS de uma escolha anterior).
-            return faltando(colunas) and faltando(colunas | na_tabela(base))
+            onde = (lado, base["id"])
+            tem = traducao.atendidas[onde] | (set() if definitiva else traducao.prometidas[onde])
+            return verificacao.faltas_da_base(
+                com_a_regra, lado, base["id"], fotografia.rotulo_da_base(base), tem,
+                self._fotos.titulos_da_regra(job, lado), traducao.sem_titulo.get(lado, {}))
 
         if faltas := [f for lado in fotografia.LADOS for b in bases[lado] for f in conferir(lado, b)]:
             raise verificacao.ColunasAusentes(faltas)
@@ -188,15 +239,13 @@ class ConciliacaoService:
             if not self.existe(job_id):  # excluída enquanto se esperava: ninguém apagaria o que se criasse
                 raise ValueError("A conciliação foi excluída.")
             bases = self._fotos.bases(job)
-            previa = self._fotos.montar(job, bases)
-            self._conferir_colunas(job, previa, bases)
+            _, prevista = self._traduzida(job, bases)
             # Antes da fotografia definitiva, para que ABS e Inverter façam parte dela.
-            for lado, valor in (("base_a", previa["valor_a"]), ("base_b", previa["valor_b"])):
-                for base in bases[lado]:
-                    colunas_valor.garantir(self._store, self._data, base["id"], valor)
+            criadas = self.nomes.preparar(bases, prevista)
             bases = self._fotos.bases(job)
-            foto = self._fotos.montar(job, bases)
-            avisos = [*verificacao.aviso_mapeamento(foto.pop("mapeamentos_ignorados")),
+            foto, _ = self._traduzida(job, bases, criadas)
+            avisos = [*verificacao.aviso_mapeamento(foto.pop("mapeamentos_ignorados"),
+                                                    foto.pop("mapeamentos_sem_titulo")),
                       *verificacao.aviso_inversao_dupla(foto),
                       *verificacao.avisos_de_varias_bases(foto, bases)]
             with self._store.tx() as tx:
@@ -346,7 +395,7 @@ class ConciliacaoService:
         bases = {lado: [{k: v for k, v in b.items() if k != "linhas"} for b in do_lado]
                  for lado, do_lado in lados.items()}
         return {"job": {**_publico(job), **self._nomes_das_regras(job), "bases": bases,
-                        "basesExcluidas": excluidas},
+                        "basesExcluidas": excluidas, "nomes": _nomes_trocados(job)},
                 "metrics": self._metrics(job)}
 
     def _nomes_das_regras(self, job: dict[str, Any]) -> dict[str, str | None]:
@@ -690,9 +739,13 @@ def _resumo_gravado(job: dict[str, Any]) -> dict[str, Any] | None:
         return None
 
 
-def _rotulo_da_base(base: dict[str, Any]) -> str:
-    """"Razão, 11/2025": bases de meses diferentes costumam ter o mesmo nome."""
-    return ", ".join(x for x in (base["nome"], base["periodo"]) if x)
+def _nomes_trocados(job: dict[str, Any]) -> list[dict[str, str]]:
+    """O `nomes` da fotografia. Vazio antes de rodar e nas de antes de ele existir."""
+    try:
+        return json.loads(job["fotografia"]).get("nomes") or [] if job["fotografia"] else []
+    except ValueError:
+        _log.warning("Conciliação %s com a fotografia ilegível", job.get("id"))
+        return []
 
 
 def _bases_da_foto(foto: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:

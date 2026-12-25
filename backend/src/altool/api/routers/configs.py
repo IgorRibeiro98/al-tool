@@ -92,6 +92,8 @@ def update_estorno(config_id: int, request: Request, body: dict[str, Any] = Body
         return _svc(request).update_estorno(config_id, body)
     except ConfigNotFound:
         return _not_found()
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
 
 
 @estorno_router.delete("/{config_id:int}", status_code=204)
@@ -129,6 +131,8 @@ def update_cancelamento(config_id: int, request: Request, body: dict[str, Any] =
         return _svc(request).update_cancelamento(config_id, body)
     except ConfigNotFound:
         return _not_found()
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
 
 
 @cancelamento_router.delete("/{config_id:int}", status_code=204)

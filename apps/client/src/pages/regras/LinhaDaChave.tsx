@@ -4,14 +4,26 @@ import { ficha } from "@/components/razonete/estilo";
 import { NOME_DO_LADO, type Lado } from "@/lib/bases";
 import { cn } from "@/lib/utils";
 import { Acao, Aviso, LadoSemUso, LinhaCampo } from "./CamposDaRegra";
+import { OutrosNomes } from "./OutrosNomes";
+import { nomesDaColuna } from "./textos";
 import { colunasDesiguais, type Chave, type Par } from "./chavesDaRegra";
 import type { LadoDaRegra } from "./useLadoDaRegra";
 
 /** `numeradas`: com muitas, é o número que diz qual se compara com qual. */
-type FichasProps = { rotulo: string; lado: LadoDaRegra; colunas: string[]; numeradas?: boolean };
+type FichasProps = {
+    rotulo: string;
+    lado: LadoDaRegra;
+    colunas: string[];
+    numeradas?: boolean;
+    /** Os que a dona destas colunas guarda. */
+    outrosNomes?: OutroNome[];
+    /** Leva o foco ao campo destas colunas. */
+    focarCampo: () => void;
+    focarBase?: () => void;
+};
 
 /** As colunas de um lado da chave, na ordem em que se juntam. */
-export function Fichas({ rotulo, lado, colunas, numeradas }: FichasProps) {
+export function Fichas({ rotulo, lado, colunas, numeradas, outrosNomes, focarCampo, focarBase }: FichasProps) {
     const semTitulo = colunas.find((c) => lado.tituloDaColuna(c) == null);
     if (semTitulo) return <LadoSemUso>{lado.nomeDaColuna(semTitulo)}</LadoSemUso>;
     if (colunas.length === 0) return null;
@@ -19,9 +31,13 @@ export function Fichas({ rotulo, lado, colunas, numeradas }: FichasProps) {
     return (
         <ul aria-label={rotulo} className="flex flex-wrap gap-[5px]">
             {colunas.map((c, i) => (
-                <li key={i} className={ficha(faltam.includes(c))}>
-                    {numeradas && <span className="font-normal">{i + 1}ª </span>}
-                    {lado.tituloDaColuna(c)}
+                // Com outros nomes, a linha é só dela: o que está embaixo não pode parecer de outra.
+                <li key={i} className={cn(nomesDaColuna(outrosNomes, lado.lado, c).length > 0 && "w-full")}>
+                    <p className={cn("w-fit", ficha(faltam.includes(c)))}>
+                        {numeradas && <span className="font-normal">{i + 1}ª </span>}
+                        {lado.tituloDaColuna(c)}
+                    </p>
+                    <OutrosNomes nomes={outrosNomes} lado={lado} coluna={c} focarCampo={focarCampo} focarBase={focarBase} />
                 </li>
             ))}
         </ul>
@@ -59,17 +75,30 @@ type LinhaDaChaveProps = {
     /** `lado`: o que é de um lado só aparece nele. */
     ditos: Array<{ texto: string; lado?: Lado }>;
     aoEscolher: (par: number) => void;
+    /** Os da regra. Os das chaves cadastradas se veem nelas. */
+    outrosNomes?: OutroNome[];
+    focarCampo: () => void;
+    focarBase: (lado: Lado) => void;
     acoes: ReactNode;
 };
 
 /** Uma chave da regra: o nome do par na espinha e, de cada lado, as colunas que se comparam. */
-export function LinhaDaChave({ chave, lugar, lados, opcoes, chegando, refCampo, ditos, aoEscolher, acoes }: LinhaDaChaveProps) {
+export function LinhaDaChave({ chave, lugar, lados, opcoes, chegando, refCampo, ditos, aoEscolher, outrosNomes, focarCampo, focarBase, acoes }: LinhaDaChaveProps) {
     const id = useId();
     const { linha, nome, colunas } = chave;
     const doLado = (lado: Lado) => ditos.find((d) => d.lado === lado)?.texto;
+    const temNomes = (qual: Lado) => chave.daRegra[qual].some((c) => nomesDaColuna(outrosNomes, qual, c).length > 0);
     const lado = (qual: Lado) => (
         <>
-            <Fichas rotulo={`Colunas da ${lugar}ª chave, ${NOME_DO_LADO[qual]}`} lado={lados[qual]} colunas={colunas[qual]} />
+            <Fichas
+                rotulo={`Colunas da ${lugar}ª chave, ${NOME_DO_LADO[qual]}`}
+                lado={lados[qual]}
+                // As da contábil só aparecem no lado fiscal se há nomes delas para ver.
+                colunas={temNomes(qual) ? chave.daRegra[qual] : colunas[qual]}
+                outrosNomes={temNomes(qual) ? outrosNomes : undefined}
+                focarCampo={focarCampo}
+                focarBase={() => focarBase(qual)}
+            />
             {doLado(qual) && (
                 <p id={`${id}-${qual}`} className="mt-1.5 text-[13px] leading-5 [overflow-wrap:anywhere]">
                     {doLado(qual)}

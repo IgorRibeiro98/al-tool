@@ -6,6 +6,9 @@ altera uma conciliação já feita.
     {"etapas": [...], "base_a": lado | None, "base_b": lado | None, "chaves": [...], ...}
     lado = {"nome", "tabela", "colunas", "partes": [{"id", "nome", "periodo"}, ...]}
 
+`nomes` diz que colunas da regra têm outro nome nestas bases (`Traducao.trocas`); tudo o mais já
+está com o nome da base. Fotografia sem ele é de antes, e nada foi trocado.
+
 `base_a` é None quando nenhuma etapa usa a Base A (idem para a B). Com mais de uma parte, `tabela`
 é a do job, com as bases juntas (`engine.uniao`).
 """
@@ -13,8 +16,10 @@ altera uma conciliação já feita.
 from __future__ import annotations
 
 import json
+from collections.abc import Collection, Mapping
 from typing import Any
 
+from ..domain.chaves import colunas_na_b
 from ..engine.uniao import TITULO_ORIGEM, TITULO_PERIODO, colunas_extras
 from ..metadata.store import MetadataStore
 from . import verificacao
@@ -40,6 +45,11 @@ def partes(lado: dict[str, Any] | None) -> list[dict[str, Any]]:
     return lado.get("partes") or [{"id": lado["id"], "nome": lado.get("nome"), "periodo": None}]
 
 
+def rotulo_da_base(base: dict[str, Any]) -> str:
+    """"Razão, 11/2025": bases de meses diferentes costumam ter o mesmo nome."""
+    return ", ".join(x for x in (base["nome"], base["periodo"]) if x)
+
+
 class Fotografo:
     def __init__(self, store: MetadataStore, configs: ConfigsService) -> None:
         self._store = store
@@ -63,7 +73,7 @@ class Fotografo:
         etapa, coluna = {"base_a": (ESTORNO, "base_contabil_id"),
                          "base_b": (CANCELAMENTO, "base_fiscal_id")}[lado]
         config = self._config(job) if CONCILIACAO in etapas(job) else {}
-        donas = ((self._regra(job, etapa) or {}).get("base_id"), config.get(coluna))
+        donas = ((self.regra_da_etapa(job, etapa) or {}).get("base_id"), config.get(coluna))
         return {c["nome"]: c["titulo"] for dona in donas for c in self.colunas(dona)}
 
     def ids(self, job: Any, *, tolerante: bool = False) -> dict[str, list[int]]:
@@ -77,7 +87,8 @@ class Fotografo:
         if CONCILIACAO in rodar:
             config = (self._configs.get_conciliacao(int(job["config_conciliacao_id"] or 0))
                       if tolerante else self._config(job))
-        regras = {"base_a": self._regra(job, ESTORNO), "base_b": self._regra(job, CANCELAMENTO)}
+        regras = {"base_a": self.regra_da_etapa(job, ESTORNO),
+                  "base_b": self.regra_da_etapa(job, CANCELAMENTO)}
         out: dict[str, list[int]] = {}
         for lado, regra, coluna, tipo, nome in (
             ("base_a", ESTORNO, "base_contabil_id", "bases_a", "contábil"),
@@ -94,9 +105,19 @@ class Fotografo:
                 raise ValueError(f"Escolha a base {nome}.")
         return out
 
-    def bases(self, job: Any) -> dict[str, list[dict[str, Any]]]:
-        """Cada base participante, com nome, período, tabela atual e colunas."""
-        return {lado: [self._base(i) for i in ids] for lado, ids in self.ids(job).items()}
+    def bases(self, job: Any, *, so_lidas: bool = False) -> dict[str, list[dict[str, Any]]]:
+        """Cada base participante, com nome, período, tabela atual e colunas.
+
+        `so_lidas`: sem as que ainda não foram importadas, em vez de levantar erro por elas.
+        """
+        return {lado: [self._base(i) for i in ids if not so_lidas or not self._por_ler(i)]
+                for lado, ids in self.ids(job).items()}
+
+    def _por_ler(self, base_id: int) -> bool:
+        """A base existe e ainda não foi importada. Da excluída, quem fala é `_base`."""
+        return self._store.query_one(
+            "SELECT 1 FROM bases b WHERE id=? AND (coalesce(tabela_sqlite, '') = '' OR NOT EXISTS "
+            "(SELECT 1 FROM base_columns WHERE base_id = b.id))", (base_id,)) is not None
 
     def importadas(self, job: Any) -> bool:
         return all(self._store.query_one(
@@ -154,7 +175,8 @@ class Fotografo:
             raise ValueError("config de conciliação não encontrada")
         return config
 
-    def _regra(self, job: Any, etapa: str) -> dict[str, Any] | None:
+    def regra_da_etapa(self, job: Any, etapa: str) -> dict[str, Any] | None:
+        """A de estorno ou de cancelamento, se o job roda essa etapa."""
         config_id = job[f"config_{etapa}_id"]
         if not config_id or etapa not in etapas(job):
             return None
@@ -163,50 +185,71 @@ class Fotografo:
 
     def montar(
         self, job: Any, bases: dict[str, list[dict[str, Any]]] | None = None, *,
-        sem_fotografia: bool = False,
+        nomes: Mapping[str, Mapping[str, str]] = {},
+        fora_do_mapeamento: Mapping[str, Collection[str]] = {}, sem_fotografia: bool = False,
     ) -> dict[str, Any]:
-        """`sem_fotografia`: o resultado já existe e as chaves dele saem da própria tabela; as da
+        """`nomes`, {lado: {coluna da regra: o nome dela nas bases}}; as outras ficam como estão.
+        `fora_do_mapeamento`, {lado: colunas da regra}: os pares com uma delas não valem.
+
+        `sem_fotografia`: o resultado já existe e as chaves dele saem da própria tabela; as da
         regra de hoje só ligam as colunas do Comparativo, e podem nem existir mais."""
+        def na_a(coluna: str) -> str:
+            return nomes.get("base_a", {}).get(coluna, coluna)
+
+        def na_b(coluna: str) -> str:
+            return nomes.get("base_b", {}).get(coluna, coluna)
+
         bases = bases or self.bases(job)
         rodar = etapas(job)
         base_a = self._lado(bases["base_a"], f"conciliacao_{job['id']}_a")
         base_b = self._lado(bases["base_b"], f"conciliacao_{job['id']}_b")
-        e, c = self._regra(job, ESTORNO), self._regra(job, CANCELAMENTO)
+        e, c = self.regra_da_etapa(job, ESTORNO), self.regra_da_etapa(job, CANCELAMENTO)
         foto: dict[str, Any] = {
             "etapas": rodar, "base_a": base_a, "base_b": base_b, "chaves": [],
             # Sem conciliar, o valor é o do estorno; a Base B não tem um.
-            "valor_a": e["coluna_soma"] if e else None, "valor_b": None,
+            "valor_a": na_a(e["coluna_soma"]) if e else None, "valor_b": None,
             "inverter": False, "limite": 0.0, "mapeamentos": [], "mapeamentos_ignorados": [],
+            "mapeamentos_sem_titulo": [],
             "estorno": e and {
-                "col_a": e["coluna_a"], "col_b": e["coluna_b"], "col_soma": e["coluna_soma"]},
+                "col_a": na_a(e["coluna_a"]), "col_b": na_a(e["coluna_b"]),
+                "col_soma": na_a(e["coluna_soma"])},
             "cancelamento": c and {
-                "coluna": c["coluna_indicador"], "valor_cancelado": c["valor_cancelado"],
+                "coluna": na_b(c["coluna_indicador"]), "valor_cancelado": c["valor_cancelado"],
                 "valor_nao_cancelado": c["valor_nao_cancelado"]},
         }
         if CONCILIACAO not in rodar or base_a is None or base_b is None:
             return foto
         config = self._config(job)
+        # As da B antes de traduzir as da A: sem colunas próprias, valem as da regra na A.
+        chaves_a, chaves_b = config["chaves_contabil"], config["chaves_fiscal"]
         foto["chaves"] = _chaves(
-            config["chaves_contabil"], config["chaves_fiscal"], base_a, base_b)
+            {kid: [na_a(x) for x in de_a] for kid, de_a in chaves_a.items()},
+            {kid: [na_b(x) for x in colunas_na_b(de_a, chaves_b.get(kid))]
+             for kid, de_a in chaves_a.items()}, base_a, base_b)
         if not foto["chaves"] and not sem_fotografia:
             raise ValueError("A configuração não tem nenhuma chave.")
+        pares = self.mapeamento(job["config_mapeamento_id"])[0]
+        fora = [(x, y) for x, y in pares if x in fora_do_mapeamento.get("base_a", ())
+                or y in fora_do_mapeamento.get("base_b", ())]
+        foto["mapeamentos_sem_titulo"] = [(na_a(x), na_b(y)) for x, y in fora]
         foto["mapeamentos"], foto["mapeamentos_ignorados"] = verificacao.separar_mapeamento(
-            self._mapeamento(job["config_mapeamento_id"]),
+            [(na_a(x), na_b(y)) for x, y in pares if (x, y) not in fora],
             {x["nome"] for x in base_a["colunas"]}, {x["nome"] for x in base_b["colunas"]})
         return {
             **foto,
-            "valor_a": config["coluna_conciliacao_contabil"],
-            "valor_b": config["coluna_conciliacao_fiscal"],
+            "valor_a": na_a(config["coluna_conciliacao_contabil"]),
+            "valor_b": na_b(config["coluna_conciliacao_fiscal"]),
             "inverter": bool(config["inverter_sinal_fiscal"]),
             "limite": float(config["limite_diferenca_imaterial"] or 0),
         }
 
-    def _mapeamento(self, config_id: Any) -> list[tuple[str, str]]:
-        """Pares (coluna_contabil, coluna_fiscal) do mapeamento."""
+    def mapeamento(self, config_id: Any) -> tuple[list[tuple[str, str]], dict[str, int | None]]:
+        """Os pares (coluna_contabil, coluna_fiscal) e, por lado, a base com que ele foi criado."""
         m = self._configs.get_mapeamento(int(config_id)) if config_id else None
         pares = [(str(i.get("coluna_contabil") or "").strip(), str(i.get("coluna_fiscal") or "").strip())
                  for i in (m or {}).get("mapeamentos") or []]
-        return [(a, b) for a, b in pares if a and b]
+        donas = {"base_a": m["base_contabil_id"], "base_b": m["base_fiscal_id"]} if m else {}
+        return [(a, b) for a, b in pares if a and b], donas
 
 
 def _chaves(
@@ -217,7 +260,7 @@ def _chaves(
     monetarias_b = {c["nome"] for c in base_b["colunas"] if c["monetaria"]}
     out = []
     for kid, cols_a in chaves_a.items():
-        cols_b = chaves_b.get(kid) or cols_a
+        cols_b = colunas_na_b(cols_a, chaves_b.get(kid))
         if cols_a and cols_b:
             out.append({"id": kid, "a": cols_a, "b": cols_b, "valores": [
                 a in monetarias_a or b in monetarias_b for a, b in zip(cols_a, cols_b)]})

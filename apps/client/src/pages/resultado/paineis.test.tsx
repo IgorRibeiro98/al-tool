@@ -748,6 +748,74 @@ it("regra excluída depois da rodada não some calada", async () => {
     expect(ditos.Mapeamento).toEqual(["O mapeamento foi excluído"]);
 });
 
+type Troca = NonNullable<JobConciliacao["nomes"]>[number];
+const PERIODO: Troca = { lado: "b", coluna: "periodo", titulo: "Periodo", usada: "per_odo", tituloUsada: "Período" };
+const nomesNosDetalhes = async (campos: Partial<JobConciliacao>) => {
+    servidor.job = conciliacao({ bases: { a: [{ id: 1, nome: "Razão 223", periodo: "02/2030" }], b: [{ id: 3, nome: "Livro de Entradas", periodo: "02/2030" }] }, ...campos });
+    const { usuario } = abrir();
+    return fatos(await abrirDetalhes(usuario)).find(([nome]) => nome === "Colunas com outro nome");
+};
+
+it("diz que coluna foi usada no lugar de qual, com as bases do lado, e a cópia ABS não repete a linha", async () => {
+    const valor: Troca = { lado: "a", coluna: "valor", titulo: "Valor", usada: "total", tituloUsada: "Total" };
+    const nomes = [PERIODO, valor, { ...valor, coluna: "abs_valor", usada: "abs_total" }];
+    expect(await nomesNosDetalhes({ nomes })).toEqual([
+        "Colunas com outro nome",
+        "Período no lugar de Periodo, em Livro de Entradas, 02/2030",
+        "Total no lugar de Valor, em Razão 223, 02/2030",
+    ]);
+});
+
+it("duas colunas diferentes com os mesmos títulos são duas linhas, com o nome no banco de cada uma, e as cópias não contam", async () => {
+    const valor: Troca = { lado: "a", coluna: "valor", titulo: "Valor", usada: "total", tituloUsada: "Total" };
+    const nomes = [valor, { ...valor, coluna: "abs_valor_2", usada: "abs_total_2" }, { ...valor, coluna: "valor_2", usada: "total_2" }, { ...valor, coluna: "abs_valor", usada: "abs_total" }];
+    expect(await nomesNosDetalhes({ nomes })).toEqual([
+        "Colunas com outro nome",
+        "Total (total) no lugar de Valor (valor), em Razão 223, 02/2030",
+        "Total (total_2) no lugar de Valor (valor_2), em Razão 223, 02/2030",
+    ]);
+});
+
+it("a coluna da planilha que se chama Abs Valor não é cópia: a cópia dela é que não repete a linha", async () => {
+    const propria: Troca = { lado: "a", coluna: "abs_valor", titulo: "Abs Valor", usada: "abs_total", tituloUsada: "Abs Total" };
+    const nomes = [
+        { ...propria, coluna: "abs_abs_valor", usada: "abs_abs_total" },
+        propria,
+        { ...propria, coluna: "abs_valor_2", usada: "abs_total_2" },
+    ];
+    expect(await nomesNosDetalhes({ nomes })).toEqual([
+        "Colunas com outro nome",
+        "Abs Total (abs_total) no lugar de Abs Valor (abs_valor), em Razão 223, 02/2030",
+        "Abs Total (abs_total_2) no lugar de Abs Valor (abs_valor_2), em Razão 223, 02/2030",
+    ]);
+});
+
+it("a sem título é dita pela letra, e a cópia ABS dela não repete a linha", async () => {
+    const semTitulo: Troca = { lado: "b", coluna: "col_3", titulo: "Sem título, coluna D", usada: "col_2", tituloUsada: "Sem título, coluna C" };
+    expect(await nomesNosDetalhes({ nomes: [{ ...semTitulo, coluna: "abs_col_3", usada: "abs_col_2" }, semTitulo] })).toEqual([
+        "Colunas com outro nome",
+        "Sem título, coluna C no lugar de Sem título, coluna D, em Livro de Entradas, 02/2030",
+    ]);
+});
+
+it("com mais de uma base no lado, a troca diz todas", async () => {
+    const b = [
+        { id: 3, nome: "Livro de Entradas", periodo: "02/2030" },
+        { id: 4, nome: "Livro de Saídas", periodo: "02/2030" },
+    ];
+    expect(await nomesNosDetalhes({ nomes: [PERIODO], bases: { a: [], b } })).toEqual([
+        "Colunas com outro nome",
+        "Período no lugar de Periodo, em Livro de Entradas, 02/2030 e Livro de Saídas, 02/2030",
+    ]);
+});
+
+it.each([
+    ["de antes de o app guardar", undefined],
+    ["sem nenhuma", []],
+])("rodada %s não fala de colunas com outro nome", async (_, nomes) => {
+    expect(await nomesNosDetalhes({ nomes })).toBeUndefined();
+});
+
 it.each<[string, Partial<JobConciliacao>, string[], string[]]>([
     [
         "de quem não rodou, só se sabe quantas",

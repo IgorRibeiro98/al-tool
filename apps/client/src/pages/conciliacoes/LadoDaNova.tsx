@@ -1,5 +1,5 @@
 import { Plus } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { AreaTracejada } from "@/components/razonete/AreaTracejada";
 import { Opcao } from "@/components/razonete/Opcao";
 import { Input } from "@/components/ui/input";
@@ -9,6 +9,10 @@ import { cn } from "@/lib/utils";
 import { achada, detalheDaBase, impedimento } from "./basesDaNova";
 import { ColunasQueFaltam } from "./ColunasQueFaltam";
 import type { Falta } from "./faltas";
+import { useGravandoNomes } from "./gravandoNomes";
+import { porConferir, type GrupoDeNomes } from "./nomes";
+import { NomesConferidos } from "./NomesConferidos";
+import { PainelDosNomes } from "./PainelDosNomes";
 import { Problema } from "./Problema";
 import { basesJuntas, DO_LADO } from "./textosDaNova";
 
@@ -26,13 +30,20 @@ type LadoDaNovaProps = {
     /** Por que nenhuma etapa usa este lado; nulo se alguma usa. */
     semUso: string | null;
     problema?: string;
+    /** Por que as marcadas não podem ser juntadas. */
+    impedimento?: string;
     faltas: Falta[];
+    /** Os que têm colunas com outro nome, por conferir ou já conferidas. */
+    grupos: GrupoDeNomes[];
+    /** O que os painéis deles têm em comum. */
+    nomes: Omit<ComponentProps<typeof PainelDosNomes>, "id" | "grupo">;
 };
 
-export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, problema, faltas }: LadoDaNovaProps) {
+export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, problema, impedimento: naoSeJuntam, faltas, grupos, nomes }: LadoDaNovaProps) {
     const id = useId();
     const [busca, setBusca] = useState("");
     const importar = useImportar();
+    const travada = useGravandoNomes();
     const lista = useRef<HTMLUListElement>(null);
     const { base: qual } = DO_LADO[lado];
 
@@ -47,7 +58,7 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
     const nadaAchado = busca.trim() !== "" && !bases.some((b) => achada(b, busca));
     const soltas = faltas.filter((f) => !estaMarcada(f.baseId));
     const juntas = !semUso && marcadas.length > 1;
-    const aviso = semUso ? `${id}-uso` : problema ? `${id}-problema` : undefined;
+    const aviso = semUso ? `${id}-uso` : problema || naoSeJuntam ? `${id}-problema` : undefined;
 
     return (
         <div className="flex min-h-0 min-w-0 flex-col text-sm">
@@ -83,28 +94,43 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                             <ColunasQueFaltam faltas={soltas} className="px-2.5 pb-2" />
                         </div>
                     )}
-                    <div data-problema={problema && ""}>
+                    <div data-problema={problema || naoSeJuntam ? "" : undefined}>
                         {problema && (
                             <Problema id={`${id}-problema`} className="px-2.5 pb-2 font-semibold">
                                 {problema}
                             </Problema>
                         )}
+                        {/* Sempre na tela: o leitor só anuncia o que entra num lugar que ele já conhecia. */}
+                        <div role="status">
+                            {naoSeJuntam && (
+                                <Problema id={`${id}-problema`} className="px-2.5 pb-2 font-semibold">
+                                    {naoSeJuntam}
+                                </Problema>
+                            )}
+                        </div>
                         {bases.length === 0 && <p className="px-2.5 pb-3 pt-1">Nenhuma {qual} ainda.</p>}
                         <ul ref={lista} className="space-y-0.5">
                             {naTela.map((b) => {
                                 const marcada = estaMarcada(b.id);
-                                const dela = faltas.filter((f) => f.baseId === b.id);
+                                const grupo = grupos.find((g) => g.bases.some((x) => x.id === b.id));
+                                // O painel fica sob a primeira do grupo na tela, e as outras apontam para ele.
+                                const primeira = grupo && naTela.find((x) => grupo.bases.some((y) => y.id === x.id))!;
+                                const pergunta = !!grupo && porConferir(grupo).length > 0;
+                                const dela = pergunta ? [] : faltas.filter((f) => f.baseId === b.id);
                                 const motivo = impedimento(b);
                                 const explicacao = `${id}-${b.id}`;
+                                const conferidos = primeira && `${id}-${primeira.id}-conferidos`;
+                                const explicadaPor = [pergunta && `${id}-${primeira!.id}`, (motivo || dela.length > 0) && explicacao, conferidos];
                                 return (
-                                    <li key={b.id} className="scroll-my-3" data-marcada={marcada ? "" : undefined} data-problema={dela.length > 0 ? "" : undefined}>
+                                    <li key={b.id} data-base="" className="scroll-my-3" data-marcada={marcada ? "" : undefined} data-problema={dela.length > 0 ? "" : undefined}>
                                         <Opcao
                                             nome={nomeDaBase(b)}
                                             detalhe={detalheDaBase(b)}
                                             marcada={marcada}
                                             aoMudar={(sim) => aoMarcar(b.id, sim)}
                                             desabilitada={!!semUso || !!motivo}
-                                            explicadaPor={motivo || dela.length > 0 ? explicacao : undefined}
+                                            travada={travada}
+                                            explicadaPor={explicadaPor.filter(Boolean).join(" ")}
                                         />
                                         {motivo && (
                                             <p
@@ -115,6 +141,16 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                                             </p>
                                         )}
                                         {dela.length > 0 && <ColunasQueFaltam id={explicacao} faltas={dela} className="px-2.5 pb-2 pt-1.5" />}
+                                        {pergunta && primeira === b && <PainelDosNomes id={explicacao} grupo={grupo} {...nomes} />}
+                                        {grupo && primeira === b && (
+                                            <NomesConferidos
+                                                id={conferidos!}
+                                                grupo={grupo}
+                                                aoTrocar={nomes.aoConfirmar}
+                                                esperando={nomes.esperando}
+                                                recusados={nomes.recusados}
+                                            />
+                                        )}
                                     </li>
                                 );
                             })}

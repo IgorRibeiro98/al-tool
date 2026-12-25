@@ -23,6 +23,11 @@ def rotulo_chave(key_id: str) -> str:
     return f"Chave_{int(m[1]):02d}" if m else key_id
 
 
+def colunas_na_b(de_a: list[str], de_b: list[str] | None) -> list[str]:
+    """As colunas de uma chave na Base B: sem as próprias, são as da Base A."""
+    return de_b or de_a
+
+
 def normalizar_parte(texto: object, *, valor: bool = False) -> str | None:
     """Texto comparável, ou None se a parte está vazia (a chave inteira fica sem efeito).
 

@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { nomeDaRegra } from "./escolhaInicial";
+import { useGravandoNomes } from "./gravandoNomes";
 
 const NENHUMA = "nenhuma";
 
@@ -18,14 +20,19 @@ type EscolhaDeRegraProps = {
 
 export function EscolhaDeRegra({ rotulo, regras, escolhida, aoEscolher, opcional, desabilitada, erro }: EscolhaDeRegraProps) {
     const atual = regras.find((r) => r.id === escolhida);
+    const travada = useGravandoNomes();
+    const [aberta, setAberta] = useState(false);
     return (
         <Select
+            open={aberta && !travada}
+            onOpenChange={(abrir) => setAberta(abrir && !travada)}
             value={atual ? String(atual.id) : opcional ? NENHUMA : ""}
             onValueChange={(valor) => aoEscolher(valor === NENHUMA ? undefined : Number(valor))}
             disabled={desabilitada}
         >
             <SelectTrigger
                 className="h-9 text-left"
+                aria-disabled={travada || undefined}
                 aria-labelledby={rotulo}
                 aria-describedby={erro}
                 aria-invalid={!!erro}

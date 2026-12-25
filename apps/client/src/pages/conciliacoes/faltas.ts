@@ -1,8 +1,10 @@
 import type { FaltaDeColuna } from "@/services/conciliacaoService";
 import type { Escolha } from "./escolhaInicial";
 
+/** A escolhida numa etapa. */
+export type RegraQuePede = { tipo: EtapaConciliacao; id: number };
 /** Uma coluna que falta, com as regras que a pediam. */
-export type Falta = Omit<FaltaDeColuna, "regras"> & { regras: Array<{ tipo: EtapaConciliacao; id: number }> };
+export type Falta = Omit<FaltaDeColuna, "regras"> & { regras: RegraQuePede[] };
 
 export const comAsRegras = (faltas: FaltaDeColuna[], escolha: Escolha): Falta[] =>
     faltas.map((falta) => ({ ...falta, regras: falta.regras.map((tipo) => ({ tipo, id: escolha[tipo]! })) }));

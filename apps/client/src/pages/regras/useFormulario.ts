@@ -293,6 +293,7 @@ export function useFormulario<R extends Gravada, C extends Campos>(definicao: De
         ligar,
         ditos,
         refDe,
+        focar,
         focarDepois,
         /** Como está no banco, ou como era antes de outra janela a excluir. */
         regra,

@@ -7,6 +7,7 @@ import { LADOS, type Lado } from "@/lib/bases";
 import { erroDaRodada } from "@/lib/conciliacaoStatus";
 import { ETAPAS } from "@/lib/etapas";
 import { data } from "@/lib/formato";
+import { emLista } from "@/lib/periodo";
 import { quantasDoGrupo, SITUACOES } from "@/lib/situacao";
 import { descreverBases } from "./bases";
 import { gruposContados, NOMES_DOS_LADOS } from "./filtros";
@@ -73,9 +74,48 @@ function fatosDe(job: JobConciliacao, notas: NotasContadas | null): Fato[] {
             nome: "Mapeamento",
             ditos: fez("conciliacao") && job.config_mapeamento_id ? [job.config_mapeamento_nome ?? "O mapeamento foi excluído"] : [],
         },
+        { nome: "Colunas com outro nome", ditos: comOutroNome(job) },
         { nome: "Grupos", ditos: notas ? contagem(notas, fez("conciliacao")) : [] },
         { nome: "Criada", ditos: [data(job.created_at)].filter(Boolean) },
     ];
+}
+
+type Troca = NonNullable<JobConciliacao["nomes"]>[number];
+
+/**
+ * A coluna da planilha de onde `coluna` sai: da `ABS` ou `Inverter` que o app criou, a original. O `titulo` é sempre o
+ * da planilha, e o nome interno vem dele (`_sanitize_unique`): é o que separa a cópia de uma que já se chamava "Abs Valor".
+ * O da sem título é a letra, e o nome, `col_` com o número dela.
+ */
+function origemDa({ coluna, titulo }: Troca): string {
+    const simples = (nome: string) => nome.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    const daPlanilha = (nome: string) => [nome, nome.replace(/_\d+$/, "")].some((n) => simples(n) === simples(titulo)) || /^col_\d+(_\d+)?$/.test(nome);
+    return (
+        ["", "abs_", "inverter_a_", "inverter_"]
+            .filter((prefixo) => coluna.startsWith(prefixo))
+            .map((prefixo) => coluna.slice(prefixo.length))
+            .find(daPlanilha) ?? coluna
+    );
+}
+
+/** "Período no lugar de Periodo, em Livro de Entradas, 02/2030". Uma coluna e a cópia dela são a mesma troca. */
+function comOutroNome({ nomes = [], bases }: JobConciliacao): string[] {
+    const trocas = new Map<string, { troca: Troca; frase: string }>();
+    for (const troca of nomes) {
+        const { lado, coluna, titulo, tituloUsada } = troca;
+        const origem = origemDa(troca);
+        const frase = `${lado}: ${tituloUsada} no lugar de ${titulo}`;
+        const chave = JSON.stringify([frase, origem]);
+        if (!trocas.has(chave) || coluna === origem) trocas.set(chave, { troca, frase });
+    }
+    const todas = [...trocas.values()];
+    return todas.map(({ troca: { lado, coluna, titulo, usada, tituloUsada }, frase }) => {
+        // Títulos repetidos na planilha: só o nome no banco diz qual é qual.
+        const repetida = todas.filter((t) => t.frase === frase).length > 1;
+        const qual = (nome: string, interno: string) => (repetida ? `${nome} (${interno})` : nome);
+        const onde = emLista(descreverBases(bases?.[lado] ?? []));
+        return `${qual(tituloUsada, usada)} no lugar de ${qual(titulo, coluna)}${onde && `, em ${onde}`}`;
+    });
 }
 
 /** "77 com contábil maior, 1.585 conciliadas", na ordem das situações; sem comparação, os grupos de cada base. */

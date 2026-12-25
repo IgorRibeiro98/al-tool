@@ -98,8 +98,12 @@ const Chave: FormularioRegra = (props) => {
     const id = useId();
 
     const nomesDas = (l: Lado) => campos[`colunas_${l}`].map((c) => c.coluna);
-    const contabil = useLadoDaChave("a", { subtipo: campos.subtipo_a, colunas: nomesDas("a"), versao: regra });
-    const fiscal = useLadoDaChave("b", { subtipo: campos.subtipo_b, colunas: nomesDas("b"), versao: regra });
+    const gravadosDe = (l: Lado) => {
+        const chave = regra?.[CAMPO_DO_LADO[l]];
+        return { subtipo: subtipoDe(chave), colunas: chave?.columns ?? [] };
+    };
+    const contabil = useLadoDaChave("a", { subtipo: campos.subtipo_a, colunas: nomesDas("a"), gravados: gravadosDe("a") });
+    const fiscal = useLadoDaChave("b", { subtipo: campos.subtipo_b, colunas: nomesDas("b"), gravados: gravadosDe("b") });
     const lados = { a: contabil, b: fiscal };
     const subtipos = useRegrasDoTipo<BaseSubtype>(oTipo("subtipos"));
     const { data: todas = [] } = useRegrasDoTipo<ChaveCadastrada>(CHAVE.tipo);
@@ -220,8 +224,10 @@ const Chave: FormularioRegra = (props) => {
             idDoErro: `${id}-${l}`,
             trocada: chave && !avulsa && !ladoCerto(chave, l) ? chave : undefined,
             deQuem: usos?.divide[l].map((c) => nomeDaRegra(c, CHAVE.tipo)) ?? [],
+            outrosNomes: form.gravada?.[CAMPO_DO_LADO[l]]?.outrosNomes,
             tituloDa: (coluna) => tituloDa(l, coluna),
             refColunas: form.refDe(`colunas_${l}`),
+            focarColunas: () => form.focar(`colunas_${l}`),
             refDaAcao: (coluna, qual) => form.refDe(acao(l, coluna, qual)),
             aoEscolherSubtipo: (novo) => mudar({ [`subtipo_${l}`]: novo }),
             aoAbrir: (aberto) => abrirOuFechar(l, aberto),

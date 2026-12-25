@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from typing import Any
 
@@ -32,3 +33,16 @@ def titulos(store: MetadataStore, base_id: object) -> dict[str, str]:
             else f'{de[c["sqlite_name"]]}, coluna {c["letra"]}' if c["letra"]
             else f'{de[c["sqlite_name"]]}, criada pelo app'
             for c in todas if c["sqlite_name"] in de}
+
+
+def sem_titulo(coluna: str) -> str:
+    """Como se diz uma coluna sem título: pela letra, que o nome interno dela (`col_2`) conta da zero."""
+    m = re.fullmatch(r"col_(\d+)(_\d+)?", coluna)
+    return f"Sem título, coluna {col_letter(int(m[1]) + 1)}" if m else coluna
+
+
+def titulo_unico(store: MetadataStore, coluna: str) -> str:
+    """O que as outras bases dão a essa coluna, se é um só."""
+    achados = {str(r["excel_name"]).strip() for r in store.query_all(
+        "SELECT excel_name FROM base_columns WHERE sqlite_name=? AND excel_name <> ''", (coluna,))}
+    return achados.pop() if len(achados) == 1 else coluna

@@ -12,7 +12,7 @@ from passos import em_cada_passo
 
 from altool.api.app import create_app
 from altool.services.jobs import process_pending_once
-from altool.services.verificacao import ColunasAusentes, verificar_colunas
+from altool.services.verificacao import ColunasAusentes, aviso_mapeamento, verificar_colunas
 
 CAB = ["Nota", "Valor", "Serie"]
 
@@ -44,6 +44,15 @@ def test_coluna_ausente() -> None:
         'A coluna "icms" (valor) não existe na base "Livro 11/2025".',
         'A coluna "canc" (cancelamento) não existe na base "Livro 11/2025".',
     ]
+
+
+def test_o_aviso_do_mapeamento_diz_os_dois_motivos() -> None:
+    [aviso] = aviso_mapeamento([("historico", "obs")], [("valor", "col_2")])
+    assert aviso.quantidade == 2
+    assert ("porque falta a coluna em uma delas ou, sem título, não dá para saber qual é. "
+            in aviso.mensagem)
+    [aviso] = aviso_mapeamento([], [("valor", "col_2")])
+    assert "porque a coluna não tem título, e não dá para saber qual é. " in aviso.mensagem
 
 
 def _config(c: Cenario, a: int, b: int, **k: Any) -> dict[str, Any]:

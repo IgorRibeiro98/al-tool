@@ -63,6 +63,12 @@ export type Chave = {
     /** Vazio enquanto nada foi escolhido. */
     nome: string;
     colunas: Record<Lado, string[]>;
+    /**
+     * As colunas de cada lado que são da própria regra, por não haver chave cadastrada: os outros nomes delas também são
+     * dela. A fiscal sem as próprias mostra as da contábil, só pelos nomes guardados antes para elas (`colunas_na_b`): o
+     * app não concilia com uma regra assim (`verificacao.conferir_chaves`).
+     */
+    daRegra: Record<Lado, string[]>;
     /** Falta ela, ou a de um dos lados. */
     excluida: boolean;
 };
@@ -85,10 +91,12 @@ export function chaveDaLinha(linha: KeyRow, pares: Par[] | undefined, regra: Cha
         if (!keys_pair_id) return linha.mode === "pair" ? "" : [a, b].map((c) => c?.nome || "Chave excluída").join(" e ");
         return par ? nomeDoPar(par) : "Chave excluída";
     };
+    const doLado = { a: colunas(a, regra?.chaves_contabil), b: colunas(b, regra?.chaves_fiscal) };
     return {
         linha,
         nome: nome(),
-        colunas: { a: colunas(a, regra?.chaves_contabil), b: colunas(b, regra?.chaves_fiscal) },
+        colunas: doLado,
+        daRegra: { a: a?.columns.length ? [] : doLado.a, b: b?.columns.length ? [] : doLado.b.length ? doLado.b : doLado.a },
         excluida: !semCadastro && !!(keys_pair_id || contabil_key_id) && !(a && b),
     };
 }
