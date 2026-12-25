@@ -9,16 +9,52 @@ separada; aqui fica o suficiente para resolver as chaves.
 from __future__ import annotations
 
 import json
+import sqlite3
 from typing import Any
 
 from ..metadata.store import MetadataStore
 
 
+_CHAVE_SUMIU = "Uma das chaves escolhidas não existe mais."
+# Campo do par → (tipo da chave que ele aceita, nome do lado).
+_LADOS = {"contabil_key_id": ("CONTABIL", "contábil"), "fiscal_key_id": ("FISCAL", "fiscal")}
+
+# As chaves das regras que existem: uma versão anterior deixava linhas de regra já excluída, e elas
+# não seguram chave nenhuma.
+_CITADAS = ("configs_conciliacao_keys k JOIN configs_conciliacao c "
+            "ON c.id = k.config_conciliacao_id")
+
+_ROTULOS = {"conciliacao": "configuração", "atribuicao": "atribuição"}
+
+# Quem usa um par: regras de conciliação e atribuições que ainda podem rodar. Tudo que não é DONE
+# pode: a que falhou o app deixa iniciar de novo.
+_USOS = """
+    SELECT DISTINCT k.keys_pair_id par, 'conciliacao' tipo, c.id id, c.nome nome
+      FROM configs_conciliacao c
+      JOIN configs_conciliacao_keys k ON k.config_conciliacao_id = c.id
+     WHERE {regras}
+    UNION ALL
+    SELECT DISTINCT a.keys_pair_id, 'atribuicao', r.id, r.nome
+      FROM atribuicao_runs r JOIN atribuicao_run_keys a ON a.atribuicao_run_id = r.id
+     WHERE r.status <> 'DONE' AND {atribuicoes}
+     ORDER BY tipo DESC, id
+"""
+
+
+def _uso(r: sqlite3.Row) -> dict[str, Any]:
+    # Sem nome: a atribuição aparece como na lista delas.
+    sem_nome = "Atribuição" if r["tipo"] == "atribuicao" else "Regra"
+    return {"tipo": r["tipo"], "id": r["id"], "nome": r["nome"] or f"{sem_nome} #{r['id']}"}
+
+
 class KeyInUse(Exception):
     """Chave ou par em uso: não pode ser removido. A mensagem diz por quem."""
 
-    def __init__(self, usos: list[str]) -> None:
-        super().__init__(f"Não dá para excluir: em uso por {', '.join(usos)}.")
+    def __init__(self, usos: list[dict[str, Any]], pares: list[str] | None = None) -> None:
+        self.usos = usos
+        quem = [f'par "{p}"' for p in pares or []] + [
+            f'{_ROTULOS[u["tipo"]]} "{u["nome"]}"' for u in usos]
+        super().__init__(f"Não dá para excluir: em uso por {', '.join(quem)}.")
 
 
 class KeysService:
@@ -51,29 +87,42 @@ class KeysService:
         return {"data": data, "meta": {"total": total, "page": page, "pageSize": page_size}}
 
     def update_key(self, key_id: int, body: dict[str, Any]) -> dict[str, Any] | None:
-        cur = self.get_key(key_id)
-        if cur is None:
-            return None
         with self._store.tx() as con:
+            cur = con.execute("SELECT * FROM keys_definitions WHERE id=?", (key_id,)).fetchone()
+            if cur is None:
+                return None
+            tipo = body.get("base_tipo", cur["base_tipo"])
+            # Quem usa a chave a pôs num lado: com outro tipo, ela ficaria no lado errado.
+            if str(tipo).upper() != str(cur["base_tipo"]).upper() and con.execute(
+                "SELECT 1 FROM keys_pairs WHERE contabil_key_id=?1 OR fiscal_key_id=?1 "
+                f"UNION ALL SELECT 1 FROM {_CITADAS} "
+                "WHERE k.contabil_key_id=?1 OR k.fiscal_key_id=?1", (key_id,)
+            ).fetchone():
+                raise ValueError("Não dá para mudar o tipo de base desta chave, porque um par ou "
+                                 "uma regra a usa. Crie outra chave para o outro tipo.")
             con.execute(
                 "UPDATE keys_definitions SET nome=?, descricao=?, base_tipo=?, base_subtipo=?, "
                 "columns=?, updated_at=datetime('now') WHERE id=?",
-                (body.get("nome", cur["nome"]), body.get("descricao", cur["descricao"]),
-                 body.get("base_tipo", cur["base_tipo"]), body.get("base_subtipo", cur["base_subtipo"]),
-                 json.dumps(body.get("columns", cur["columns"])), key_id),
+                (body.get("nome", cur["nome"]), body.get("descricao", cur["descricao"]), tipo,
+                 body.get("base_subtipo", cur["base_subtipo"]),
+                 json.dumps(body["columns"]) if "columns" in body else cur["columns"], key_id),
             )
         return self.get_key(key_id)
 
     def delete_key(self, key_id: int) -> None:
-        pares = self._store.query_all(
-            "SELECT id, nome FROM keys_pairs WHERE contabil_key_id=? OR fiscal_key_id=? ORDER BY id",
-            (key_id, key_id))
-        usos = [f'par "{p["nome"]}"' for p in pares] + self._configs_que_usam(
-            "k.contabil_key_id=? OR k.fiscal_key_id=? OR k.keys_pair_id IN "
-            "(SELECT id FROM keys_pairs WHERE contabil_key_id=? OR fiscal_key_id=?)", (key_id,) * 4)
-        if usos:
-            raise KeyInUse(usos)
+        dos_pares = "(SELECT id FROM keys_pairs WHERE contabil_key_id=? OR fiscal_key_id=?)"
+        # Conferir e apagar na mesma transação: outra janela pode criar um uso no meio.
         with self._store.tx() as con:
+            pares = [p["nome"] for p in con.execute(
+                "SELECT nome FROM keys_pairs WHERE contabil_key_id=? OR fiscal_key_id=? ORDER BY id",
+                (key_id, key_id))]
+            linhas = con.execute(_USOS.format(
+                regras=f"k.contabil_key_id=? OR k.fiscal_key_id=? OR k.keys_pair_id IN {dos_pares}",
+                atribuicoes=f"a.keys_pair_id IN {dos_pares}"), (key_id,) * 6)
+            # A mesma regra pode chegar por mais de um par da chave.
+            usos = list({(u["tipo"], u["id"]): u for u in map(_uso, linhas)}.values())
+            if pares or usos:
+                raise KeyInUse(usos, pares)
             con.execute("DELETE FROM keys_definitions WHERE id = ?", (key_id,))
 
     def create_key(
@@ -102,6 +151,8 @@ class KeysService:
         descricao: str | None = None,
     ) -> dict[str, Any]:
         with self._store.tx() as con:
+            exigir_chave(con, "contabil_key_id", contabil_key_id)
+            exigir_chave(con, "fiscal_key_id", fiscal_key_id)
             cur = con.execute(
                 "INSERT INTO keys_pairs (nome, descricao, contabil_key_id, fiscal_key_id) "
                 "VALUES (?,?,?,?)", (nome, descricao, contabil_key_id, fiscal_key_id),
@@ -122,7 +173,7 @@ class KeysService:
         """Resolve o par para {contabil: [...], fiscal: [...]}."""
         pair = self.get_pair(pair_id)
         if pair is None:
-            raise ValueError(f"keys_pair {pair_id} não encontrado")
+            raise ValueError(_CHAVE_SUMIU)
         return {
             "contabil": (pair["contabil_key"] or {}).get("columns", []),
             "fiscal": (pair["fiscal_key"] or {}).get("columns", []),
@@ -134,14 +185,25 @@ class KeysService:
         rows = self._store.query_all(
             "SELECT id FROM keys_pairs ORDER BY id DESC LIMIT ? OFFSET ?", (page_size, offset)
         )
-        data = [self.get_pair(int(r["id"])) for r in rows]
+        usos: dict[int, list[dict[str, Any]]] = {}
+        for r in self._store.query_all(_USOS.format(
+                regras="k.keys_pair_id IS NOT NULL", atribuicoes="1")):
+            usos.setdefault(r["par"], []).append(_uso(r))
+        # Sem o par: outra janela o excluiu depois de a lista ser lida.
+        data = [{**par, "usos": usos.get(par["id"], [])}
+                for r in rows if (par := self.get_pair(int(r["id"])))]
         return {"data": data, "meta": {"total": total, "page": page, "pageSize": page_size}}
 
     def update_pair(self, pair_id: int, body: dict[str, Any]) -> dict[str, Any] | None:
-        cur = self.get_pair(pair_id)
-        if cur is None:
-            return None
+        # Ler e gravar na mesma transação: outra janela não desfaz a mudança nem exclui no meio.
         with self._store.tx() as con:
+            cur = con.execute("SELECT * FROM keys_pairs WHERE id=?", (pair_id,)).fetchone()
+            if cur is None:
+                return None
+            # Só o que muda: um par antigo que já perdeu um lado ainda troca de nome.
+            for campo in _LADOS:
+                if campo in body and str(body[campo]) != str(cur[campo]):
+                    exigir_chave(con, campo, body[campo])
             con.execute(
                 "UPDATE keys_pairs SET nome=?, descricao=?, contabil_key_id=?, fiscal_key_id=?, "
                 "updated_at=datetime('now') WHERE id=?",
@@ -151,13 +213,40 @@ class KeysService:
             )
         return self.get_pair(pair_id)
 
-    def _configs_que_usam(self, onde: str, params: tuple[int, ...]) -> list[str]:
-        return [f'configuração "{r["nome"]}"' for r in self._store.query_all(
-            "SELECT DISTINCT c.id, c.nome FROM configs_conciliacao c JOIN configs_conciliacao_keys k "
-            f"ON k.config_conciliacao_id = c.id WHERE {onde} ORDER BY c.id", params)]
-
     def delete_pair(self, pair_id: int) -> None:
-        if usos := self._configs_que_usam("k.keys_pair_id=?", (pair_id,)):
-            raise KeyInUse(usos)
+        """Apaga o par e as chaves de cada lado que mais ninguém usa."""
         with self._store.tx() as con:
+            par = con.execute(
+                "SELECT contabil_key_id, fiscal_key_id FROM keys_pairs WHERE id=?", (pair_id,)
+            ).fetchone()
+            # Atribuição de um par que já não existe não roda mais: não segura nada.
+            usos = [_uso(r) for r in con.execute(_USOS.format(
+                regras="k.keys_pair_id=?", atribuicoes="a.keys_pair_id=?"),
+                (pair_id, pair_id if par else None))]
+            if usos:
+                raise KeyInUse(usos)
             con.execute("DELETE FROM keys_pairs WHERE id = ?", (pair_id,))
+            for lado in par or ():
+                # Fica a que outro par usa, ou que uma regra antiga cita direto.
+                con.execute(
+                    "DELETE FROM keys_definitions WHERE id = ?1 AND NOT EXISTS "
+                    "(SELECT 1 FROM keys_pairs WHERE contabil_key_id=?1 OR fiscal_key_id=?1) "
+                    f"AND NOT EXISTS (SELECT 1 FROM {_CITADAS} "
+                    "WHERE k.contabil_key_id=?1 OR k.fiscal_key_id=?1)", (lado,))
+
+
+def exigir_par(con: sqlite3.Connection, pair_id: object) -> None:
+    """Na transação de quem vai citar o par: ele pode ter sido excluído desde a escolha."""
+    if not con.execute("SELECT 1 FROM keys_pairs WHERE id=?", (pair_id,)).fetchone():
+        raise ValueError(_CHAVE_SUMIU)
+
+
+def exigir_chave(con: sqlite3.Connection, campo: str, key_id: object) -> None:
+    """Na transação de quem vai citar a chave (par ou regra): existe e é do lado em que entra."""
+    chave = con.execute("SELECT base_tipo FROM keys_definitions WHERE id=?", (key_id,)).fetchone()
+    if chave is None:
+        raise ValueError(_CHAVE_SUMIU)
+    tipo, lado = _LADOS[campo]
+    # Sem diferenciar maiúsculas, como a tela ao oferecer as chaves.
+    if str(chave["base_tipo"]).upper() != tipo:
+        raise ValueError(f"A chave escolhida no lado {lado} não é uma chave {lado}.")

@@ -35,7 +35,7 @@ from ..domain.constants import (
     STATUS_NAO_AVALIADO,
     STATUS_NOT_FOUND,
 )
-from .db import partes
+from .db import partes, transacao
 from .sql_chaves import chave_sql
 from .sql_valores import ilegivel_sql, usa_ponto_milhar, valor_sql
 
@@ -244,15 +244,10 @@ def _gravar(
     grupos = ([[x] for do_lado in faixas for x in do_lado] if any(len(f) > 1 for f in faixas)
               else [[x for do_lado in faixas for x in do_lado]])
     con.execute(f'DROP TABLE IF EXISTS "{result}"')
-    con.begin()
-    try:
+    with transacao(con):
         con.execute(f'CREATE TABLE "{result}" AS '
                     + " UNION ALL ".join(lado(*x, (0, 0)) for x in lados))
         for grupo in filter(None, grupos):
             con.execute(f'INSERT INTO "{result}" SELECT * FROM ('
                         + " UNION ALL ".join(lado(*x, faixa) for x, faixa in grupo)
                         + ") ORDER BY origem, row_id")
-    except BaseException:
-        con.rollback()
-        raise
-    con.commit()

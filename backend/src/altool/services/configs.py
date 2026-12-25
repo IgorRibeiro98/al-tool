@@ -9,10 +9,56 @@ Convenções: GET lista = array puro; create = 201; delete = 204 sem corpo.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from ..metadata.store import MetadataStore
-from .keys import KeysService
+from .keys import KeysService, exigir_chave, exigir_par
+
+_CITACOES = ("keys_pair_id", "contabil_key_id", "fiscal_key_id")
+Citacao = tuple[str, int]  # (campo, id) de um par ou de uma chave que a regra cita
+
+
+def _identificadores(gravados: list[Any]) -> list[str]:
+    """Um nome por chave, na ordem dada. Repetido ou vazio, uma chave tomaria o lugar da outra:
+    aí todos são refeitos. Sem repetição, ficam como estão."""
+    nomes = [str(n or "") for n in gravados]
+    # No resultado cada nome é uma coluna, e o banco não distingue maiúsculas.
+    if all(nomes) and len({n.lower() for n in nomes}) == len(nomes):
+        return nomes
+    return [f"CHAVE_{i}" for i in range(1, len(nomes) + 1)]
+
+
+def _ordem(enviada: Any) -> float | None:
+    """A prioridade da chave. Com fração vale a fração: cortá-la trocaria as chaves de lugar."""
+    if enviada is None:
+        return None
+    try:
+        ordem = float(enviada)
+    except (TypeError, ValueError):
+        ordem = math.nan
+    if not math.isfinite(ordem):
+        raise ValueError("A ordem de uma chave precisa ser um número.")
+    return ordem
+
+
+def _citacoes(chave: Any) -> list[Citacao]:
+    return [(campo, int(chave[campo])) for campo in _CITACOES if chave[campo]]
+
+
+def _com_usos(tabela: str, coluna: str, etapa: str) -> str:
+    """As regras, cada uma com quantas conciliações da lista a usam.
+
+    A etapa que ficou de fora não usou a regra escolhida; sem "etapas" (versão antiga), usou.
+    `usos_sem_copia`: as já feitas que não têm fotografia, e ainda precisam da regra para exportar.
+    """
+    usam = (f"(SELECT count(*) FROM jobs_conciliacao j WHERE j.{coluna} = c.id "
+            f"""AND (coalesce(j.etapas, '') = '' OR instr(j.etapas, '"{etapa}"') > 0)""")
+    return (
+        f"SELECT c.*, {usam}) AS usos, "
+        f"{usam} AND j.status = 'DONE' AND coalesce(j.fotografia, '') = '') AS usos_sem_copia "
+        f"FROM {tabela} c ORDER BY c.id DESC"
+    )
 
 
 class ConfigNotFound(Exception):
@@ -26,28 +72,48 @@ class ConfigsService:
 
     # ============================================================ conciliação
     def list_conciliacao(self) -> list[dict[str, Any]]:
-        rows = self._store.query_all("SELECT id FROM configs_conciliacao ORDER BY id DESC")
-        return [self.get_conciliacao(int(r["id"])) for r in rows]  # type: ignore[misc]
+        rows = self._store.query_all(
+            _com_usos("configs_conciliacao", "config_conciliacao_id", "conciliacao"))
+        # Sem a regra: outra janela a excluiu depois de a lista ser lida.
+        return [{**regra, "usos": r["usos"], "usos_sem_copia": r["usos_sem_copia"]}
+                for r in rows if (regra := self.get_conciliacao(int(r["id"])))]
 
-    def get_conciliacao(self, config_id: int) -> dict[str, Any] | None:
-        row = self._store.query_one("SELECT * FROM configs_conciliacao WHERE id = ?", (config_id,))
-        if row is None:
-            return None
-        d = dict(row)
-        d["chaves_contabil"], d["chaves_fiscal"] = self.chaves_atuais(config_id)
-        d["inverter_sinal_fiscal"] = bool(d["inverter_sinal_fiscal"])
-        d["keys"] = self._expanded_keys(config_id)
-        return d
+    def get_conciliacao(
+        self, config_id: int, *, como_antes: bool = False
+    ) -> dict[str, Any] | None:
+        """`como_antes`: ver `chaves_atuais`."""
+        # A regra está em várias consultas: a transação impede que outra janela a mude no meio.
+        with self._store.tx():
+            row = self._store.query_one(
+                "SELECT * FROM configs_conciliacao WHERE id = ?", (config_id,))
+            if row is None:
+                return None
+            d = dict(row)
+            d["chaves_contabil"], d["chaves_fiscal"] = self.chaves_atuais(
+                config_id, como_antes=como_antes)
+            d["inverter_sinal_fiscal"] = bool(d["inverter_sinal_fiscal"])
+            d["keys"], _ = self._expanded_keys(config_id, como_antes=como_antes)
+            return d
 
-    def chaves_atuais(self, config_id: int) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
-        """({chave: colunas de A}, {chave: colunas de B}), na ordem de prioridade."""
-        row = self._store.query_one(
-            "SELECT chaves_contabil, chaves_fiscal FROM configs_conciliacao WHERE id=?", (config_id,))
+    def chaves_atuais(
+        self, config_id: int, *, como_antes: bool = False
+    ) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+        """({chave: colunas de A}, {chave: colunas de B}), na ordem de prioridade.
+
+        `como_antes`: os nomes como foram gravados, mesmo repetidos, que é como o app que não
+        guardava a fotografia lia a regra.
+        """
+        with self._store.tx():
+            row = self._store.query_one(
+                "SELECT chaves_contabil, chaves_fiscal FROM configs_conciliacao WHERE id=?",
+                (config_id,))
+            usadas, refeitas = self._expanded_keys(config_id, como_antes=como_antes)
         gravadas_a = json.loads((row and row["chaves_contabil"]) or "{}")
         gravadas_b = json.loads((row and row["chaves_fiscal"]) or "{}")
-        usadas = self._expanded_keys(config_id)
         if not usadas:
             return gravadas_a, gravadas_b
+        if refeitas:  # as colunas gravadas num nome podem ser de outra chave
+            gravadas_a, gravadas_b = {}, {}
         a: dict[str, list[str]] = {}
         b: dict[str, list[str]] = {}
         for k in usadas:
@@ -65,10 +131,13 @@ class ConfigsService:
         return self.get_conciliacao(cid)  # type: ignore[return-value]
 
     def update_conciliacao(self, config_id: int, body: dict[str, Any]) -> dict[str, Any]:
-        if self.get_conciliacao(config_id) is None:
-            raise ConfigNotFound()
-        chaves_c, chaves_f, key_rows = self._resolve_keys(body.get("keys") or [])
+        # Ler, resolver e gravar na mesma transação: o que se leu ainda vale na hora de gravar.
         with self._store.tx() as con:
+            if not con.execute(
+                    "SELECT 1 FROM configs_conciliacao WHERE id=?", (config_id,)).fetchone():
+                raise ConfigNotFound()
+            chaves_c, chaves_f, key_rows = self._resolve_keys(
+                body.get("keys") or [], self._colunas_citadas(config_id))
             con.execute(
                 "UPDATE configs_conciliacao SET nome=?, base_contabil_id=?, base_fiscal_id=?, "
                 "chaves_contabil=?, chaves_fiscal=?, coluna_conciliacao_contabil=?, "
@@ -80,9 +149,13 @@ class ConfigsService:
                  1 if body.get("inverter_sinal_fiscal") else 0,
                  float(body.get("limite_diferenca_imaterial") or 0), config_id),
             )
+            # O que a regra já citava não é conferido: uma antiga que perdeu chave ainda se edita.
+            citadas = {c for r in con.execute(
+                "SELECT * FROM configs_conciliacao_keys WHERE config_conciliacao_id=?", (config_id,))
+                for c in _citacoes(r)}
             con.execute("DELETE FROM configs_conciliacao_keys WHERE config_conciliacao_id=?", (config_id,))
-            self._insert_keys(con, config_id, key_rows)
-        return self.get_conciliacao(config_id)  # type: ignore[return-value]
+            self._insert_keys(con, config_id, key_rows, citadas)
+            return self.get_conciliacao(config_id)  # type: ignore[return-value]
 
     def delete_conciliacao(self, config_id: int) -> None:
         with self._store.tx() as con:
@@ -125,8 +198,17 @@ class ConfigsService:
             self._insert_keys(con, cid, key_rows)
         return cid
 
-    def _insert_keys(self, con: Any, config_id: int, key_rows: list[dict]) -> None:
+    def _insert_keys(
+        self, con: Any, config_id: int, key_rows: list[dict], citadas: set[Citacao] | None = None
+    ) -> None:
         for kr in key_rows:
+            for campo, citado in _citacoes(kr):
+                if (campo, citado) in (citadas or ()):
+                    continue
+                if campo == "keys_pair_id":
+                    exigir_par(con, citado)
+                else:
+                    exigir_chave(con, campo, citado)
             con.execute(
                 "INSERT INTO configs_conciliacao_keys (config_conciliacao_id, key_identifier, "
                 "keys_pair_id, contabil_key_id, fiscal_key_id, ordem) VALUES (?,?,?,?,?,?)",
@@ -134,27 +216,55 @@ class ConfigsService:
                  kr.get("contabil_key_id"), kr.get("fiscal_key_id"), kr.get("ordem", 0)),
             )
 
-    def _resolve_keys(self, keys: list[dict]) -> tuple[dict, dict, list[dict]]:
-        chaves_c: dict[str, list[str]] = {}
-        chaves_f: dict[str, list[str]] = {}
+    def _colunas_citadas(self, config_id: int) -> dict[Citacao, tuple[list[str], list[str]]]:
+        """Por citação da regra, as colunas de A e de B que valem hoje."""
+        a, b = self.chaves_atuais(config_id)
+        return {c: (a.get(k["key_identifier"], []), b.get(k["key_identifier"], []))
+                for k in self._expanded_keys(config_id)[0] for c in _citacoes(k)}
+
+    def _resolve_keys(
+        self, keys: list[dict], antes: dict[Citacao, tuple[list[str], list[str]]] | None = None
+    ) -> tuple[dict, dict, list[dict]]:
+        """`antes`: o que a regra já citava. De chave que sumiu, as colunas gravadas são tudo o
+        que sobrou: salvar de novo não as apaga."""
+        antes = antes or {}
         rows: list[dict] = []
+        colunas: list[tuple[list[str], list[str]]] = []
         for i, k in enumerate(keys):
-            kid = k.get("key_identifier") or f"CHAVE_{i + 1}"
             if k.get("keys_pair_id"):
-                cols = self._keys.pair_columns(int(k["keys_pair_id"]))
+                par = int(k["keys_pair_id"])
+                sumiu = ("keys_pair_id", par) in antes and self._keys.get_pair(par) is None
+                cols = {"contabil": [], "fiscal": []} if sumiu else self._keys.pair_columns(par)
                 cc, fc = cols["contabil"], cols["fiscal"]
+                de_a = de_b = ("keys_pair_id", par)
             elif k.get("contabil_key_id") and k.get("fiscal_key_id"):
                 cc = (self._keys.get_key(int(k["contabil_key_id"])) or {}).get("columns", [])
                 fc = (self._keys.get_key(int(k["fiscal_key_id"])) or {}).get("columns", [])
+                de_a = ("contabil_key_id", int(k["contabil_key_id"]))
+                de_b = ("fiscal_key_id", int(k["fiscal_key_id"]))
             else:
                 raise ValueError("cada key precisa de keys_pair_id ou contabil_key_id+fiscal_key_id")
-            chaves_c[kid], chaves_f[kid] = cc, fc
-            rows.append({"key_identifier": kid, "keys_pair_id": k.get("keys_pair_id"),
+            colunas.append((cc or antes.get(de_a, ([], []))[0], fc or antes.get(de_b, ([], []))[1]))
+            ordem = _ordem(k.get("ordem", i))
+            rows.append({"key_identifier": k.get("key_identifier"),
+                         "keys_pair_id": k.get("keys_pair_id"),
                          "contabil_key_id": k.get("contabil_key_id"),
-                         "fiscal_key_id": k.get("fiscal_key_id"), "ordem": k.get("ordem", i)})
+                         "fiscal_key_id": k.get("fiscal_key_id"), "ordem": ordem})
+        # Os nomes são dados na ordem em que as chaves serão lidas: por "ordem", a vazia primeiro.
+        na_ordem = sorted(zip(rows, colunas),
+                          key=lambda x: (x[0]["ordem"] is not None, x[0]["ordem"] or 0))
+        nomes = _identificadores([row["key_identifier"] for row, _ in na_ordem])
+        chaves_c: dict[str, list[str]] = {}
+        chaves_f: dict[str, list[str]] = {}
+        for nome, (row, (cc, fc)) in zip(nomes, na_ordem):
+            row["key_identifier"] = nome
+            chaves_c[nome], chaves_f[nome] = cc, fc
         return chaves_c, chaves_f, rows
 
-    def _expanded_keys(self, config_id: int) -> list[dict[str, Any]]:
+    def _expanded_keys(
+        self, config_id: int, *, como_antes: bool = False
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """(as chaves da regra, na ordem de prioridade; se os nomes delas foram refeitos)."""
         rows = self._store.query_all(
             "SELECT * FROM configs_conciliacao_keys WHERE config_conciliacao_id = ? "
             "ORDER BY ordem, id", (config_id,),
@@ -166,11 +276,17 @@ class ConfigsService:
             d["contabil_key"] = self._keys.get_key(d["contabil_key_id"]) if d["contabil_key_id"] else None
             d["fiscal_key"] = self._keys.get_key(d["fiscal_key_id"]) if d["fiscal_key_id"] else None
             out.append(d)
-        return out
+        gravados = [d["key_identifier"] for d in out]
+        if como_antes or (nomes := _identificadores(gravados)) == gravados:
+            return out, False
+        for d, nome in zip(out, nomes):
+            d["key_identifier"] = nome
+        return out, True
 
     # ============================================================ estorno
     def list_estorno(self) -> list[dict[str, Any]]:
-        return [dict(r) for r in self._store.query_all("SELECT * FROM configs_estorno ORDER BY id DESC")]
+        return [dict(r) for r in self._store.query_all(
+            _com_usos("configs_estorno", "config_estorno_id", "estorno"))]
 
     def get_estorno(self, config_id: int) -> dict[str, Any] | None:
         row = self._store.query_one("SELECT * FROM configs_estorno WHERE id = ?", (config_id,))
@@ -209,7 +325,8 @@ class ConfigsService:
 
     # ============================================================ cancelamento
     def list_cancelamento(self) -> list[dict[str, Any]]:
-        return [dict(r) for r in self._store.query_all("SELECT * FROM configs_cancelamento ORDER BY id DESC")]
+        return [dict(r) for r in self._store.query_all(
+            _com_usos("configs_cancelamento", "config_cancelamento_id", "cancelamento"))]
 
     def get_cancelamento(self, config_id: int) -> dict[str, Any] | None:
         row = self._store.query_one("SELECT * FROM configs_cancelamento WHERE id = ?", (config_id,))
@@ -247,7 +364,9 @@ class ConfigsService:
 
     # ============================================================ mapeamento
     def list_mapeamento(self) -> list[dict[str, Any]]:
-        rows = self._store.query_all("SELECT * FROM configs_mapeamento_bases ORDER BY id DESC")
+        # O mapeamento não é uma etapa: vale na conciliação.
+        rows = self._store.query_all(
+            _com_usos("configs_mapeamento_bases", "config_mapeamento_id", "conciliacao"))
         return [self._parse_map(dict(r)) for r in rows]
 
     def get_mapeamento(self, config_id: int) -> dict[str, Any] | None:

@@ -292,6 +292,40 @@ _MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE jobs_conciliacao ADD COLUMN etapas TEXT",
     "ALTER TABLE jobs_conciliacao ADD COLUMN bases_a TEXT",
     "ALTER TABLE jobs_conciliacao ADD COLUMN bases_b TEXT",
+    # Contagens gravadas ao terminar o trabalho: as listas não consultam o DuckDB.
+    "ALTER TABLE jobs_conciliacao ADD COLUMN resumo TEXT",  # JSON de `notas.contar`
+    "ALTER TABLE bases ADD COLUMN linhas INTEGER",
+    "ALTER TABLE atribuicao_runs ADD COLUMN linhas INTEGER",  # linhas do destino com par
+    "ALTER TABLE atribuicao_runs ADD COLUMN total_destino INTEGER",
+    "ALTER TABLE bases ADD COLUMN versao INTEGER NOT NULL DEFAULT 1",  # ver `versoes.mudou`
+    "ALTER TABLE derived_column_jobs ADD COLUMN ja_existia INTEGER",  # a cópia já estava na base
+    "ALTER TABLE atribuicao_runs ADD COLUMN fotografia TEXT",  # ver `foto_da_atribuicao`
+    # Quantas vezes o arquivo da base foi lido, desde que se conta.
+    "ALTER TABLE bases ADD COLUMN leituras INTEGER NOT NULL DEFAULT 0",
+    # Até onde esta versão acompanhou a base: a tabela dela e a última leitura (`ingest_jobs.id`). Ver
+    # `jobs._anotar_leituras_de_outra_versao`.
+    "ALTER TABLE bases ADD COLUMN tabela_vista TEXT",
+    "ALTER TABLE bases ADD COLUMN leitura_vista INTEGER",
+    # JSON {contabil, fiscal}: as colunas da chave que a tela mostrou. Nulo: valem as de hoje.
+    "ALTER TABLE atribuicao_run_keys ADD COLUMN colunas TEXT",
+    # Dado por quem pede: repetir o pedido não cria outra.
+    "ALTER TABLE atribuicao_runs ADD COLUMN identificador TEXT",
+    # A planilha não a tem: é uma derivada, a de um botão da tela ou a que uma cópia trouxe.
+    "ALTER TABLE base_columns ADD COLUMN do_app INTEGER NOT NULL DEFAULT 0",
+    # As que a versão anterior criou, a cada abertura: dá para voltar a ela. Só as que é certo. As da
+    # planilha são gravadas em sequência, numa transação só; a que foge da sequência entrou depois.
+    # O nome não prova: a planilha exportada pelo app, importada, tem uma coluna "abs_valor".
+    """
+    UPDATE base_columns SET do_app = 1 WHERE id IN (
+        SELECT c.id FROM base_columns c
+        JOIN base_columns primeira ON primeira.base_id = c.base_id AND primeira.col_index = 0
+        WHERE c.do_app = 0 AND c.id - c.col_index <> primeira.id)
+    """,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_atribuicao_identificador "
+    "ON atribuicao_runs (identificador)",
+    "ALTER TABLE jobs_conciliacao ADD COLUMN identificador TEXT",  # como o de atribuicao_runs
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_conciliacao_identificador "
+    "ON jobs_conciliacao (identificador)",
 )
 
 
@@ -301,6 +335,7 @@ class MetadataStore:
     def __init__(self, db_path: str | os.PathLike[str]) -> None:
         self._path = str(db_path)
         self._lock = threading.RLock()
+        self._nivel = 0  # transações abertas uma dentro da outra, na thread que tem a trava
         self._con = sqlite3.connect(self._path, timeout=60.0, check_same_thread=False)
         self._con.row_factory = sqlite3.Row
 
@@ -326,14 +361,23 @@ class MetadataStore:
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:
-        """Transação serializada: commit no fim, rollback em erro."""
+        """Transação serializada: commit no fim, rollback em erro.
+
+        Ninguém grava enquanto ela está aberta: as consultas feitas dentro veem uma versão só. Uma
+        dentro de outra faz parte da de fora, que é quem grava ou desfaz.
+        """
         with self._lock:
+            self._nivel += 1
             try:
                 yield self._con
-                self._con.commit()
+                if self._nivel == 1:
+                    self._con.commit()
             except Exception:
-                self._con.rollback()
+                if self._nivel == 1:
+                    self._con.rollback()
                 raise
+            finally:
+                self._nivel -= 1
 
     def query_one(self, sql: str, params: tuple[object, ...] = ()) -> sqlite3.Row | None:
         with self._lock:

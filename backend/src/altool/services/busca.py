@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Sequence
 
 import duckdb
 
 from ..domain.chaves import normalizar_parte, rotulo_chave
 from ..engine.sql_chaves import parte_sql
-from ..engine.sql_valores import usa_ponto_milhar
+from ..engine.sql_valores import usa_ponto_milhar, valor_sql
 
 TODAS_AS_CHAVES = "__chaves__"
 _COLUNA = "col:"
@@ -51,10 +52,42 @@ def opcoes(chaves: Sequence[str], colunas: dict[str, Colunas]) -> list[dict[str,
     ]
 
 
-def _contem(refs: Sequence[str], termo: str) -> tuple[str, list[object]]:
+def pode_ser_data(termo: str) -> bool:
+    """`como_na_tela_sql` pode achar numa data o que o texto guardado não tem. Só a barra e o espaço são dela."""
+    return re.fullmatch(r"[0-9/: ]*[/ ][0-9/: ]*", termo) is not None
+
+
+def pode_ser_dinheiro(termo: str) -> bool:
+    """É um pedaço de "-1.034.567,80"."""
+    return re.fullmatch(r"-?[0-9]{0,3}(\.[0-9]{3})*(\.[0-9]{0,2}|,[0-9]{0,2})?", termo) is not None
+
+
+def como_na_tela_sql(ref: str, *, valor: bool = False, ponto_milhar: bool = False) -> str:
+    """O texto da célula como a tela o escreve: "03/05/2024", "1.034,00". O negativo sai com hífen."""
+    dia = r"^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)?$"
+    com_hora = r"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?Z?$"
+    t = f"CAST({ref} AS VARCHAR)"
+    texto = (f"CASE WHEN regexp_matches({t}, '{com_hora}') AND {t}[12:19] <> '00:00:00' "
+             f"THEN regexp_replace({t}, '{com_hora}', '\\3/\\2/\\1 \\4') "
+             f"ELSE regexp_replace({t}, '{dia}', '\\3/\\2/\\1') END")
+    if not valor:
+        return f"({texto})"
+    # O navegador arredonda o número como ele se escreve, com a metade para cima: 0.125 → 0,13; 1.005 → 1,01.
+    # Passar pelo texto é lento, e só muda algo perto da metade; dos muito grandes, a conta não a vê.
+    centavos = ("CASE WHEN abs(n) < 1e9 AND abs((abs(n) * 100) % 1 - 0.5) > 0.001 THEN n ELSE "
+                "COALESCE(CAST(TRY_CAST(CAST(n AS VARCHAR) AS DECIMAL(38, 2)) AS DOUBLE), n) END")
+    # A lista tem só o número da célula: ele se repete na conta, e assim é lido uma vez.
+    return (f"(list_transform([{valor_sql(ref, ponto_milhar=ponto_milhar)}], lambda n: "
+            f"CASE WHEN n IS NULL OR isinf(n) THEN {texto} WHEN abs(n) < 0.005 THEN '0,00' "
+            f"ELSE translate(format('{{:,.2f}}', {centavos}), ',.', '.,') END)[1])")
+
+
+def contem(
+    refs: Sequence[str], termo: str, *, normalizado: bool = True
+) -> tuple[str, list[object]]:
     """Algum dos textos contém o termo, como digitado ou normalizado ("000123" → "123")."""
     termos = {termo}
-    normal = normalizar_parte(termo)
+    normal = normalizar_parte(termo) if normalizado else None
     if normal and normal != "0":
         termos.add(normal)
     padroes = ["%" + t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
@@ -71,7 +104,7 @@ def filtro(
     termo, onde = termo.strip(), onde or TODAS_AS_CHAVES
     if onde == TODAS_AS_CHAVES or onde in chaves:
         alvo = list(chaves) if onde == TODAS_AS_CHAVES else [onde]
-        sql, params = _contem([f'"{k}"' for k in alvo], termo)
+        sql, params = contem([f'"{k}"' for k in alvo], termo)
         return f"({sql or 'false'})", params
     titulo = onde.removeprefix(_COLUNA)
     if foto is None or titulo == onde or titulo not in colunas:
@@ -83,7 +116,7 @@ def filtro(
         if not nomes:
             continue
         base = foto[lado]
-        sql, p = _contem([f'"{n}"' for n in nomes], termo)
+        sql, p = contem([f'"{n}"' for n in nomes], termo)
         monetarias = {c["nome"] for c in base["colunas"] if c["monetaria"]}
         for n in nomes:
             if n in monetarias and (valor := normalizar_parte(termo, valor=True)):

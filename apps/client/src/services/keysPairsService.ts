@@ -1,7 +1,8 @@
 import api from '@/services/api';
 
+/** Todos: sem dizer quantos, viriam só os 100 primeiros. */
 export function fetchKeysPairs() {
-    return api.get('/keys-pairs');
+    return api.get('/keys-pairs', { params: { pageSize: 1000 } });
 }
 
 export function getKeysPair(id: number) {
@@ -19,5 +20,3 @@ export function updateKeysPair(id: number, payload: unknown) {
 export function deleteKeysPair(id: number) {
     return api.delete(`/keys-pairs/${id}`);
 }
-
-export default { fetchKeysPairs, getKeysPair, createKeysPair, updateKeysPair, deleteKeysPair };

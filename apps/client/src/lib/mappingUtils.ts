@@ -64,15 +64,3 @@ export function buildMappingState(
 
     return state;
 }
-
-export function serializeMappingState(
-    state: MappingState
-): Array<{ coluna_contabil: string; coluna_fiscal: string }> {
-    const result: Array<{ coluna_contabil: string; coluna_fiscal: string }> = [];
-    for (const [source, target] of Object.entries(state || {})) {
-        if (typeof target === 'string' && target.trim()) {
-            result.push({ coluna_contabil: source, coluna_fiscal: target });
-        }
-    }
-    return result;
-}

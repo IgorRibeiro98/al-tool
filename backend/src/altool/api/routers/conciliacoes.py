@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Body, Request
+from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from ...services.conciliacoes import ConciliacaoService
+from ...services.tela_atrasada import TelaAtrasada
 from ...services.verificacao import ColunasAusentes
 
 router = APIRouter(prefix="/conciliacoes", tags=["conciliacoes"])
@@ -24,6 +25,8 @@ def create(request: Request, body: dict[str, Any] = Body(default={})):  # type: 
     except ColunasAusentes as e:
         return JSONResponse(status_code=400, content={
             "error": "A configuração não serve para estas bases.", "faltas": e.faltas})
+    except TelaAtrasada as e:
+        return JSONResponse(status_code=409, content={"error": str(e), "codigo": "TELA_ATRASADA"})
     except ValueError as e:
         return JSONResponse(status_code=400, content={"error": str(e)})
     return JSONResponse(status_code=201, content=job)
@@ -37,6 +40,11 @@ def list_jobs(
     return _svc(request).list_jobs(page=page, page_size=pageSize or limit or 20, status=status)
 
 
+@router.get("/pendencias")
+def pendencias(request: Request) -> dict:
+    return {"data": _svc(request).pendencias()}
+
+
 @router.get("/{job_id:int}")
 def get_job(job_id: int, request: Request):  # type: ignore[no-untyped-def]
     res = _svc(request).get_with_metrics(job_id)
@@ -47,7 +55,7 @@ def get_job(job_id: int, request: Request):  # type: ignore[no-untyped-def]
 
 @router.get("/{job_id:int}/avisos")
 def avisos(job_id: int, request: Request):  # type: ignore[no-untyped-def]
-    if _svc(request).get_with_metrics(job_id) is None:
+    if not _svc(request).existe(job_id):
         return JSONResponse(status_code=404, content={"error": "job not found"})
     return {"data": request.app.state.avisos.listar("conciliacao", job_id)}
 
@@ -66,6 +74,40 @@ def resultado(
         return JSONResponse(status_code=400, content={"error": str(e)})
     if res is None:
         return JSONResponse(status_code=404, content={"error": "job not found"})
+    return res
+
+
+@router.get("/{job_id:int}/notas")
+def notas(
+    job_id: int, request: Request, page: int = 1, pageSize: int = 50,
+    situacao: str | None = None, grupo: str | None = None, lado: str | None = None,
+    search: str | None = None, searchColumn: str | None = None, ordem: str = "arquivo",
+    colunasA: list[str] = Query(default=[]), colunasB: list[str] = Query(default=[]),
+):  # type: ignore[no-untyped-def]
+    try:
+        res = _svc(request).notas(
+            job_id, page=page, page_size=pageSize, situacao=situacao, grupo=grupo, lado=lado,
+            search=search, search_column=searchColumn, ordem=ordem,
+            colunas_a=colunasA, colunas_b=colunasB,
+        )
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
+    if res is None:
+        return JSONResponse(status_code=404, content={"error": "job not found"})
+    return res
+
+
+@router.get("/{job_id:int}/notas/{nota_id}")
+def nota(
+    job_id: int, nota_id: str, request: Request,
+    colunasA: list[str] = Query(default=[]), colunasB: list[str] = Query(default=[]),
+):  # type: ignore[no-untyped-def]
+    try:
+        res = _svc(request).nota(job_id, nota_id, colunas_a=colunasA, colunas_b=colunasB)
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
+    if res is None:
+        return JSONResponse(status_code=404, content={"error": "Nota não encontrada."})
     return res
 
 

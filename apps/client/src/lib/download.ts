@@ -110,5 +110,3 @@ export function downloadFromResponse(response: AxiosResponse, explicitName?: str
 
     return filename || null;
 }
-
-export default { downloadFromResponse };

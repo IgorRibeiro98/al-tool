@@ -58,10 +58,25 @@ class Fotografo:
             for r in rows
         ]
 
-    def ids(self, job: Any) -> dict[str, list[int]]:
-        """As bases de cada lado que alguma etapa usa: as do job ou, sem escolha, as da regra."""
+    def titulos_da_regra(self, job: Any, lado: str) -> dict[str, str]:
+        """{coluna: título} nas bases com que as regras foram criadas; a de conciliação manda."""
+        etapa, coluna = {"base_a": (ESTORNO, "base_contabil_id"),
+                         "base_b": (CANCELAMENTO, "base_fiscal_id")}[lado]
+        config = self._config(job) if CONCILIACAO in etapas(job) else {}
+        donas = ((self._regra(job, etapa) or {}).get("base_id"), config.get(coluna))
+        return {c["nome"]: c["titulo"] for dona in donas for c in self.colunas(dona)}
+
+    def ids(self, job: Any, *, tolerante: bool = False) -> dict[str, list[int]]:
+        """As bases de cada lado que alguma etapa usa: as do job ou, sem escolha, as da regra.
+
+        `tolerante`: para a lista. Lado sem base, ou que dependia de uma regra excluída, vem vazio
+        em vez de levantar erro.
+        """
         rodar = etapas(job)
-        config = self._config(job) if CONCILIACAO in rodar else {}
+        config: dict[str, Any] | None = {}
+        if CONCILIACAO in rodar:
+            config = (self._configs.get_conciliacao(int(job["config_conciliacao_id"] or 0))
+                      if tolerante else self._config(job))
         regras = {"base_a": self._regra(job, ESTORNO), "base_b": self._regra(job, CANCELAMENTO)}
         out: dict[str, list[int]] = {}
         for lado, regra, coluna, tipo, nome in (
@@ -72,10 +87,10 @@ class Fotografo:
             if CONCILIACAO not in rodar and regra not in rodar:
                 continue
             varias = json.loads(job[tipo]) if job[tipo] else []
-            uma = (job[f"{coluna}_override"] or config.get(coluna)
-                   or (regras[lado] or {}).get("base_id"))
+            uma = job[f"{coluna}_override"] or (None if config is None else (
+                config.get(coluna) or (regras[lado] or {}).get("base_id")))
             out[lado] = [int(i) for i in varias] or ([int(uma)] if uma else [])
-            if not out[lado]:
+            if not out[lado] and not tolerante:
                 raise ValueError(f"Escolha a base {nome}.")
         return out
 
@@ -120,8 +135,21 @@ class Fotografo:
                 "origem": extras[0]["nome"], "periodo": extras[1]["nome"]}
 
     # ------------------------------------------------------------- fotografia
+    def com_regra(self, job: Any, *, como_antes: bool = False) -> dict[str, Any]:
+        """O job com a regra de conciliação lida uma vez, em `regra`.
+
+        Conferência, bases e fotografia saem dela: outra janela pode salvar a regra no meio, e a
+        conciliação não pode misturar duas versões. `como_antes`: ver `chaves_atuais`.
+        """
+        lido = dict(job)
+        if CONCILIACAO in etapas(lido):
+            lido["regra"] = self._configs.get_conciliacao(
+                int(lido["config_conciliacao_id"] or 0), como_antes=como_antes)
+        return lido
+
     def _config(self, job: Any) -> dict[str, Any]:
-        config = self._configs.get_conciliacao(int(job["config_conciliacao_id"] or 0))
+        config = (job["regra"] if "regra" in job.keys()
+                  else self._configs.get_conciliacao(int(job["config_conciliacao_id"] or 0)))
         if config is None:
             raise ValueError("config de conciliação não encontrada")
         return config
@@ -133,7 +161,12 @@ class Fotografo:
         obter = {ESTORNO: self._configs.get_estorno, CANCELAMENTO: self._configs.get_cancelamento}
         return obter[etapa](int(config_id))
 
-    def montar(self, job: Any, bases: dict[str, list[dict[str, Any]]] | None = None) -> dict[str, Any]:
+    def montar(
+        self, job: Any, bases: dict[str, list[dict[str, Any]]] | None = None, *,
+        sem_fotografia: bool = False,
+    ) -> dict[str, Any]:
+        """`sem_fotografia`: o resultado já existe e as chaves dele saem da própria tabela; as da
+        regra de hoje só ligam as colunas do Comparativo, e podem nem existir mais."""
         bases = bases or self.bases(job)
         rodar = etapas(job)
         base_a = self._lado(bases["base_a"], f"conciliacao_{job['id']}_a")
@@ -153,8 +186,9 @@ class Fotografo:
         if CONCILIACAO not in rodar or base_a is None or base_b is None:
             return foto
         config = self._config(job)
-        foto["chaves"] = _chaves(config["chaves_contabil"], config["chaves_fiscal"], base_a, base_b)
-        if not foto["chaves"]:
+        foto["chaves"] = _chaves(
+            config["chaves_contabil"], config["chaves_fiscal"], base_a, base_b)
+        if not foto["chaves"] and not sem_fotografia:
             raise ValueError("A configuração não tem nenhuma chave.")
         foto["mapeamentos"], foto["mapeamentos_ignorados"] = verificacao.separar_mapeamento(
             self._mapeamento(job["config_mapeamento_id"]),
@@ -200,3 +234,9 @@ def pares_ligados(foto: dict[str, Any]) -> list[tuple[str, str]]:
     derivadas = [(c["nome"], derivadas_b[c["derivada"]]) for c in foto["base_a"]["colunas"]
                  if c.get("derivada") in derivadas_b]
     return [*chaves, *derivadas, *((a, b) for a, b in foto["mapeamentos"])]
+
+
+def colunas_da_regra(foto: dict[str, Any]) -> dict[str, list[str]]:
+    """Sem chaves, o que identifica a linha em cada base: documento e estorno; indicador."""
+    e, c = foto["estorno"], foto["cancelamento"]
+    return {"base_a": [e["col_a"], e["col_b"]] if e else [], "base_b": [c["coluna"]] if c else []}

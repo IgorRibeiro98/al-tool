@@ -7,12 +7,12 @@ import shutil
 import uuid
 from pathlib import Path
 
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import APIRouter, Body, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
 
-from ...services.bases import BasesService, upload_dir
+from ...services.bases import BasesService, NomeRepetido, upload_dir
 
 router = APIRouter(prefix="/bases", tags=["bases"])
 
@@ -27,11 +27,20 @@ def list_subtypes(request: Request) -> dict:
     return {"data": _svc(request).list_subtypes()}
 
 
+def _subtipo(gravar: Callable[[], dict[str, Any] | None], status: int = 200) -> JSONResponse:
+    try:
+        s = gravar()
+    except (ValueError, NomeRepetido) as e:
+        return JSONResponse(status_code=409 if isinstance(e, NomeRepetido) else 400,
+                            content={"error": str(e)})
+    if s is None:
+        return JSONResponse(status_code=404, content={"error": "not found"})
+    return JSONResponse(status_code=status, content={"data": s})
+
+
 @router.post("/subtypes")
-def create_subtype(request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
-    if not body.get("name"):
-        return JSONResponse(status_code=400, content={"error": "name é obrigatório"})
-    return JSONResponse(status_code=201, content={"data": _svc(request).create_subtype(body["name"])})
+def create_subtype(request: Request, body: dict[str, Any] = Body(default={})) -> JSONResponse:
+    return _subtipo(lambda: _svc(request).create_subtype(body.get("name")), 201)
 
 
 @router.get("/subtypes/{sub_id:int}")
@@ -41,9 +50,10 @@ def get_subtype(sub_id: int, request: Request):  # type: ignore[no-untyped-def]
 
 
 @router.put("/subtypes/{sub_id:int}")
-def update_subtype(sub_id: int, request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
-    s = _svc(request).update_subtype(sub_id, body.get("name"))
-    return {"data": s} if s else JSONResponse(status_code=404, content={"error": "not found"})
+def update_subtype(
+    sub_id: int, request: Request, body: dict[str, Any] = Body(default={})
+) -> JSONResponse:
+    return _subtipo(lambda: _svc(request).update_subtype(sub_id, body.get("name")))
 
 
 @router.delete("/subtypes/{sub_id:int}")
@@ -95,14 +105,20 @@ def preview(base_id: int, request: Request):  # type: ignore[no-untyped-def]
 
 
 @router.post("/{base_id:int}/ingest")
-def ingest_base(base_id: int, request: Request):  # type: ignore[no-untyped-def]
-    result = _svc(request).enqueue_ingest(base_id)
+def ingest_base(base_id: int, request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
+    result = _svc(request).enqueue_ingest(
+        base_id, automatica=body.get("automatica") is True, reler=body.get("reler") is True)
+    if result is None:
+        return JSONResponse(status_code=404, content={"error": "Base not found"})
     return JSONResponse(status_code=202, content=result)
 
 
 @router.patch("/{base_id:int}")
 def patch_base(base_id: int, request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
-    b = _svc(request).patch_base(base_id, body)
+    try:
+        b = _svc(request).patch_base(base_id, body)
+    except LookupError as e:
+        return JSONResponse(status_code=404, content={"error": str(e)})
     return {"data": b} if b else JSONResponse(status_code=404, content={"error": "Base not found"})
 
 
@@ -116,7 +132,10 @@ def patch_column(base_id: int, col_id: int, request: Request, body: dict[str, An
 
 @router.post("/{base_id:int}/reuse-monetary")
 def reuse_monetary(base_id: int, request: Request, body: dict[str, Any] = Body(default={})):  # type: ignore[no-untyped-def]
-    return _svc(request).reuse_monetary(base_id, body)
+    try:
+        return _svc(request).reuse_monetary(base_id, body)
+    except LookupError as e:
+        return JSONResponse(status_code=404, content={"error": str(e)})
 
 
 @router.post("/{base_id:int}/columns/derived")
@@ -155,6 +174,17 @@ def list_derived_jobs(base_id: int, request: Request) -> dict:
 def get_derived_job(base_id: int, job_id: int, request: Request):  # type: ignore[no-untyped-def]
     j = _svc(request).get_derived_job(job_id)
     return {"job": j} if j else JSONResponse(status_code=404, content={"error": "job not found"})
+
+
+@router.delete("/{base_id:int}/columns/derived/jobs/{job_id:int}")
+def delete_derived_job(base_id: int, job_id: int, request: Request):  # type: ignore[no-untyped-def]
+    try:
+        apagou = _svc(request).delete_derived_job(base_id, job_id)
+    except ValueError as e:
+        return JSONResponse(status_code=409, content={"error": str(e)})
+    if not apagou:
+        return JSONResponse(status_code=404, content={"error": "job not found"})
+    return {"success": True}
 
 
 @router.delete("/{base_id:int}")
@@ -208,6 +238,10 @@ async def create_bases(  # type: ignore[no-untyped-def]
                     f'Campo "tipo" inválido para o arquivo {filename}. Use CONTABIL ou FISCAL.'
                 )
             ref = _pick(reference_base_id, i)
+            referencia = _positive_int(ref, "reference_base_id", filename) if ref else None
+            if referencia and not _svc(request).existe(referencia):
+                raise ValueError(
+                    f"A base escolhida para copiar o formato de {filename} não existe mais.")
             items.append({
                 "tipo": _pick(tipo, i),
                 "subtype": _pick(subtype, i) or None,
@@ -217,8 +251,7 @@ async def create_bases(  # type: ignore[no-untyped-def]
                     _pick(header_linha_inicial, i), "header_linha_inicial", filename),
                 "header_coluna_inicial": _positive_int(
                     _pick(header_coluna_inicial, i), "header_coluna_inicial", filename),
-                "reference_base_id": (
-                    _positive_int(ref, "reference_base_id", filename) if ref else None),
+                "reference_base_id": referencia,
             })
     except ValueError as e:
         return JSONResponse(status_code=400, content={"error": str(e)})

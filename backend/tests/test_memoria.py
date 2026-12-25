@@ -114,7 +114,8 @@ def test_copiar_e_unir_mantem_a_ordem_com_varios_nucleos(tmp_path) -> None:  # t
         with c.store.tx() as tx:  # uma conciliação usa a tabela: alterar exige a cópia
             tx.execute("INSERT INTO jobs_conciliacao (nome, status, fotografia) VALUES "
                        "('j', 'DONE', ?)", (json.dumps({"base_a": {"tabela": tabela}, "base_b": None}),))
-        copia = versoes.tabela_para_alterar(c.store, con, a)
+        with versoes.alterar(c.store, con, a) as copia:
+            pass
         assert copia != tabela
         unir_bases(con, [Parte(1, "a", "01", tabela), Parte(2, "b", "02", copia)], "u")
         assert con.execute(f'SELECT nota FROM "{copia}" ORDER BY rowid').fetchall() == ordem

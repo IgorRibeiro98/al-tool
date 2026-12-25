@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from altool.api.app import create_app
 from altool.services.atribuicoes import AtribuicaoService
+from altool.services.jobs import process_pending_once
 from altool.services.keys import KeysService
 
 CAB = ["Nota", "Valor"]
@@ -109,6 +110,25 @@ def test_colunas_manuais_nao_mudam(c: Cenario) -> None:
     assert _valores(c, a, "Inverter") == ["-10.0"]
 
 
+def test_a_copia_em_segundo_plano_diz_a_coluna_que_fez(c: Cenario, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """A tela leva a pessoa até a coluna nova, e o nome depende do que já existe na planilha."""
+    monkeypatch.setattr("altool.services.bases._DERIVED_SYNC_MAX", 0)
+    a = c.base("CONTABIL", [["Valor", "ABS Valor"], [-10, "do Excel"]])
+
+    def copiar(coluna: str) -> tuple[str, str | None]:
+        assert c.bases.create_derived(a, coluna, "ABS")["background"] is True
+        process_pending_once(c.store, "derived_column_jobs", c.bases.process_derived)
+        job = c.bases.list_derived_jobs(a)[0]
+        return job["status"], job["target_column"]
+
+    assert copiar("valor") == ("DONE", "abs_valor_2")
+    assert _valores(c, a, "abs_valor_2") == ["10.0"]
+    # De novo, a cópia é a mesma.
+    assert copiar("valor") == ("DONE", "abs_valor_2")
+    assert list(_colunas(c, a)) == ["Valor", "ABS Valor", "abs_valor_2"]
+    assert copiar("sumiu") == ("FAILED", None)
+
+
 def test_coluna_inexistente(c: Cenario) -> None:
     a = c.base("CONTABIL", [CAB, [1, 10]])
     with pytest.raises(ValueError, match="sumiu"):
@@ -144,6 +164,189 @@ def test_referencia_com_coluna_que_nao_existe_avisa(c: Cenario) -> None:
     fev = c.base("CONTABIL", [["Nota", "Montante"], [1, -20]], reference_base_id=jan)
     assert c.bases.get_base(fev)["coluna_valor"] is None
     assert "COLUNA_VALOR_AUSENTE" in {a["codigo"] for a in c.avisos(fev, "base")}
+    # Escolhida outra, ele deixa de valer; os da leitura continuam.
+    c.bases.definir_coluna_valor(fev, "montante")
+    assert {a["codigo"] for a in c.avisos(fev, "base")} == {"LINHAS_LIDAS"}
+
+
+@pytest.mark.parametrize(("la", "aqui", "herdada"), [
+    # "Valor R$" e "Valor R%" dão o mesmo nome interno.
+    (["Nota", "Valor R$"], ["Nota", "Valor R%", "Valor R$"], "Valor R$"),
+    (["Nota", "Valor R$"], ["Nota", "Valor R%"], None),
+    (["Nota", "Valor"], ["Nota", "X", " VALOR "], " VALOR "),
+    (["Nota", "Valor"], ["Nota", "Valor", "Valor"], None),
+    (["Nota", "Valor", "Valor"], ["Nota", "Valor"], None),
+    (["Nota", "Valor", "Valor"], ["Nota", "Valor", "Valor"], None),
+    (["Nota", "", "Fim"], ["Outra", "", "Fim"], ""),
+    (["Nota", "", "Fim"], ["", "Nota", "Fim"], None),
+])
+def test_a_coluna_de_valor_da_referencia_vale_pelo_titulo(
+    c: Cenario, la: list[str], aqui: list[str], herdada: str | None
+) -> None:
+    jan = c.base("CONTABIL", [la, list(range(1, len(la) + 1))], ext="csv")
+    c.bases.definir_coluna_valor(jan, c.bases.get_columns(jan)[1]["sqlite_name"])
+    fev = c.base("CONTABIL", [aqui, list(range(1, len(aqui) + 1))], ext="csv", reference_base_id=jan)
+    escolhida = c.bases.get_base(fev)["coluna_valor"]
+    titulos = {x["sqlite_name"]: x["excel_name"] for x in c.bases.get_columns(fev)}
+    assert titulos.get(escolhida) == herdada
+    avisos = [a["mensagem"] for a in c.avisos(fev, "base") if a["codigo"] == "COLUNA_VALOR_AUSENTE"]
+    assert len(avisos) == (herdada is None)
+    if herdada is None:
+        assert "ABS" not in titulos.values()
+        assert la[1] in avisos[0]
+
+
+def _dinheiro(c: Cenario, base_id: int) -> dict[str, int]:
+    """{nome interno: marca}, com as que o app criou."""
+    return {x["sqlite_name"]: x["is_monetary"] for x in c.bases.get_columns(base_id)}
+
+
+def _modelo(c: Cenario) -> int:
+    """Com a coluna de valor e mais duas de dinheiro."""
+    jan = c.base("CONTABIL", [["Nota", "Valor", "ICMS", "Desconto"], [1, -10, 2, 3]])
+    c.bases.definir_coluna_valor(jan, "valor")
+    c.marcar_monetaria(jan, "icms", "desconto")
+    return jan
+
+
+def test_a_base_nova_recebe_as_marcas_de_dinheiro_da_referencia(c: Cenario) -> None:
+    fev = c.base("CONTABIL", [["Desconto", "Frete", "Nota", "ICMS", "Valor"], [3, 4, 1, 2, -20]],
+                 reference_base_id=_modelo(c))
+    assert _dinheiro(c, fev) == {"desconto": 1, "frete": 0, "nota": 0, "icms": 1, "valor": 1,
+                                 "abs_valor": 1, "inverter_a_valor": 1}
+
+
+def _copiar(c: Cenario, como: str, modelo: int, linhas: list[list]) -> dict[str, int]:
+    """As marcas de uma base nova com `linhas`, vindas de `modelo` por um dos dois caminhos."""
+    if como == "na leitura":
+        nova = c.base("CONTABIL", linhas, ext="csv", reference_base_id=modelo)
+    else:
+        nova = c.base("CONTABIL", linhas, ext="csv")
+        c.bases.reuse_monetary(modelo, {"targetBaseIds": [nova], "matchBy": "excel_name"})
+    return _dinheiro(c, nova)
+
+
+DOIS_CAMINHOS = pytest.mark.parametrize("como", ["na leitura", "na tela da base"])
+
+
+@DOIS_CAMINHOS
+@pytest.mark.parametrize("cabecalho", [
+    ["Data", "", "Valor", "", "Saldo"],
+    ["Valor", "Nota", "Valor", "valor "],
+    ["", "Valor", "", "Valor", "Col 2"],
+], ids=["sem título", "título repetido", "os dois"])
+def test_o_mesmo_arquivo_fica_com_as_mesmas_marcas(c: Cenario, como: str, cabecalho: list[str]) -> None:
+    """Qualquer que seja o conjunto marcado: nenhuma se perde e nenhuma vai parar em outra coluna."""
+    linhas = [cabecalho, list(range(1, len(cabecalho) + 1))]
+    modelo, nova = c.base("CONTABIL", linhas, ext="csv"), c.base("CONTABIL", linhas, ext="csv")
+    c.bases.patch_base(nova, {"reference_base_id": modelo})
+    nomes = list(_dinheiro(c, modelo))
+
+    def marcar(base_id: int, quais: set[str]) -> None:
+        for col in c.bases.get_columns(base_id):
+            c.bases.patch_column(base_id, col["id"], col["sqlite_name"] in quais)
+
+    for n in range(2 ** len(nomes)):
+        quais = {nome for i, nome in enumerate(nomes) if n >> i & 1}
+        marcar(modelo, quais)
+        if como == "na leitura":
+            c.ingerir(nova)
+        else:
+            marcar(nova, set())
+            c.bases.reuse_monetary(modelo, {"targetBaseIds": [nova], "matchBy": "excel_name"})
+        assert {nome for nome, marca in _dinheiro(c, nova).items() if marca} == quais
+
+
+@DOIS_CAMINHOS
+def test_coluna_sem_titulo_so_vale_no_mesmo_lugar(c: Cenario, como: str) -> None:
+    jan = c.base("CONTABIL", [["Nota", "", "Valor", "", "Fim"], [1, 2, 3, 4, 5]])
+    c.marcar_monetaria(jan, "col_3")
+    # Aqui a quarta tem título, ainda que ele seja o nome interno da de lá.
+    assert _copiar(c, como, jan, [["Nota", "", "Valor", "col_3", "Fim"], [1, 2, 3, 4, 5]]) == {
+        "nota": 0, "col_1": 0, "valor": 0, "col_3": 0, "fim": 0}
+    # Duas sem título, como lá, mas em outros lugares.
+    assert _copiar(c, como, jan, [["", "Nota", "", "Valor"], [1, 2, 3, 4]]) == {
+        "col_0": 0, "nota": 0, "col_2": 0, "valor": 0}
+    assert _copiar(c, como, jan, [["Nota", " ", "Conta", " ", "Fim"], [1, 2, 3, 4, 5]]) == {
+        "nota": 0, "col_1": 0, "conta": 0, "col_3": 1, "fim": 0}
+
+
+@DOIS_CAMINHOS
+def test_titulo_repetido_vale_pela_ordem_ou_por_todas(c: Cenario, como: str) -> None:
+    jan = c.base("CONTABIL", [["Documento", "Documento", "ICMS", "ICMS", "Base"], [1, 2, 3, 4, 5]])
+    c.marcar_monetaria(jan, "documento_2", "icms", "icms_2", "base")
+    # As mesmas vezes: a segunda com a segunda, onde quer que esteja.
+    assert _copiar(c, como, jan, [["Documento", "X", "Documento"], [1, 2, 3]]) == {
+        "documento": 0, "x": 0, "documento_2": 1}
+    # Vezes diferentes: não dá para saber qual é qual, e só passa o que vale para todas de lá.
+    assert _copiar(c, como, jan, [["Documento", "ICMS", "Base", "Base"], [1, 2, 3, 4]]) == {
+        "documento": 0, "icms": 1, "base": 1, "base_2": 1}
+
+
+@DOIS_CAMINHOS
+def test_espaco_nas_pontas_e_maiusculas_nao_mudam_o_titulo(c: Cenario, como: str) -> None:
+    jan = c.base("CONTABIL", [["Nota", "ICMS ", "RETENÇÃO", "Líquido"], [1, 2, 3, 4]])
+    c.marcar_monetaria(jan, *_dinheiro(c, jan))
+    # O acento conta.
+    assert list(_copiar(c, como, jan, [["Icms", "\u00a0retenção", "Liquido"], [1, 2, 3]]).values()) == [1, 1, 0]
+
+
+@pytest.mark.parametrize("cabecalho, marcada, chave", [
+    (["Data", "Nota", "", "Histórico", "Retenções", "", "Valor"], "col_5", "col_2"),
+    (["Data", "Nota", "Documento", "Histórico", "Retenções", "Documento", "Valor"], "documento_2", "documento"),
+], ids=["sem título", "título repetido"])
+def test_a_referencia_nao_muda_a_conciliacao(  # type: ignore[no-untyped-def]
+        c: Cenario, cabecalho: list[str], marcada: str, chave: str) -> None:
+    """A chave que virasse dinheiro leria a nota em branco como 0, e juntaria as que não têm nota."""
+    linhas = [cabecalho, ["01/12", "a", "", "h", 0, 1, 15], ["02/12", "b", "", "h", 0, 2, 40],
+              ["03/12", "c", "77", "h", 0, 3, 9]]
+    jan = c.base("CONTABIL", linhas)
+    c.marcar_monetaria(jan, marcada)
+    fiscal = c.base("FISCAL", [["Nota", "Valor"], ["", 55], ["77", 9]])
+    situacoes = [
+        c.situacao(c.conciliar(a, fiscal, chaves=[([chave], ["nota"])], valor=("valor", "valor")))
+        for a in (c.base("CONTABIL", linhas), c.base("CONTABIL", linhas, reference_base_id=jan))]
+    sem_nota, achada = ("03_Não Encontrado", "Sem chave"), ("01_Conciliado", "Conciliado")
+    assert situacoes == [{"A": [sem_nota, sem_nota, achada], "B": [sem_nota, achada]}] * 2
+
+
+@DOIS_CAMINHOS
+def test_as_colunas_do_app_nao_marcam_as_da_planilha(c: Cenario, como: str) -> None:
+    """O "ABS" da referência é do app; o da planilha nova é outra coisa, que só tem o mesmo título."""
+    jan = _modelo(c)
+    linhas = [["Nota", "ICMS", "ABS"], [1, 2, "freio"]]
+    if como == "na leitura":
+        fev = c.base("CONTABIL", linhas, reference_base_id=jan)
+    else:
+        fev = c.base("CONTABIL", linhas)
+        r = c.bases.reuse_monetary(jan, {"targetBaseIds": [fev], "matchBy": "excel_name"})
+        assert r["details"] == [{"baseId": fev, "updated": 1}]
+    assert _dinheiro(c, fev) == {"nota": 0, "icms": 1, "abs": 0}
+
+
+def test_a_copia_do_app_que_a_pessoa_desmarcou_nao_volta_pelo_titulo(c: Cenario) -> None:
+    """O "ABS" da referência veio da planilha dela, e o daqui é do app."""
+    jan = c.base("CONTABIL", [["Nota", "ABS"], [1, 2]])
+    c.marcar_monetaria(jan, "abs")
+    fev = c.base("CONTABIL", [CAB, [1, -20]])
+    c.bases.definir_coluna_valor(fev, "valor")
+    c.bases.patch_column(fev, _colunas(c, fev)["ABS"]["id"], False)
+    c.bases.reuse_monetary(jan, {"targetBaseIds": [fev], "matchBy": "excel_name"})
+    assert _dinheiro(c, fev) == {"nota": 0, "valor": 1, "abs_valor": 0, "inverter_a_valor": 1}
+
+
+@pytest.mark.parametrize("caso", ["excluída", "nunca lida", "sem marcas"])
+def test_referencia_que_nao_tem_o_que_dar_nao_impede_a_leitura(c: Cenario, caso: str) -> None:
+    if caso == "nunca lida":
+        [nova] = c.bases.create_bases([{"tipo": "CONTABIL", "arquivo_caminho": "x.csv"}])
+        jan = nova["id"]
+    else:
+        jan = _modelo(c) if caso == "excluída" else c.base("CONTABIL", [CAB, [1, -10]])
+    if caso == "excluída":
+        c.bases.delete_base(jan)
+    fev = c.base("CONTABIL", [CAB, [1, -20]], reference_base_id=jan)
+    assert _dinheiro(c, fev) == {"nota": 0, "valor": 0}
+    assert {a["codigo"] for a in c.avisos(fev, "base")} == {"LINHAS_LIDAS"}
 
 
 def test_reimportar_mantem_a_coluna_de_valor(c: Cenario) -> None:

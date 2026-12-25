@@ -6,7 +6,9 @@ Storage híbrido: MetadataStore (SQLite) para metadados; DuckDBStore para dados 
 
 from __future__ import annotations
 
+import logging
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -19,6 +21,7 @@ from .. import __version__
 from ..engine.data_store import DuckDBStore, default_data_store
 from ..engine.db import duckdb_version
 from ..metadata.store import MetadataStore, default_store
+from ..services import retroativo
 from ..services.atribuicoes import AtribuicaoService
 from ..services.avisos import AvisosService
 from ..services.bases import BasesService
@@ -56,16 +59,22 @@ def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = No
         ("export_jobs", conciliacoes.process_export),
         ("atribuicao_runs", atribuicoes.process),
         ("atribuicao_export_jobs", atribuicoes.process_export),
-        ("derived_column_jobs", lambda row: bases.process_derived(
-            int(row["base_id"]), row["source_column"], row["operation"])),
+        ("derived_column_jobs", bases.process_derived),
     ])
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):  # type: ignore[no-untyped-def]
         worker.start()
+        fechando = threading.Event()
+        antigos = threading.Thread(
+            target=_preencher_contagens, args=(store, data, fechando), name="retroativo",
+            daemon=True)
+        antigos.start()
         try:
             yield
         finally:
+            fechando.set()
+            antigos.join(timeout=2.0)
             worker.stop()
 
     app = FastAPI(title="AL-Tool v2", version=__version__, lifespan=lifespan)
@@ -119,12 +128,19 @@ def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = No
     return app
 
 
+def _preencher_contagens(store: MetadataStore, data: DuckDBStore, parar: threading.Event) -> None:
+    try:
+        retroativo.preencher(store, data, parar=parar)
+    except Exception as e:  # o app abre e funciona sem as contagens antigas
+        logging.getLogger(__name__).warning("Contagens antigas não gravadas (%s)", type(e).__name__)
+
+
 def _mount_spa(app: FastAPI) -> None:
     """Serve o build do React (client/dist) com fallback SPA — igual à v1 (express.static)."""
     client_dist = os.environ.get("CLIENT_DIST")
     if not client_dist or not Path(client_dist).is_dir():
         return
-    root = Path(client_dist)
+    root = Path(client_dist).resolve()
     index = str(root / "index.html")
     assets = root / "assets"
     if assets.is_dir():
@@ -140,10 +156,19 @@ def _mount_spa(app: FastAPI) -> None:
     def spa(full_path: str):  # type: ignore[no-untyped-def]
         if full_path.startswith("api/"):
             return JSONResponse(status_code=404, content={"error": "not found"})
-        candidate = root / full_path
-        if full_path and candidate != root / "index.html" and candidate.is_file():
-            return FileResponse(str(candidate))
+        arquivo = _dentro_de(root, full_path)
+        if arquivo and arquivo != root / "index.html":
+            return FileResponse(str(arquivo))
         return FileResponse(index, headers=no_cache)
+
+
+def _dentro_de(pasta: Path, caminho: str) -> Path | None:
+    """O arquivo que `caminho` aponta, se está em `pasta`: um absoluto, um `..` ou um link podem sair dela."""
+    try:
+        arquivo = (pasta / caminho).resolve()
+        return arquivo if arquivo.is_relative_to(pasta) and arquivo.is_file() else None
+    except (OSError, ValueError, RuntimeError):  # nome que o sistema não aceita, ou link em círculo
+        return None
 
 
 app = create_app()

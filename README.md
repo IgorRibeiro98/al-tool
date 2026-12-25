@@ -88,7 +88,7 @@ al-tool/
 | Workspace | Tecnologias | Responsabilidade |
 |-----------|-------------|------------------|
 | `apps/api` | Express, Knex, better-sqlite3, TypeScript | API REST, pipeline de processamento, jobs, exportação |
-| `apps/client` | React 18, Vite, Tailwind, shadcn-ui, MUI DataGrid | Interface do usuário, polling de jobs, visualização de dados |
+| `apps/client` | React 18, Vite, Tailwind, shadcn-ui | Interface do usuário, polling de jobs, visualização de dados |
 | `apps/desktop` | Electron, TypeScript | Orquestração, spawn da API, worker Python, empacotamento |
 | `packages/domain` | TypeScript | Tipos e interfaces de domínio |
 | `packages/shared` | TypeScript | Funções utilitárias compartilhadas |
@@ -357,7 +357,6 @@ O sistema utiliza variáveis de ambiente para configuração. A precedência é:
 | `UPLOAD_DIR` | path | `<DATA_DIR>/uploads` | Diretório de uploads |
 | `EXPORT_DIR` | path | `<DATA_DIR>/exports` | Diretório de exportações |
 | `INGESTS_DIR` | path | `<DATA_DIR>/ingests` | Diretório de arquivos JSONL |
-| `CORS_ORIGIN` | string | `*` | Origens permitidas para CORS |
 
 ##### Variáveis SQLite (Performance Tuning)
 
@@ -382,7 +381,7 @@ O sistema utiliza variáveis de ambiente para configuração. A precedência é:
 
 | Variável | Tipo | Default | Descrição |
 |----------|------|---------|-----------|
-| `VITE_API_BASE_URL` | URL | `http://localhost:3000/api` | URL base da API |
+| `VITE_API_BASE_URL` | URL | `/api` | URL base da API |
 
 #### Variáveis do Desktop/Python
 
@@ -413,9 +412,6 @@ DB_PATH=/home/usuario/.config/AL-Tool/data/db/dev.sqlite3
 UPLOAD_DIR=/home/usuario/.config/AL-Tool/data/uploads
 EXPORT_DIR=/home/usuario/.config/AL-Tool/data/exports
 INGESTS_DIR=/home/usuario/.config/AL-Tool/data/ingests
-
-# CORS
-CORS_ORIGIN=http://localhost:5173,http://localhost:3000
 
 # SQLite Performance
 SQLITE_JOURNAL_MODE=WAL
@@ -482,7 +478,7 @@ npm run python:setup
 npm --workspace=apps/api run migrate
 
 # 5. Inicie a API em modo desenvolvimento
-npm run api:dev
+npm run backend:dev
 
 # 6. (Em outro terminal) Inicie o frontend
 npm run client:dev
@@ -512,7 +508,7 @@ curl http://localhost:3000/health
 
 | Comando | Descrição |
 |---------|-----------|
-| `npm run api:dev` | Inicia API em modo dev (hot reload) |
+| `npm run backend:dev` | Inicia API em modo dev |
 | `npm run api:build` | Compila API para `apps/api/dist` |
 | `npm run api:start` | Inicia API compilada |
 | `npm run client:dev` | Inicia frontend em modo dev |
@@ -559,16 +555,16 @@ curl http://localhost:3000/health
 
 ```bash
 # Terminal 1: API
-npm run api:dev
+npm run backend:dev
 # Servidor rodando em http://localhost:3000
 
 # Terminal 2: Frontend
 npm run client:dev
-# Dev server rodando em http://localhost:5173
+# Dev server rodando em http://localhost:8080; o que começa com /api vai para a API, na 3000
 
-# Terminal 3 (opcional): Electron
+# Ou, no lugar dos dois: Electron
 npm run desktop:dev
-# Abre janela Electron apontando para o dev server
+# Encerre antes o Terminal 1: ele inicia o próprio backend. Mostra a tela de `npm run client:build`
 ```
 
 ### Usando o Mesmo DATA_DIR do Electron
@@ -577,10 +573,10 @@ Para desenvolvimento consistente com o Electron:
 
 ```bash
 # Linux
-DATA_DIR=~/.config/AL-Tool/data npm run api:dev
+DATA_DIR=~/.config/AL-Tool/data npm run backend:dev
 
 # Windows (PowerShell)
-$env:DATA_DIR="$env:APPDATA\AL-Tool\data"; npm run api:dev
+$env:DATA_DIR="$env:APPDATA\AL-Tool\data"; npm run backend:dev
 ```
 
 ### Executando Migrations
@@ -876,7 +872,6 @@ GET /api/bases?page=2&pageSize=50
 | TypeScript | Tipagem estática |
 | Tailwind CSS | Estilização utility-first |
 | shadcn-ui | Componentes UI |
-| MUI DataGrid | Tabelas de alto volume |
 | React Query | Gerenciamento de estado server-side |
 | React Router | Navegação |
 | Sonner | Notificações toast |
@@ -885,12 +880,20 @@ GET /api/bases?page=2&pageSize=50
 
 | Página | Rota | Descrição |
 |--------|------|-----------|
-| Dashboard | `/` | Visão geral |
-| Bases | `/bases` | Lista e upload de bases |
-| Base Details | `/bases/:id` | Detalhes e dados de uma base |
-| Conciliações | `/conciliacoes` | Lista de jobs |
-| Conciliação Details | `/conciliacoes/:id` | Detalhes e resultados |
-| Configurações | `/configs/*` | Configurações diversas |
+| Conciliações | `/` | As contas em T, o que falta conciliar e, sem nada cadastrado, o primeiro uso |
+| Nova conciliação | `/conciliacoes/new` | Bases dos dois lados e as regras |
+| Resultado | `/conciliacoes/:id` | As notas por situação, os detalhes da rodada e a exportação |
+| Bases | `/bases` | Por período, contábil e fiscal |
+| Importar bases | `/bases/new` | Arquivos dos dois lados, com período e subtipo |
+| Uma base | `/bases/:id` | A planilha importada e a coluna de valor |
+| Atribuições | `/atribuicoes` | As cópias de colunas de uma base para outra |
+| Nova atribuição | `/atribuicoes/new` | Bases, chaves e colunas a copiar |
+| Resultado da atribuição | `/atribuicoes/:id` | As linhas que receberam as colunas |
+| Regras | `/regras/:tipo/:id` | Conciliação, estorno, cancelamento, mapeamento, chaves e subtipos |
+| Ativar licença | `/license/activate` | Só quando o licenciamento está ligado e falta ativar |
+| Licença bloqueada | `/license/blocked` | Licença vencida, revogada ou há tempo demais sem confirmar |
+
+Os endereços antigos (`/conciliacoes` e `/configs/*`) levam aos novos.
 
 ### Polling de Jobs
 
@@ -912,7 +915,7 @@ const shouldPoll =
 # Iniciar dev server
 npm run client:dev
 
-# Acessar em http://localhost:5173
+# Acessar em http://localhost:8080
 ```
 
 ### Variáveis de Ambiente
@@ -1277,7 +1280,7 @@ Escopos: api, client, desktop, pipeline, docs
 | `apps/api/src/worker/jobRunner.ts` | Executor de jobs |
 | `apps/api/src/services/ConciliacaoExportService.ts` | Exportação |
 | `apps/desktop/src/main.ts` | Entry point Electron |
-| `apps/client/src/pages/Conciliacoes.tsx` | Página de jobs |
+| `apps/client/src/pages/conciliacoes/Conciliacoes.tsx` | Página inicial |
 
 ### Variáveis Essenciais
 

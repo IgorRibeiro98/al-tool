@@ -2,9 +2,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
-All colors MUST be HSL.
-*/
+/* As cores ficam em HSL, sem `hsl()`: o tailwind.config.ts é quem as monta. */
 
 @layer base {
     :root {
@@ -44,6 +42,11 @@ All colors MUST be HSL.
         --border: 214 32% 91%;
         --input: 214 32% 91%;
         --ring: 162 100% 40%;
+
+        /* Traços finos: contornos e marcas de situação */
+        --linha: 222 47% 11% / 0.48;
+        --marca-aviso: 38 92% 38%;
+        --marca-erro: 0 84% 60%;
 
         --radius: 0.5rem;
 
@@ -88,7 +91,11 @@ All colors MUST be HSL.
         --border: 220 12% 26%;
         --input: 220 12% 26%;
         --ring: 162 100% 40%;
-        /* Sidebar levemente mais escura que o background geral */
+        /* Traços finos: contornos e marcas de situação */
+        --linha: 210 20% 96% / 0.38;
+        --marca-aviso: 38 92% 50%;
+        --marca-erro: 0 84% 60%;
+        /* Barra superior levemente mais escura que o fundo geral */
         --sidebar-background: 220 20% 9%;
         --sidebar-foreground: 210 20% 96%;
         --sidebar-primary: 162 100% 40%;
@@ -107,6 +114,8 @@ All colors MUST be HSL.
 
     body {
         @apply bg-background text-foreground font-sans antialiased;
+        font-size: 14px;
+        font-variant-numeric: tabular-nums;
     }
 
     h1,
@@ -116,5 +125,37 @@ All colors MUST be HSL.
     h5,
     h6 {
         @apply font-semibold tracking-tight;
+    }
+
+    :focus-visible {
+        outline: 2px solid hsl(var(--foreground));
+        outline-offset: 1px;
+    }
+
+    /* Com o mouse, o fundo do item já basta. A marca vem de lib/mouse.ts. */
+    [data-mouse] :is([role^="menuitem"], [role="option"]):focus-visible {
+        outline: none;
+    }
+}
+
+@layer components {
+    .titulo {
+        font-weight: 680;
+        font-stretch: 88%;
+        letter-spacing: 0; /* condensada, ela perde o espaço entre as palavras com o tracking negativo dos h1 a h6 */
+    }
+}
+
+/* Duração mínima em vez de "none": o Radix espera o animationend para desmontar. */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-delay: 0ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        transition-delay: 0ms !important;
+        scroll-behavior: auto !important;
     }
 }

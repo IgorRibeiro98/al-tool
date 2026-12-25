@@ -86,9 +86,12 @@ def test_falha_na_importacao_mantem_a_versao_atual(feito) -> None:  # type: igno
 def test_alterar_a_base_em_uso_copia_antes(feito) -> None:  # type: ignore[no-untyped-def]
     c, a, _b, job, antes = feito
     with c.data.use() as con:
-        nova = versoes.tabela_para_alterar(c.store, con, a)
-        assert nova == f"base_{a}_v2" == versoes.tabela_para_alterar(c.store, con, a)
-        con.execute(f"UPDATE \"{nova}\" SET valor = '999'")
+        with versoes.alterar(c.store, con, a) as nova:
+            con.execute(f"UPDATE \"{nova}\" SET valor = '999'")
+        with c.store.tx() as tx:
+            versoes.mudou(tx, a, nova)
+        with versoes.alterar(c.store, con, a) as outra:
+            assert nova == f"base_{a}_v2" == outra
     assert c.exportar(job) == antes
 
 

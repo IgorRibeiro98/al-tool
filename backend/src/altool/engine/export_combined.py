@@ -138,7 +138,6 @@ def export_zip(
                      meta_a, [a, b_em_a]))
     steps = [item for item in plan if item[0] in sel]
 
-    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="altool_export_") as tmp:
         built: list[tuple[str, str]] = []
         for i, (_key, arcname, code, aba, cor, meta, blocos) in enumerate(steps):
@@ -153,6 +152,8 @@ def export_zip(
             report(f"EXPORT_BUILT_{code}", round(5 + 85 * (i + 1) / len(steps)))
 
         # O XML repete tanto que compactar o .xlsx de novo, no nível mais rápido, corta o tamanho.
+        # Só agora: a limpeza de arquivos tira pasta vazia, e montar as planilhas demora.
+        Path(out_path).parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
             for arcname, path in built:
                 zf.write(path, arcname)

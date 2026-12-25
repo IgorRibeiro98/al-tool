@@ -20,11 +20,15 @@ from altool.services.jobs import process_pending_once
 
 
 class Cenario:
-    def __init__(self, tmp_path: Path) -> None:
+    def __init__(self, tmp_path: Path, *, em_arquivo: bool = False) -> None:
+        """`em_arquivo`: os dois bancos ficam em `tmp_path/bancos`, como no app."""
         self.tmp = tmp_path
-        self.store = MetadataStore(":memory:")
+        self.bancos = tmp_path / "bancos"
+        if em_arquivo:
+            self.bancos.mkdir()
+        self.store = MetadataStore(self.bancos / "meta.sqlite3" if em_arquivo else ":memory:")
         self.store.bootstrap()
-        self.data = DuckDBStore(None)
+        self.data = DuckDBStore(str(self.bancos / "dados.duckdb") if em_arquivo else None)
         self.bases = BasesService(self.store, self.data)
         self.configs = ConfigsService(self.store)
         self.concil = ConciliacaoService(self.store, self.data, self.configs)
@@ -67,7 +71,8 @@ class Cenario:
         return int(b["id"])
 
     def ingerir(self, base_id: int) -> None:
-        self.bases.enqueue_ingest(base_id)
+        """Lê a base; se ela já tem dados, lê de novo."""
+        self.bases.enqueue_ingest(base_id, reler=True)
         self._rodar("ingest_jobs", lambda r: self.bases.process_ingest(int(r["base_id"])))
 
     # ------------------------------------------------------------ conciliação

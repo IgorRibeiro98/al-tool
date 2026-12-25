@@ -120,7 +120,7 @@ def test_tela_recebe_o_periodo_e_busca_na_origem(c: Cenario) -> None:
 def test_coluna_da_chave_tem_de_existir_em_todas(c: Cenario) -> None:
     a, jan, _mar = _tres(c)
     sem = c.base("FISCAL", [["NF", "Valor"], [1, 1]])
-    with pytest.raises(ValueError, match=r'A coluna "nota" \(Chave_01\) não existe na base "FISCAL 4"'):
+    with pytest.raises(ValueError, match=r'A coluna "Nota" \(Chave_01\) não existe na base "FISCAL 4"'):
         c.conciliar(a, jan, chaves=CHAVE, valor=VALOR, basesFiscais=[jan, sem])
 
 

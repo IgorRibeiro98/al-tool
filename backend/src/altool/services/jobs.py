@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from typing import Callable, Sequence
+from typing import Any, Callable, Sequence
 
 import duckdb
 
 from ..metadata.store import MetadataStore
 
 JobProcessor = Callable[[sqlite3.Row], None]
+EM_ANDAMENTO = ("PENDING", "RUNNING")
 
 
 SEM_MEMORIA = (
@@ -99,25 +100,71 @@ def recuperar_interrompidos(store: MetadataStore) -> int:
             con.execute(
                 f"UPDATE {dono} SET export_status='FAILED', export_progress=NULL "
                 "WHERE export_status NOT IN ('PENDING', 'READY', 'DONE', 'FAILED')")
+        # Fechado com o XLSX já fora da fila, à espera da trava: a atribuição ainda o dava como pedido.
+        con.execute(
+            "UPDATE atribuicao_runs SET export_status='FAILED', export_progress=NULL "
+            "WHERE export_status='PENDING' AND NOT EXISTS (SELECT 1 FROM atribuicao_export_jobs "
+            "WHERE atribuicao_run_id=atribuicao_runs.id AND status='PENDING')")
+        # Ele pode ter sido fechado depois de mudar a tabela de uma base e antes de anotar a versão.
+        con.execute("UPDATE bases SET versao = versao + 1")
+        _anotar_leituras_de_outra_versao(con)
     return n
+
+
+def _anotar_leituras_de_outra_versao(con: sqlite3.Connection) -> None:
+    """Quem volta para a versão anterior e lê uma base troca a tabela sem mudar `leituras` nem `linhas`.
+
+    Só a tabela não basta: ela também troca por uma cópia, com os mesmos dados. `linhas` fica vazia
+    até ser contada (`retroativo`).
+    """
+    con.execute(
+        "UPDATE bases SET leituras = leituras + 1, linhas = NULL WHERE tabela_sqlite <> tabela_vista "
+        "AND EXISTS (SELECT 1 FROM ingest_jobs WHERE base_id = bases.id AND status <> 'PENDING' "
+        "AND id > COALESCE(leitura_vista, 0))")
+    con.execute(
+        "UPDATE bases SET tabela_vista = tabela_sqlite, leitura_vista = (SELECT max(id) FROM "
+        "ingest_jobs WHERE base_id = bases.id AND status <> 'PENDING')")
 
 
 # --------------------------------------------------------------- ingest (wrappers)
 
-def enqueue_ingest(store: MetadataStore, base_id: int) -> int:
+def enqueue_ingest(
+    store: MetadataStore, base_id: int, *, automatica: bool = False, reler: bool = False
+) -> dict[str, Any] | None:
+    """Pede a leitura da base e devolve a que está valendo. None se a base não existe.
+
+    Quem decide é o banco, numa transação só: cada janela aberta pede pelo que viu na tela, que pode ser
+    antigo. Já na fila ou em andamento, vale a que existe. Ler de novo descarta as colunas criadas na base:
+    a que já tem dados só é lida com `reler`, que é a pessoa confirmando. A `automatica` nunca relê, nem
+    insiste na que falhou.
+    """
     with store.tx() as con:
+        base = con.execute("SELECT tabela_sqlite FROM bases WHERE id=?", (base_id,)).fetchone()
+        if base is None:
+            return None
+        job = con.execute(
+            "SELECT id, status FROM ingest_jobs WHERE base_id=? ORDER BY id DESC LIMIT 1", (base_id,)
+        ).fetchone()
+        status = job["status"] if job else None
+        em_curso = status in EM_ANDAMENTO
+        tem_dados = bool(base["tabela_sqlite"])
+        if em_curso or (tem_dados and (automatica or not reler)) or (automatica and status == "FAILED"):
+            return {"jobId": int(job["id"]) if job else None, "status": status}
         cur = con.execute(
             "INSERT INTO ingest_jobs (base_id, status) VALUES (?, 'PENDING')", (base_id,)
         )
-        return int(cur.lastrowid or 0)
+        return {"jobId": int(cur.lastrowid or 0), "status": "PENDING"}
+
+
+def sendo_lida(store: MetadataStore, base_id: object) -> bool:
+    """Se há uma leitura da base na fila ou em andamento."""
+    return store.query_one(
+        "SELECT 1 FROM ingest_jobs WHERE base_id=? AND status IN (?, ?)",
+        (base_id, *EM_ANDAMENTO)) is not None
 
 
 def get_ingest_job(store: MetadataStore, job_id: int) -> sqlite3.Row | None:
     return get_job(store, "ingest_jobs", job_id)
-
-
-def latest_ingest_job_for_base(store: MetadataStore, base_id: int) -> sqlite3.Row | None:
-    return latest_job(store, "ingest_jobs", "base_id", base_id)
 
 
 # --------------------------------------------------------------- worker
