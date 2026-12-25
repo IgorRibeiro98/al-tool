@@ -15,7 +15,8 @@ export const basesDeFormato = (bases: Base[], quem: Quem) => basesParaEscolher(b
 /** A referência já foi trocada, e as marcas de dinheiro não passaram. */
 export class MarcasNaoPassaram extends Error {
     readonly response: unknown;
-    constructor(erro: unknown) {
+    /** `leituras`: as da base quando a referência foi gravada. Uma leitura depois disso já copia as marcas. */
+    constructor(erro: unknown, readonly leituras: number | undefined) {
         super("as marcas de dinheiro não passaram");
         this.response = (erro as { response?: unknown }).response;
     }
@@ -23,13 +24,13 @@ export class MarcasNaoPassaram extends Error {
 
 /** Guarda a referência e copia dela as marcas de dinheiro. Devolve quantas colunas mudaram. */
 export async function usarFormatoDe(baseId: number, referencia: number): Promise<number> {
-    await patchBase(baseId, { reference_base_id: referencia });
+    const { data: gravada } = await patchBase(baseId, { reference_base_id: referencia });
     try {
         // Sem `override`, o servidor só conta as colunas que mudaram de verdade.
         const { data } = await reuseMonetaryFlags(referencia, { targetBaseIds: [baseId], matchBy: "excel_name" });
         return data.details?.[0]?.updated ?? 0;
     } catch (erro) {
-        throw new MarcasNaoPassaram(erro);
+        throw new MarcasNaoPassaram(erro, gravada.data.leituras);
     }
 }
 

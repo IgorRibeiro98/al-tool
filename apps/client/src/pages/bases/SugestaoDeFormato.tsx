@@ -17,8 +17,6 @@ import { usePedidos } from "./usePedidos";
 import { atualizarBase } from "./usePlanilha";
 
 type Parecida = Pick<Base, "id" | "nome" | "periodo">;
-/** `leituras`: as da base que recebe as marcas, na hora do clique. */
-type Copia = Parecida & Pick<Base, "leituras">;
 
 type SugestaoDeFormatoProps = {
     /** Já lida. */
@@ -47,7 +45,7 @@ export function SugestaoDeFormato({ base, className, travada, aoMudar }: Sugesta
     });
     const sugestao = semReferencia ? data : null;
 
-    const { pedidos, pedir, emCurso } = usePedidos<Copia, number>(base.id, COPIA_DE_FORMATO, {
+    const { pedidos, pedir, emCurso } = usePedidos<Parecida, number>(base.id, COPIA_DE_FORMATO, {
         // Pela metade, o servidor não sugere mais: só esta falha diz que as marcas não passaram.
         guardar: true,
         fazer: async ({ id }) => {
@@ -73,12 +71,15 @@ export function SugestaoDeFormato({ base, className, travada, aoMudar }: Sugesta
     // O que já tinha terminado quando esta tela abriu é notícia velha, menos a cópia que ficou pela metade.
     const [velho] = useState(ultimo?.estado === "pending" ? undefined : ultimo?.id);
     const copiando = ultimo?.estado === "pending";
-    /** A referência já está gravada, mas falta copiar as marcas. Lida de novo, a base já as recebeu na leitura. */
-    const pelaMetade =
-        ultimo?.estado === "error" && referencia === ultimo.pedido.id && !semReferencia && base.leituras === ultimo.pedido.leituras;
+    const falhou = ultimo?.estado === "error";
+    // Lida de novo com a referência já gravada, a base recebeu as marcas na leitura. Se a resposta de quando ela foi
+    // gravada se perdeu, não dá para concluir isso, e o aviso fica.
+    const jaRecebeu = falhou && ultimo.erro instanceof MarcasNaoPassaram && base.leituras > ultimo.erro.leituras;
+    /** A referência já está gravada, mas falta copiar as marcas. */
+    const pelaMetade = falhou && !jaRecebeu && referencia === ultimo.pedido.id && !semReferencia;
     const parecida = copiando || pelaMetade ? ultimo.pedido : sugestao;
     const novo = !!ultimo && ultimo.id !== velho;
-    const falha = ultimo?.estado === "error" && (novo || pelaMetade) ? porQueNaoTrocou(ultimo.erro) : null;
+    const falha = falhou && !jaRecebeu && (novo || pelaMetade) ? porQueNaoTrocou(ultimo.erro) : null;
     // Se a base voltou a ficar sem formato, vale a sugestão de agora.
     const resultado = ultimo?.estado === "success" && novo && !parecida ? quantasMudaram(ultimo.resposta!) : null;
 
@@ -90,7 +91,7 @@ export function SugestaoDeFormato({ base, className, travada, aoMudar }: Sugesta
                     copiando={copiando}
                     travada={travada}
                     aoUsar={() => {
-                        if (!emCurso()) pedir({ ...parecida, leituras: base.leituras });
+                        if (!emCurso()) pedir(parecida);
                     }}
                 />
             )}

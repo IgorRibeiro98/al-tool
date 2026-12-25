@@ -1311,6 +1311,63 @@ it("se a base foi lida de novo, a leitura já copiou as marcas, e a cópia pela 
     expect(usarODela()).not.toBeInTheDocument();
 });
 
+/** Copia com o segundo pedido recusado, e deixa a tela aberta. */
+const copiarPelaMetade = async () => {
+    vi.mocked(reuseMonetaryFlags).mockRejectedValueOnce(recusa(500, "banco ocupado"));
+    const tela = await abrir();
+    await tela.usuario.click(await screen.findByRole("button", { name: "Usar o formato dela" }));
+    await screen.findByText(PELA_METADE);
+    return tela;
+};
+const lerEmOutraJanela = () => outraVersao(1, { leituras: existe(1).leituras! + 1 });
+
+it("lida em outra janela antes do clique, a base continua sem as marcas, e a tela não conclui que a leitura as copiou", async () => {
+    comParecida();
+    mudar(1, { leituras: 1 });
+    vi.mocked(patchBase).mockImplementationOnce(async (id, corpo) => {
+        // A lista desta tela ainda não sabe da leitura.
+        lerEmOutraJanela();
+        mudar(id, corpo as Partial<Base>);
+        return resposta({ data: existe(id) });
+    });
+    const { usuario } = await copiarPelaMetade();
+    expect(usarODela()).toBeInTheDocument();
+    await usuario.click(screen.getByRole("button", { name: "Ir para outra tela" }));
+    await usuario.click(screen.getByRole("button", { name: "Abrir a base" }));
+    expect(await screen.findByText(PELA_METADE)).toBeInTheDocument();
+    expect(usarODela()).toBeInTheDocument();
+});
+
+it("lida de novo com a tela aberta, saem o botão e o aviso da cópia pela metade", async () => {
+    comParecida();
+    mudar(1, { leituras: 1 });
+    const { cache } = await copiarPelaMetade();
+    lerEmOutraJanela();
+    await act(() => cache.invalidateQueries({ queryKey: ["bases"] }));
+    await waitFor(() => expect(usarODela()).not.toBeInTheDocument());
+    expect(screen.queryByText(PELA_METADE)).not.toBeInTheDocument();
+});
+
+it.each([
+    ["nada foi gravado", false, recusa(500, "banco ocupado")],
+    ["não se sabe se a referência foi gravada", true, new Error("Network Error")],
+])("se %s, ler a base de novo não tira o aviso nem o botão", async (_, gravou, erro) => {
+    comParecida();
+    mudar(1, { leituras: 1 });
+    vi.mocked(patchBase).mockImplementationOnce(async (id, corpo) => {
+        if (gravou) mudar(id, corpo as Partial<Base>);
+        throw erro;
+    });
+    const { usuario, cache } = await abrir();
+    await usuario.click(await screen.findByRole("button", { name: "Usar o formato dela" }));
+    await screen.findByRole("alert");
+    lerEmOutraJanela();
+    await act(() => cache.invalidateQueries({ queryKey: ["bases"] }));
+    await act(() => espera(20));
+    expect(screen.getByRole("alert")).toHaveTextContent(/^Não foi possível trocar o formato/);
+    expect(usarODela()).toBeInTheDocument();
+});
+
 it("o que faltou também se termina no painel, e a falha sai da tela", async () => {
     comParecida();
     vi.mocked(reuseMonetaryFlags).mockRejectedValueOnce(recusa(500, "banco ocupado"));

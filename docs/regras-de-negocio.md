@@ -156,7 +156,8 @@ Cada base tem uma coluna de valor, e o app cria duas a partir dela (`services/co
   - **Sem título:** só entre planilhas com exatamente os mesmos títulos, na mesma ordem (só os espaços nas
     pontas não contam), e pelo lugar entre eles, não pelo nome interno (`col_5`): a tabela pode começar
     em outra coluna. Se um título mudou ou uma coluna entrou, a sem título fica sem a marca. O mesmo vale
-    para a coluna de valor herdada da referência (1.6.1).
+    para a coluna de valor herdada da referência (1.6.1). Entre planilhas sem título nenhum, a cópia pelo
+    título não marca nada.
   - As que o app cria (`ABS` e `Inverter`) não contam, de nenhum dos lados: vêm da coluna de valor
     (1.6.1).
 - **De que base copiar:** para uma base lida e sem referência (ou com a referência excluída), o app acha a
