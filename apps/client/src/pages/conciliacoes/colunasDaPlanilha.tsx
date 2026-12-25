@@ -14,11 +14,17 @@ export function useColunasDaPlanilha(ids: number[]) {
     const [primeira, ...outras] = consultas.map((q) => q.data);
     if (!primeira || outras.some((colunas) => !colunas)) return {};
     const emTodas = primeira.filter((c) => c.letra && outras.every((colunas) => colunas!.some((o) => o.sqlite_name === c.sqlite_name)));
-    return { planilha: opcoesDeColuna(emTodas), letras: new Map(emTodas.map((c) => [c.sqlite_name, c.letra])) };
+    // A letra que a coluna tem em todas elas.
+    const comLetra = emTodas.filter((c) => outras.every((colunas) => colunas!.some((o) => o.sqlite_name === c.sqlite_name && o.letra === c.letra)));
+    return { planilha: opcoesDeColuna(emTodas), letras: new Map(comLetra.map((c) => [c.sqlite_name, c.letra!])) };
 }
 
-/** As sugestões primeiro, com os exemplos; depois, o resto da planilha. */
-export function opcoesPara({ sugestoes, usar, tituloUsar }: ColunaComOutroNome, planilha: ReturnType<typeof opcoesDeColuna> = []) {
+/** As sugestões primeiro, com os exemplos; depois, o resto da planilha. Da sem título na regra, todas dizem a letra. */
+export function opcoesPara({ sugestoes, usar, tituloUsar, semTitulo }: ColunaComOutroNome, todas: ReturnType<typeof opcoesDeColuna> = [], letras?: Map<string, string>) {
+    const planilha = todas.map((o) => {
+        const letra = semTitulo && letras?.get(o.valor);
+        return letra && !o.texto.endsWith(`, coluna ${letra}`) ? { ...o, texto: `${o.texto}, coluna ${letra}` } : o;
+    });
     const sugeridas = sugestoes.map((s) => ({
         valor: s.coluna,
         texto: planilha.find((o) => o.valor === s.coluna)?.texto ?? s.titulo,

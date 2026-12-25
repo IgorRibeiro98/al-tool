@@ -388,7 +388,12 @@ não vale em outra em que ninguém confirmou.
   as cópias seguem a origem. Uma confirmada com o nome da regra não aparece na conferência nem nos
   detalhes da conciliação; desfaz-se em Regras, removendo o nome. Se a base da regra foi excluída e nada
   foi confirmado, não há com que comparar, e vale o nome. Duas regras da rodada que usam a mesma coluna,
-  criadas com bases diferentes, fazem uma pergunta só.
+  criadas com bases diferentes, fazem uma pergunta só. Se nelas o mesmo `col_2` quer dizer colunas
+  diferentes, nenhuma resposta serve às duas: a saída é refazer uma das regras com a base da outra.
+
+  Na tela, a sem título é dita pela letra na planilha ("Sem título, coluna C"), e a conferência avisa que
+  ela não tem título na regra. **Limite:** ler de novo a base da regra com outra coluna inicial muda qual
+  é a `col_2` da regra; confira a coluna em Regras.
 - **`ABS`, `Inverter` e cópias:** quem se procura, se mostra e se lembra é a coluna de origem. Achada
   ela, vale a derivada de mesmo efeito: a que o app já marcou; a que a escolha da coluna de valor
   ainda vai criar; para a `Inverter` da Base A, a própria origem; ou uma cópia criada ao rodar

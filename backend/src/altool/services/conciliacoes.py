@@ -223,7 +223,7 @@ class ConciliacaoService:
             tem = traducao.atendidas[onde] | (set() if definitiva else traducao.prometidas[onde])
             return verificacao.faltas_da_base(
                 com_a_regra, lado, base["id"], fotografia.rotulo_da_base(base), tem,
-                self._fotos.titulos_da_regra(job, lado))
+                self._fotos.titulos_da_regra(job, lado), traducao.sem_titulo.get(lado, {}))
 
         if faltas := [f for lado in fotografia.LADOS for b in bases[lado] for f in conferir(lado, b)]:
             raise verificacao.ColunasAusentes(faltas)
@@ -244,7 +244,8 @@ class ConciliacaoService:
             criadas = self.nomes.preparar(bases, prevista)
             bases = self._fotos.bases(job)
             foto, _ = self._traduzida(job, bases, criadas)
-            avisos = [*verificacao.aviso_mapeamento(foto.pop("mapeamentos_ignorados")),
+            avisos = [*verificacao.aviso_mapeamento(foto.pop("mapeamentos_ignorados"),
+                                                    foto.pop("mapeamentos_sem_titulo")),
                       *verificacao.aviso_inversao_dupla(foto),
                       *verificacao.avisos_de_varias_bases(foto, bases)]
             with self._store.tx() as tx:

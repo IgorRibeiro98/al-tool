@@ -146,7 +146,7 @@ type CampoDaTrocaProps = {
 
 /** À parte, para as colunas da base só serem pedidas quando alguém vai trocar. */
 function CampoDaTroca({ coluna, grupo, desabilitado, aoEscolher, aoDesistir }: CampoDaTrocaProps) {
-    const { planilha, falha } = useColunasDaPlanilha(grupo.bases.map((b) => b.id));
+    const { planilha, letras, falha } = useColunasDaPlanilha(grupo.bases.map((b) => b.id));
     const campo = useRef<HTMLButtonElement>(null);
     const gravando = useGravandoNomes();
     const falhou = !!falha;
@@ -168,7 +168,7 @@ function CampoDaTroca({ coluna, grupo, desabilitado, aoEscolher, aoDesistir }: C
                 rotulo={coluna.titulo}
                 className="mt-0 [&>button]:mt-1 [&>label]:[overflow-wrap:anywhere]"
                 valor={coluna.usar ?? ""}
-                opcoes={opcoesPara(coluna, planilha)}
+                opcoes={opcoesPara(coluna, planilha, letras)}
                 aoEscolher={aoEscolher}
                 refCampo={campo}
                 desabilitado={desabilitado}

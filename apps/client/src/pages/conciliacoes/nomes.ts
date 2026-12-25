@@ -31,13 +31,11 @@ function emQuais({ bases }: GrupoDeNomes): string | null {
     return nomes.length === 1 ? null : `em ${nomes.slice(0, -1).join("; ")} e ${nomes[nomes.length - 1]}`;
 }
 
-/** Sem título na regra: a base tem uma com o mesmo nome interno, e só a pessoa sabe se é ela. */
-export const semTitulo = ({ coluna, usar }: ColunaComOutroNome) => usar === coluna;
-
 export function tituloDoPainel(g: GrupoDeNomes): string {
     const colunas = porConferir(g);
     const quantas = colunas.length;
-    if (colunas.some(semTitulo)) return `${quantas === 1 ? "1 coluna" : `${quantas} colunas`} para conferir ${emQuais(g) ?? "nesta base"}`;
+    // Da sem título não se sabe se mudou.
+    if (colunas.some((c) => c.semTitulo)) return `${quantas === 1 ? "1 coluna" : `${quantas} colunas`} para conferir ${emQuais(g) ?? "nesta base"}`;
     return `${quantas === 1 ? "1 coluna mudou" : `${quantas} colunas mudaram`} de nome ${emQuais(g) ?? "nesta base"}`;
 }
 

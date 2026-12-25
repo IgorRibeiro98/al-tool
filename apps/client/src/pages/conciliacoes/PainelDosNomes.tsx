@@ -6,7 +6,7 @@ import { CaminhosDasRegras } from "./CaminhosDasRegras";
 import { opcoesPara, useColunasDaPlanilha } from "./colunasDaPlanilha";
 import type { RegraQuePede } from "./faltas";
 import { useGravandoNomes } from "./gravandoNomes";
-import { escolhidaPara, noPainel, porConferir, semTitulo, tituloDoPainel, type GrupoDeNomes, type NomesEscolhidos, type NomesRecusados } from "./nomes";
+import { escolhidaPara, noPainel, porConferir, tituloDoPainel, type GrupoDeNomes, type NomesEscolhidos, type NomesRecusados } from "./nomes";
 import { Problema } from "./Problema";
 import { RecusaDosNomes } from "./RecusaDosNomes";
 import { useFocoNaBase } from "./useFocoNaBase";
@@ -34,7 +34,7 @@ export function PainelDosNomes({ id, grupo, escolhidos, aoEscolher, aoConfirmar,
 
     const colunas = porConferir(grupo);
     const linhas = colunas.map((c) => {
-        const opcoes = opcoesPara(c, planilha);
+        const opcoes = opcoesPara(c, planilha, letras);
         const escolhida = escolhidaPara(grupo, c, escolhidos);
         // A escolhida antes pode ter saído da base, que foi lida de novo.
         const existe = !planilha || opcoes.some((o) => o.valor === escolhida);
@@ -96,11 +96,14 @@ export function PainelDosNomes({ id, grupo, escolhidos, aoEscolher, aoConfirmar,
                             // Uma vez só: é a mesma para todos os campos.
                             falha={i === 0 ? falha : undefined}
                             recado={
-                                semTitulo(l) ? (
+                                l.semTitulo ? (
                                     <>
                                         {l.dinheiro && <p>dinheiro</p>}
                                         <p>
-                                            Na regra, esta coluna não tem título. Confira se nesta base ela é {letra ? `a coluna ${letra} da planilha` : "a mesma"}.
+                                            Na regra, esta coluna não tem título.{" "}
+                                            {!l.valor
+                                                ? "Escolha a certa pela letra dela na planilha."
+                                                : `Confira se nesta base ela é ${letra ? `a coluna ${letra} da planilha` : "a mesma"}.`}
                                         </p>
                                     </>
                                 ) : (

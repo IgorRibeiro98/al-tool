@@ -2,12 +2,13 @@ import type { Lado } from "@/lib/bases";
 import api from "@/services/api";
 import type { PedidoDeConciliacao } from "@/services/conciliacaoService";
 
-/** Uma coluna da regra que a base não tem com o mesmo nome. Se `usar` é a própria `coluna`, ela não tem título na regra, e o nome não prova que é a mesma. */
+/** Uma coluna da regra que a base não tem com o mesmo nome. A sem título na regra pode vir com `usar` igual a `coluna`: o nome não prova que é a mesma. */
 export type ColunaComOutroNome = {
     coluna: string;
     titulo: string;
     papel: "valor" | "soma" | "cancelamento" | "chave" | "estorno";
     regras: EtapaConciliacao[];
+    semTitulo?: boolean;
     /** É dinheiro na base da regra: a escolhida também será. */
     dinheiro: boolean;
     /** `lembrada`: já confirmada. `reconhecida`: falta confirmar. `escolher`: `usar` vem nulo. */

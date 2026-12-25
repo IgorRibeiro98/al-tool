@@ -167,6 +167,44 @@ def test_o_titulo_confirmado_numa_planilha_parecida_disputa_com_o_nome(tmp_path)
     assert r.perguntas(mar) == [("col_2", "lembrada", "total")]
 
 
+# ----------------------------------------------- o que se diz dela
+def test_o_nome_removido_com_a_conciliacao_na_fila_diz_que_falta_conferir(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    r = Regra(tmp_path, 1, "abs_{}")
+    fev = _mes(r.m, "02/2030", 1, OUTROS)
+    r.confirmar(fev, "col_2")
+    r.m.concil.create_job(r.m.corpo(r.m.a1, fev, **r.regras))
+    [nome] = r.m.configs.get_conciliacao(  # type: ignore[index]
+        r.regras["configConciliacaoId"])["outrosNomes"]
+    esquecer(r.m.store, nome["id"])
+    with pytest.raises(AssertionError) as e:
+        r.m._rodar("jobs_conciliacao", r.m.concil.process)
+    # A `col_2` existe na base: dizer que falta mandaria procurar o que está lá.
+    assert ('Falta conferir, em Nova conciliação, qual coluna da base "Livro de Entradas, 02/2030" '
+            'é a "Sem título, coluna C" da regra (valor).') in str(e.value)
+    assert "não existe" not in str(e.value)
+
+
+def test_a_conferencia_diz_que_nao_tem_titulo_e_a_letra(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    r = Regra(tmp_path, 2)
+    outra = r.m.base("FISCAL", [["Loja", "Cidade"], ["x", 10.5]], nome="Livro", periodo="04/2030")
+    fev = _mes(r.m, "02/2030", 1)
+
+    def linha(b: int) -> dict[str, Any]:
+        return next(c for x in r.m.conferir(r.m.a1, b, **r.regras)["bases"]
+                    for c in x["colunas"] if c["coluna"] == "col_3")
+
+    assert linha(outra)["situacao"] == "escolher" and linha(outra)["semTitulo"]
+    pelo_lugar = {"titulo": "Sem título, coluna D", "tituloUsar": "Sem título, coluna C",
+                  "semTitulo": True}
+    assert pelo_lugar.items() <= {**linha(fev)}.items()
+    r.confirmar(fev, "col_2")
+    assert linha(fev)["situacao"] == "lembrada" and pelo_lugar.items() <= linha(fev).items()
+    job = r.m.rodar(r.m.corpo(r.m.a1, fev, **r.regras))
+    assert r.m.concil.get_with_metrics(job)["job"]["nomes"] == [  # type: ignore[index]
+        {"lado": "b", "coluna": "col_3", "titulo": "Sem título, coluna D", "usada": "col_2",
+         "tituloUsada": "Sem título, coluna C"}]
+
+
 # ----------------------------------------------- a base da regra foi excluída
 @pytest.mark.parametrize("valor_b", VALORES)
 def test_sem_a_base_da_regra_e_sem_nada_lembrado_vale_o_nome(tmp_path, valor_b: str) -> None:  # type: ignore[no-untyped-def]
@@ -237,13 +275,16 @@ def test_cada_base_responde_por_si(tmp_path) -> None:  # type: ignore[no-untyped
     r.m.rodar(r.m.corpo(r.m.a1, [r.base, fev], **r.regras))
 
 
-@pytest.mark.parametrize("inicio,titulos,mapeados", [
-    (1, TITULOS, [["valor", "col_2"], ["historico", "abs_col_2"]]),  # a própria base da regra
-    (2, TITULOS, [["valor", "col_3"]]),  # a cópia daqui não se cria para o mapeamento
-    (1, OUTROS, []),  # nada diz que é a mesma, e aqui não se pergunta
+@pytest.mark.parametrize("inicio,titulos,mapeados,motivo", [
+    # A própria base da regra.
+    (1, TITULOS, [["valor", "col_2"], ["historico", "abs_col_2"]], None),
+    # A cópia daqui não se cria para o mapeamento.
+    (2, TITULOS, [["valor", "col_3"]], "porque falta a coluna em uma delas"),
+    # Nada diz que é a `col_2` daqui, e não se pergunta; a cópia, a base não tem.
+    (1, OUTROS, [], "porque falta a coluna em uma delas ou, sem título, não dá para saber qual é"),
 ])
 def test_o_mapeamento_nao_usa_outra_coluna_calado(  # type: ignore[no-untyped-def]
-    tmp_path, inicio: int, titulos: list[str], mapeados: list[list[str]],
+    tmp_path, inicio: int, titulos: list[str], mapeados: list[list[str]], motivo: str | None,
 ) -> None:
     m = Meses(tmp_path)
     base = _mes(m, "01/2030", 1)
@@ -259,7 +300,9 @@ def test_o_mapeamento_nao_usa_outra_coluna_calado(  # type: ignore[no-untyped-de
     foto = json.loads(m.store.query_one(  # type: ignore[index]
         "SELECT fotografia FROM jobs_conciliacao WHERE id=?", (job,))["fotografia"])
     assert foto["mapeamentos"] == mapeados
-    assert ("MAPEAMENTO_PARCIAL" in {a["codigo"] for a in m.avisos(job)}) == (len(mapeados) < 2)
+    avisos = [a["mensagem"] for a in m.avisos(job) if a["codigo"] == "MAPEAMENTO_PARCIAL"]
+    assert len(avisos) == (motivo is not None)
+    assert all(f"{motivo}." in a for a in avisos)
 
 
 # ----------------------------------------------- com título, nada muda

@@ -652,7 +652,8 @@ def test_confirmar_a_sem_titulo_em_duas_bases_compara_o_lugar(tmp_path) -> None:
             {"baseId": b, "coluna": "vl_icms_st", "usar": "col_3"},
             {"baseId": c, "coluna": "vl_icms_st", "usar": na_c}]))
 
-    with pytest.raises(ValueError, match='mesmos títulos: "col_4" e "col_3"'):
+    with pytest.raises(ValueError, match=(
+            'mesmos títulos: "Sem título, coluna E" e "Sem título, coluna D"')):
         confirmar("col_3")
     usadas = {x["baseId"]: next(y["usar"] for y in x["colunas"] if y["coluna"] == "vl_icms_st")
               for x in confirmar("col_4")["bases"]}

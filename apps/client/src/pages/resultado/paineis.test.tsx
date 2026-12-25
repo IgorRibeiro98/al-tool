@@ -790,6 +790,14 @@ it("a coluna da planilha que se chama Abs Valor não é cópia: a cópia dela é
     ]);
 });
 
+it("a sem título é dita pela letra, e a cópia ABS dela não repete a linha", async () => {
+    const semTitulo: Troca = { lado: "b", coluna: "col_3", titulo: "Sem título, coluna D", usada: "col_2", tituloUsada: "Sem título, coluna C" };
+    expect(await nomesNosDetalhes({ nomes: [{ ...semTitulo, coluna: "abs_col_3", usada: "abs_col_2" }, semTitulo] })).toEqual([
+        "Colunas com outro nome",
+        "Sem título, coluna C no lugar de Sem título, coluna D, em Livro de Entradas, 02/2030",
+    ]);
+});
+
 it("com mais de uma base no lado, a troca diz todas", async () => {
     const b = [
         { id: 3, nome: "Livro de Entradas", periodo: "02/2030" },

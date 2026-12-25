@@ -22,6 +22,7 @@ from ..metadata.store import MetadataStore
 from . import colunas_valor, fotografia, versoes
 from .nomes_de_coluna import Dono, colunas_da_planilha, lembrados, lembrar
 from .sugestoes_de_nomes import ASugerir, leituras
+from .titulos import sem_titulo as pela_letra
 from .titulos import titulo_unico
 
 # Por lado: o campo da base na regra de conciliação.
@@ -76,6 +77,8 @@ class Traducao:
     prometidas: dict[_NoLado, set[str]] = field(default_factory=dict)
     # {"base_a": as do mapeamento que não valem, mesmo que as bases tenham uma com esse nome}.
     fora_do_mapeamento: dict[str, set[str]] = field(default_factory=dict)
+    # {"base_a": {coluna da regra: como se diz a fonte dela}}, das sem título.
+    sem_titulo: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -192,13 +195,16 @@ class Conferencia:
         else:
             nomes = lembrados(self._store, [x.dono], lado[-1]).get(fonte, [])
             dinheiro = any(n.dinheiro for n in nomes)
+        titulo = titulos.get(fonte) or titulo_unico(self._store, fonte)
+        sem_titulo = self._sem_titulo(x.base_id, fonte, listadas)
+        if sem_titulo and (sem_titulo.titulos or titulo == fonte):
+            titulo = pela_letra(fonte)
         return Uso(
-            coluna=x.coluna, fonte=fonte, efeito=efeito,
-            titulo=titulos.get(fonte) or titulo_unico(self._store, fonte),
+            coluna=x.coluna, fonte=fonte, efeito=efeito, titulo=titulo,
             papel=x.papel, lugar=x.lugar, regra=x.regra, dono=x.dono, dinheiro=bool(dinheiro),
             provada=efeito is not None and x.coluna in listadas,
             da_planilha=fonte in listadas and _veio_da_planilha(fonte, listadas[fonte]),
-            sem_titulo=self._sem_titulo(x.base_id, fonte, listadas))
+            sem_titulo=sem_titulo)
 
     def _sem_titulo(
         self, base_id: int | None, fonte: str, listadas: Mapping[str, Mapping[str, Any]]
@@ -400,6 +406,7 @@ class Conferencia:
         if not bases:
             return []
         usos = self.usos(job, lado)
+        t.sem_titulo[lado] = {u.coluna: u.titulo for u in usos if u.sem_titulo}
         achados = [_sem_disputa(usos, self._procurar(usos, lado, b)) for b in bases]
         mensagem = _impedimento(usos, bases, achados)
         impedimentos = [mensagem] if mensagem else []
@@ -541,7 +548,8 @@ class Conferencia:
                 nomes[coluna] = achado.usar
                 _trocar(trocas, u, lado, achado.usar, bases[0], fonte)
                 sem_titulo.discard(coluna)
-        return {c for c in sem_titulo if c not in achadas or achadas[c].situacao != IGUAL}
+        return {c for c in sem_titulo if any(c in nesta for nesta in nas_bases)
+                and (c not in achadas or achadas[c].situacao != IGUAL)}
 
     def _para_o_mapeamento(
         self, u: Uso, usos: list[Uso], lado: str, base: dict[str, Any], tem: bool
@@ -698,7 +706,9 @@ def _mudaram(usos: list[Uso], achados: _Achados, base: dict[str, Any]) -> list[d
             "regras": list(dict.fromkeys(u.regra for u in da_fonte)),
             "dinheiro": any(u.dinheiro for u in da_fonte),
             "situacao": achado.situacao, "usar": achado.usar,
-            "tituloUsar": achado.usar and _titulo_na_base(base, achado.usar), "sugestoes": []})
+            "tituloUsar": achado.usar and _titulo_na_base(base, achado.usar), "sugestoes": [],
+            # Só nas que são: a pergunta da tela é outra.
+            **({"semTitulo": True} if any(u.sem_titulo for u in da_fonte) else {})})
     return linhas
 
 
@@ -777,9 +787,9 @@ def _numa_linha(titulo: str) -> str:
 
 
 def _titulo_na_base(base: dict[str, Any], coluna: str) -> str:
-    """O título da coluna na base, ou o nome interno se ela não tem um."""
-    return next((t for c in base["colunas"] if c["nome"] == coluna
-                 and (t := _numa_linha(c["titulo"]))), coluna)
+    """O título da coluna na base ou, se ela não tem um, a letra."""
+    return next((_numa_linha(c["titulo"]) or pela_letra(coluna)
+                 for c in base["colunas"] if c["nome"] == coluna), coluna)
 
 
 def _distintos(titulos: Mapping[str, str]) -> list[str]:

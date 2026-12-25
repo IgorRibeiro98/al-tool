@@ -1064,30 +1064,73 @@ describe("colunas com outro nome", () => {
         expect(vi.mocked(confirmarNomes).mock.lastCall![0].confirmadas).toEqual([{ baseId: 5, coluna: "periodo", usar: "observa_o" }]);
     });
 
-    it("a sem título na regra, com uma de mesmo nome na base, pede para conferir se é a mesma", async () => {
-        const col2: ColunaComOutroNome = { ...PERIODO, coluna: "col_2", titulo: "col_2", papel: "valor", dinheiro: true, usar: "col_2", tituloUsar: "col_2" };
-        vi.mocked(conferirNomes).mockResolvedValue(resposta({ ...NOMES, bases: [nomesDe(LIVRO_11, [col2])] }));
-        const colunas = [
-            { col_index: 0, letra: "C", excel_name: "", sqlite_name: "col_2" },
-            { col_index: 1, letra: "D", excel_name: "", sqlite_name: "col_3" },
-        ];
-        vi.mocked(getBaseColumns).mockResolvedValue(resposta({ data: colunas }));
-        const { usuario } = await abrir("?a=2&b=5");
-        const painel = await painelDosNomes("1 coluna para conferir nesta base");
-        expect(campoDe(painel, "col_2")).toHaveTextContent("col_2");
-        await waitFor(() =>
-            expect(campoDe(painel, "col_2")).toHaveAccessibleDescription(
-                "dinheiro Na regra, esta coluna não tem título. Confira se nesta base ela é a coluna C da planilha.",
-            ),
-        );
-        await usuario.click(botao());
-        expect(createConciliacao).not.toHaveBeenCalled();
+    describe("sem título na regra", () => {
+        const COL_3: ColunaComOutroNome = {
+            ...PERIODO,
+            coluna: "col_3",
+            titulo: "Sem título, coluna D",
+            papel: "valor",
+            dinheiro: true,
+            semTitulo: true,
+            usar: "col_3",
+            tituloUsar: "Sem título, coluna D",
+        };
+        const CONFERIR = "1 coluna para conferir nesta base";
+        const abrirCom = async (coluna: ColunaComOutroNome) => {
+            vi.mocked(conferirNomes).mockResolvedValue(resposta({ ...NOMES, bases: [nomesDe(LIVRO_11, [coluna])] }));
+            const colunas = [
+                { col_index: 0, letra: "C", excel_name: "", sqlite_name: "col_2" },
+                { col_index: 1, letra: "D", excel_name: "", sqlite_name: "col_3" },
+                { col_index: 2, letra: "E", excel_name: "Total", sqlite_name: "total" },
+            ];
+            vi.mocked(getBaseColumns).mockResolvedValue(resposta({ data: colunas }));
+            return abrir("?a=2&b=5");
+        };
+        const dizAColuna = (painel: HTMLElement, letra: string) =>
+            waitFor(() =>
+                expect(campoDe(painel, COL_3.titulo)).toHaveAccessibleDescription(
+                    `dinheiro Na regra, esta coluna não tem título. Confira se nesta base ela é a coluna ${letra} da planilha.`,
+                ),
+            );
 
-        await usuario.click(usarELembrar(painel));
-        expect(vi.mocked(confirmarNomes).mock.lastCall![0].confirmadas).toEqual([{ baseId: 5, coluna: "col_2", usar: "col_2" }]);
-        await waitFor(() => expect(painel).not.toBeInTheDocument());
-        await usuario.click(botao());
-        await waitFor(() => expect(createConciliacao).toHaveBeenCalledTimes(1));
+        it.each([
+            ["a de mesmo nome", "col_3", "D"],
+            ["a do mesmo lugar", "col_2", "C"],
+        ])("%s vem preenchida, com a letra, e espera a confirmação", async (_, usar, letra) => {
+            const { usuario } = await abrirCom({ ...COL_3, usar, tituloUsar: `Sem título, coluna ${letra}` });
+            const painel = await painelDosNomes(CONFERIR);
+            expect(campoDe(painel, COL_3.titulo)).toHaveTextContent(`Sem título, coluna ${letra}`);
+            await dizAColuna(painel, letra);
+            await usuario.click(botao());
+            expect(createConciliacao).not.toHaveBeenCalled();
+
+            await usuario.click(usarELembrar(painel));
+            expect(vi.mocked(confirmarNomes).mock.lastCall![0].confirmadas).toEqual([{ baseId: 5, coluna: "col_3", usar }]);
+            await waitFor(() => expect(painel).not.toBeInTheDocument());
+            await usuario.click(botao());
+            await waitFor(() => expect(createConciliacao).toHaveBeenCalledTimes(1));
+        });
+
+        it("a escolher: cada opção diz a letra, também a que tem título", async () => {
+            const sugestoes = [
+                { coluna: "col_3", titulo: "Sem título, coluna D", exemplos: ["9.999,00"] },
+                { coluna: "total", titulo: "Total", exemplos: ["120,50"] },
+            ];
+            const { usuario } = await abrirCom({ ...COL_3, situacao: "escolher", usar: null, tituloUsar: null, sugestoes });
+            const painel = await painelDosNomes(CONFERIR);
+            expect(campoDe(painel, COL_3.titulo)).toHaveAccessibleDescription(
+                "dinheiro Na regra, esta coluna não tem título. Escolha a certa pela letra dela na planilha.",
+            );
+            await usuario.click(campoDe(painel, COL_3.titulo));
+            await screen.findByRole("option", { name: "Sem título, coluna C" });
+            expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+                "Sem título, coluna D9.999,00",
+                "Total, coluna E120,50",
+                "Sem título, coluna C",
+            ]);
+            await usuario.click(screen.getByRole("option", { name: "Total, coluna E" }));
+            await dizAColuna(painel, "E");
+        });
     });
 
     it("a lista abre com as sugestões e os exemplos, e depois as outras colunas da planilha", async () => {

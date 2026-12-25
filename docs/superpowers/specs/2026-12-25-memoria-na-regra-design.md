@@ -105,9 +105,10 @@ do mês não prova nada. Nesta ordem:
 | A base da regra foi excluída, e nada foi confirmado | **igual** se o nome existe: não há com que comparar |
 
 As derivadas seguem a origem. No mapeamento, onde não se pergunta, a que só o nome reconhece fica de fora, com o
-aviso `MAPEAMENTO_PARCIAL`. O painel mostra a de mesmo nome com a frase "Na regra, esta coluna não tem título.
-Confira se nesta base ela é a coluna C da planilha."; se há uma assim, o título dele é "1 coluna para conferir nesta
-base". Depois de confirmada, ela não aparece em "já conferidas": desfaz-se em Regras, com **Remover**.
+aviso `MAPEAMENTO_PARCIAL`. Na tela, a coluna sem título é dita pela letra: "Sem título, coluna C". Se há uma por
+conferir, o título do painel é "1 coluna para conferir nesta base", e a linha dela diz "Na regra, esta coluna não tem
+título. Confira se nesta base ela é a coluna C da planilha." ou, sem nenhuma preenchida, "Escolha a certa pela letra
+dela na planilha.". Depois de confirmada, ela não aparece em "já conferidas": desfaz-se em Regras, com **Remover**.
 
 **Lembrada**, em detalhe:
 

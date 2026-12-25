@@ -189,7 +189,7 @@ class Fotografo:
         fora_do_mapeamento: Mapping[str, Collection[str]] = {}, sem_fotografia: bool = False,
     ) -> dict[str, Any]:
         """`nomes`, {lado: {coluna da regra: o nome dela nas bases}}; as outras ficam como estão.
-        `fora_do_mapeamento`, {lado: colunas da regra}: os pares com uma delas são ignorados.
+        `fora_do_mapeamento`, {lado: colunas da regra}: os pares com uma delas não valem.
 
         `sem_fotografia`: o resultado já existe e as chaves dele saem da própria tabela; as da
         regra de hoje só ligam as colunas do Comparativo, e podem nem existir mais."""
@@ -209,6 +209,7 @@ class Fotografo:
             # Sem conciliar, o valor é o do estorno; a Base B não tem um.
             "valor_a": na_a(e["coluna_soma"]) if e else None, "valor_b": None,
             "inverter": False, "limite": 0.0, "mapeamentos": [], "mapeamentos_ignorados": [],
+            "mapeamentos_sem_titulo": [],
             "estorno": e and {
                 "col_a": na_a(e["coluna_a"]), "col_b": na_a(e["coluna_b"]),
                 "col_soma": na_a(e["coluna_soma"])},
@@ -230,10 +231,10 @@ class Fotografo:
         pares = self.mapeamento(job["config_mapeamento_id"])[0]
         fora = [(x, y) for x, y in pares if x in fora_do_mapeamento.get("base_a", ())
                 or y in fora_do_mapeamento.get("base_b", ())]
-        foto["mapeamentos"], ignorados = verificacao.separar_mapeamento(
+        foto["mapeamentos_sem_titulo"] = [(na_a(x), na_b(y)) for x, y in fora]
+        foto["mapeamentos"], foto["mapeamentos_ignorados"] = verificacao.separar_mapeamento(
             [(na_a(x), na_b(y)) for x, y in pares if (x, y) not in fora],
             {x["nome"] for x in base_a["colunas"]}, {x["nome"] for x in base_b["colunas"]})
-        foto["mapeamentos_ignorados"] = [*((na_a(x), na_b(y)) for x, y in fora), *ignorados]
         return {
             **foto,
             "valor_a": na_a(config["coluna_conciliacao_contabil"]),

@@ -7,7 +7,8 @@ import type { Campos, NomeDoCampo, Onde, Problema } from "./useFormulario";
 
 type Opcao = { valor: string; texto: string };
 
-const tituloDa = (c: BaseColumn) => c.excel_name?.trim() || c.sqlite_name;
+/** A sem título é dita pela letra, como no backend (`titulos.sem_titulo`): o nome interno não está na planilha. */
+const tituloDa = (c: BaseColumn) => c.excel_name?.trim() || (c.letra ? `Sem título, coluna ${c.letra}` : c.sqlite_name);
 
 /** As de mesmo título dizem em que coluna da planilha cada uma está. */
 export function opcoesDeColuna(colunas: BaseColumn[]): Opcao[] {

@@ -85,10 +85,11 @@ type Troca = NonNullable<JobConciliacao["nomes"]>[number];
 /**
  * A coluna da planilha de onde `coluna` sai: da `ABS` ou `Inverter` que o app criou, a original. O `titulo` é sempre o
  * da planilha, e o nome interno vem dele (`_sanitize_unique`): é o que separa a cópia de uma que já se chamava "Abs Valor".
+ * O da sem título é a letra, e o nome, `col_` com o número dela.
  */
 function origemDa({ coluna, titulo }: Troca): string {
     const simples = (nome: string) => nome.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
-    const daPlanilha = (nome: string) => [nome, nome.replace(/_\d+$/, "")].some((n) => simples(n) === simples(titulo));
+    const daPlanilha = (nome: string) => [nome, nome.replace(/_\d+$/, "")].some((n) => simples(n) === simples(titulo)) || /^col_\d+(_\d+)?$/.test(nome);
     return (
         ["", "abs_", "inverter_a_", "inverter_"]
             .filter((prefixo) => coluna.startsWith(prefixo))

@@ -90,7 +90,8 @@ def _sugestoes(con: duckdb.DuckDBPyConnection, s: ASugerir) -> list[list[dict[st
     if todas:
         dinheiro, cancelam = _ler_amostra(con, tabela, nomes, s.cancelamento)
     passam = {"valor": dinheiro, "soma": dinheiro, "cancelamento": cancelam}
-    ordens = [ordenar(linha["titulo"], s.planilha, primeiro=candidatas,
+    # Sem título na regra, não há texto a comparar: depois do papel, a ordem é a da planilha.
+    ordens = [ordenar("" if "semTitulo" in linha else linha["titulo"], s.planilha, primeiro=candidatas,
                       passam=passam.get(linha["papel"]))[:MAX_SUGESTOES]
               for linha, candidatas in s.linhas]
 

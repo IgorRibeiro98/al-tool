@@ -30,8 +30,8 @@ it("o título diz quantas colunas mudaram e, com mais de uma base, em quais", ()
     ]);
 });
 
-it("a sem título com o nome da regra não mudou de nome: falta conferir", () => {
-    const col2 = coluna("col_2", { usar: "col_2", tituloUsar: "col_2" });
+it("a sem título na regra não mudou de nome: falta conferir", () => {
+    const col2 = coluna("col_2", { usar: "col_2", semTitulo: true });
     expect(titulos(base(1, "Livro A", [col2]))).toEqual(["1 coluna para conferir nesta base"]);
     expect(titulos(base(1, "Livro A, 02/2030", [col2, coluna("b")]), base(2, "Livro B, 02/2030", [col2, coluna("b")]))).toEqual([
         "2 colunas para conferir em Livro A, 02/2030 e Livro B, 02/2030",
