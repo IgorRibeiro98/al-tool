@@ -246,7 +246,9 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
                         setRecusados((n) => n + 1);
                         return;
                     }
-                    setRecusa({ incerto: !naoCriou(erro), motivo: motivoDe(erro) });
+                    // Das faltas, o `error` não diz a coluna nem a base.
+                    const motivo = [...new Set(novas.map((f) => f.mensagem))].join(" ") || motivoDe(erro);
+                    setRecusa({ incerto: !naoCriou(erro), motivo });
                 },
             },
         );

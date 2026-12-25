@@ -732,8 +732,9 @@ const falta = (daBase: Base, coluna: string, regras: EtapaConciliacao[]) => {
         mensagem: `A coluna "${coluna}" (para alguma coisa) não existe na base "${rotulo}".`,
     };
 };
-const recusar = (...faltas: Array<ReturnType<typeof falta>>) =>
-    vi.mocked(createConciliacao).mockRejectedValueOnce(recusa(400, { error: faltas.map((f) => f.mensagem).join("\n"), faltas }));
+/** Como o app responde: a coluna e a base só estão em `faltas`. */
+const recusaPor = (...faltas: Array<ReturnType<typeof falta>>) => recusa(400, { error: "A configuração não serve para estas bases.", faltas });
+const recusar = (...faltas: Array<ReturnType<typeof falta>>) => vi.mocked(createConciliacao).mockRejectedValueOnce(recusaPor(...faltas));
 
 it("coluna que falta aparece junto da base, do lado certo, com o caminho para a regra", async () => {
     recusar(falta(LIVRO_11, "Nota Fiscal", ["conciliacao"]));
@@ -2126,7 +2127,7 @@ describe("a regra que vem escolhida", () => {
         await usuario.click(botao());
         expect(pedido()).toMatchObject({ configConciliacaoId: 10 });
         await act(async () => servem.responder(resposta({ ...NENHUMA_SERVE, conciliacao: [11] })));
-        await act(async () => criacao.falhar(recusa(400, { error: "x", faltas: [falta(LIVRO_11, "Nota Fiscal", ["conciliacao"])] })));
+        await act(async () => criacao.falhar(recusaPor(falta(LIVRO_11, "Nota Fiscal", ["conciliacao"]))));
         expect(within(fiscal()).getByRole("link", { name: "Corrigir as regras" })).toHaveAttribute("href", "/regras/conciliacao/10");
         expect(regraAtual()).toBe("Razão x Livro");
     });
@@ -2200,15 +2201,17 @@ describe("a regra que vem escolhida", () => {
     });
 
     describe("a recusa que chega depois de as bases mudarem", () => {
-        const NO_RODAPE = /A conciliação não começou\. A coluna "Nota Fiscal"/;
+        const daBase = (coluna: string) => `A coluna "${coluna}" (para alguma coisa) não existe na base "Livro de Entradas, 10/2025".`;
+        const NO_RODAPE = `A conciliação não começou. ${daBase("Nota Fiscal")}`;
         const enviar = async (busca: string) => {
             const criacao = adiada();
             vi.mocked(createConciliacao).mockReturnValueOnce(criacao.promessa);
             const { usuario } = await abrir(busca);
             await waitFor(() => expect(nomesPedidosPara()).toHaveLength(1));
             await usuario.click(botao());
-            const { mensagem, ...dela } = falta(LIVRO_10, "Nota Fiscal", ["conciliacao"]);
-            return { usuario, recusarAgora: () => act(async () => criacao.falhar(recusa(400, { error: mensagem, faltas: [{ mensagem, ...dela }] }))) };
+            const recusarAgora = (...colunas: string[]) =>
+                act(async () => criacao.falhar(recusaPor(...(colunas.length ? colunas : ["Nota Fiscal"]).map((c) => falta(LIVRO_10, c, ["conciliacao"])))));
+            return { usuario, recusarAgora };
         };
 
         it("com outras bases e outra regra, vai para o rodapé", async () => {
@@ -2217,7 +2220,16 @@ describe("a regra que vem escolhida", () => {
             await usuario.click(opcao(fiscal(), /^11\/2025/));
             await within(regras()).findByText(SERVE);
             await recusarAgora();
-            expect(await screen.findByRole("alert")).toHaveTextContent(NO_RODAPE);
+            expect((await screen.findByRole("alert")).textContent).toBe(NO_RODAPE);
+        });
+
+        it("com várias colunas, o rodapé diz todas, uma vez cada", async () => {
+            const { usuario, recusarAgora } = await enviar("?a=2&b=4");
+            await usuario.click(opcao(fiscal(), /^10\/2025/));
+            await usuario.click(opcao(fiscal(), /^11\/2025/));
+            await within(regras()).findByText(SERVE);
+            await recusarAgora("Nota Fiscal", "Valor", "Nota Fiscal", "Situação");
+            expect((await screen.findByRole("alert")).textContent).toBe(`${NO_RODAPE} ${daBase("Valor")} ${daBase("Situação")}`);
         });
 
         it("com a base desmarcada e marcada de novo, também", async () => {
