@@ -55,30 +55,30 @@ def test_layouts_parecidos() -> None:
         (
             "comp",
             "Competencia",
-            [Nome("Período", "per_odo", AQUI)],
+            [Nome("Período", 1, AQUI)],
             Achado(LEMBRADA, "per_odo"),
         ),
         (
             "comp",
             "Competencia",
-            [Nome("Período", "per_odo", LONGE)],
+            [Nome("Período", 2, LONGE)],
             Achado(RECONHECIDA, "per_odo"),
         ),
-        ("comp", "Competencia", [Nome("Periodo", "periodo", AQUI)], Achado(ESCOLHER, None)),
-        # Título repetido: só em layout idêntico, pelo nome interno.
-        ("vl", "Total", [Nome("Valor", "valor_2", AQUI)], Achado(LEMBRADA, "valor_2")),
-        ("vl", "Total", [Nome("Valor", "valor_2", (*AQUI, "Mais uma"))], Achado(ESCOLHER, None)),
+        ("comp", "Competencia", [Nome("Periodo", 1, AQUI)], Achado(ESCOLHER, None)),
+        # Título repetido: só em layout idêntico, pelo lugar.
+        ("vl", "Total", [Nome("Valor", 3, AQUI)], Achado(LEMBRADA, "valor_2")),
+        ("vl", "Total", [Nome("Valor", 3, (*AQUI, "Mais uma"))], Achado(ESCOLHER, None)),
         # Dois layouts parecidos: vale o mais parecido; no empate, escolher.
         (
             "c",
             "Comp",
-            [Nome("Período", "x", AQUI), Nome("Série", "y", (*AQUI, "Nova"))],
+            [Nome("Período", 1, AQUI), Nome("Série", 4, (*AQUI, "Nova"))],
             Achado(LEMBRADA, "per_odo"),
         ),
         (
             "c",
             "Comp",
-            [Nome("Período", "x", (*AQUI, "P")), Nome("Série", "y", (*AQUI, "S"))],
+            [Nome("Período", 1, (*AQUI, "P")), Nome("Série", 4, (*AQUI, "S"))],
             Achado(ESCOLHER, None, ("per_odo", "s_rie")),
         ),
     ],
@@ -87,15 +87,23 @@ def test_achar(coluna: str, titulo: str, nomes: list[Nome], achado: Achado) -> N
     assert achar(coluna, titulo, BASE, nomes) == achado
 
 
+def test_sem_titulo_vale_o_lugar_e_nao_o_nome_interno() -> None:
+    """A tabela que começa na coluna B dá outros nomes às colunas sem título."""
+    da_coluna_b = [Coluna("nota", "Nota"), Coluna("col_2", ""), Coluna("col_3", "")]
+    layout = ("Nota", "", "")
+    assert achar("aux", "Aux", da_coluna_b, [Nome("", 2, layout)]) == Achado(LEMBRADA, "col_3")
+    assert achar("aux", "Aux", da_coluna_b[:2], [Nome("", 1, layout)]) == Achado(ESCOLHER, None)
+
+
 def test_entre_dois_layouts_parecidos_vale_o_mais_parecido() -> None:
     quatro, seis = AQUI[:4], (*AQUI, "Nova")  # 80% e 83% em comum com o desta base
-    nomes = [Nome("Período", "x", quatro), Nome("Série", "y", seis)]
+    nomes = [Nome("Período", 1, quatro), Nome("Série", 4, seis)]
     for na_ordem in (nomes, nomes[::-1]):
         assert achar("c", "Comp", BASE, na_ordem) == Achado(LEMBRADA, "s_rie")
 
 
 def test_o_titulo_e_um_nome_de_outro_layout_apontam_colunas_diferentes() -> None:
-    nomes = [Nome("Período", "per_odo", LONGE)]
+    nomes = [Nome("Período", 2, LONGE)]
     assert achar("serie", "Serie", BASE, nomes) == Achado(ESCOLHER, None, ("per_odo", "s_rie"))
 
 

@@ -570,3 +570,98 @@ def test_a_fonte_na_chave_compara_como_no_mes_da_regra(tmp_path) -> None:  # typ
         foto = _foto(m, m.rodar(m.corpo(m.a1, b, **so_ela)))
         assert foto["chaves"][0]["valores"] == [False]
         assert _colunas(m, b)[foto["valor_b"]]["is_monetary"]
+
+
+# ----------------------------------------------- coluna sem título: vale o lugar dela na planilha
+DUAS_SEM_TITULO = ["Número NF", "Período", "", "", "Indicador", "Obs."]
+UMA_SEM_TITULO = ["Número NF", "Período", "Loja", "", "Indicador", "Obs."]
+CERTAS_SEM_O_VALOR = {c: usar for c, usar in Meses.CERTAS_B.items() if c != "vl_icms_st"}
+
+
+def _sem_titulo(m: Meses, cabecalho: list[str], periodo: str, *, da_coluna_b: bool = False) -> int:
+    """O valor é a quarta coluna, e a terceira, também sem título em `DUAS_SEM_TITULO`, tem 9999.
+
+    `da_coluna_b`: a tabela começa na coluna B da planilha, e `col_3` passa a ser a terceira.
+    """
+    linhas = [cabecalho, *([*x[:2], 9999, *x[2:]] for x in LINHAS_B)]
+    if not da_coluna_b:
+        return m.base("FISCAL", linhas, nome="Livro de Entradas", periodo=periodo)
+    return m.base("FISCAL", [["", *x] for x in linhas], nome="Livro de Entradas", periodo=periodo,
+                  header_coluna_inicial=2)
+
+
+def _com_o_valor_sem_titulo(tmp_path, cabecalho: list[str], valor_b: str = "vl_icms_st") -> Meses:  # type: ignore[no-untyped-def]
+    m = Meses(tmp_path, valor=("valor", valor_b))
+    fev = _sem_titulo(m, cabecalho, "02/2030")
+    m.confirmar(m.a1, fev, fev, {**CERTAS_SEM_O_VALOR, "vl_icms_st": "col_3"})
+    return m
+
+
+@pytest.mark.parametrize("valor_b", ["vl_icms_st", "abs_vl_icms_st"])
+@pytest.mark.parametrize("cabecalho", [DUAS_SEM_TITULO, UMA_SEM_TITULO])
+@pytest.mark.parametrize("da_coluna_b,nome", [(False, "col_3"), (True, "col_4")])
+def test_a_sem_titulo_lembrada_e_a_do_mesmo_lugar(  # type: ignore[no-untyped-def]
+    tmp_path, cabecalho: list[str], da_coluna_b: bool, nome: str, valor_b: str,
+) -> None:
+    m = _com_o_valor_sem_titulo(tmp_path, cabecalho, valor_b)
+    mar = _sem_titulo(m, cabecalho, "03/2030", da_coluna_b=da_coluna_b)
+    [base] = m.conferir(m.a1, mar)["bases"]
+    [valor] = [c for c in base["colunas"] if c["coluna"] == "vl_icms_st"]
+    assert (valor["situacao"], valor["usar"]) == ("lembrada", nome)
+    job = m.rodar(m.corpo(m.a1, mar))
+    foto = _foto(m, job)
+    assert foto["valor_b"] == valor_b.replace("vl_icms_st", nome)
+    assert _valores(m, foto["base_b"]["tabela"], foto["valor_b"]) == [100.5, 45.25, 70.1]
+    assert m.situacao(job)["B"][0] == ("01_Conciliado", "Conciliado")
+
+
+@pytest.mark.parametrize("cabecalho", [
+    ["Número NF", "", "Período", "", "Indicador", "Obs."],  # uma delas mudou de lugar
+    ["Número NF", "Período", "", "Loja", "Indicador", "Obs."],  # no lugar da certa há outra
+    ["Loja", *DUAS_SEM_TITULO],  # uma a mais empurra as duas
+])
+def test_a_sem_titulo_em_outra_planilha_e_perguntada(tmp_path, cabecalho: list[str]) -> None:  # type: ignore[no-untyped-def]
+    m = _com_o_valor_sem_titulo(tmp_path, DUAS_SEM_TITULO)
+    linhas = [["x"] * (len(cabecalho) - 4) + [100.5, "N", "ok", "y"]]
+    mar = m.mes("FISCAL", cabecalho, "03/2030", linhas)
+    assert m.situacoes(m.a1, mar)[mar]["vl_icms_st"] == "escolher"
+    with pytest.raises(ColunasAusentes) as e:
+        m.concil.create_job(m.corpo(m.a1, mar))
+    assert "VL_ICMS_ST" in {f["coluna"] for f in e.value.faltas}
+
+
+def test_a_de_titulo_repetido_lembrada_e_a_do_mesmo_lugar(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Com "Valor" duas vezes, os nomes não dependem de onde a tabela começa."""
+    cabecalho = ["Número NF", "Período", "Valor", "Valor", "Indicador", "Obs."]
+    m = Meses(tmp_path)
+    fev = _sem_titulo(m, cabecalho, "02/2030")
+    m.confirmar(m.a1, fev, fev, {**CERTAS_SEM_O_VALOR, "vl_icms_st": "valor_2"})
+    foto = _foto(m, m.rodar(m.corpo(
+        m.a1, _sem_titulo(m, cabecalho, "03/2030", da_coluna_b=True))))
+    assert _valores(m, foto["base_b"]["tabela"], foto["valor_b"]) == [100.5, 45.25, 70.1]
+
+
+def test_confirmar_a_sem_titulo_em_duas_bases_compara_o_lugar(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """As duas têm os mesmos títulos, e a resposta guardada é uma: `col_3` não é a mesma nelas."""
+    m = Meses(tmp_path)
+    b = _sem_titulo(m, DUAS_SEM_TITULO, "02/2030")
+    c = _sem_titulo(m, DUAS_SEM_TITULO, "03/2030", da_coluna_b=True)
+
+    def confirmar(na_c: str) -> dict[str, Any]:
+        return m.concil.confirmar_nomes(m.corpo(m.a1, [b, c], confirmadas=[
+            {"baseId": b, "coluna": "vl_icms_st", "usar": "col_3"},
+            {"baseId": c, "coluna": "vl_icms_st", "usar": na_c}]))
+
+    with pytest.raises(ValueError, match='mesmos títulos: "col_4" e "col_3"'):
+        confirmar("col_3")
+    usadas = {x["baseId"]: next(y["usar"] for y in x["colunas"] if y["coluna"] == "vl_icms_st")
+              for x in confirmar("col_4")["bases"]}
+    assert usadas == {b: "col_3", c: "col_4"}
+
+
+def test_o_mapeamento_usa_a_sem_titulo_do_mesmo_lugar(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    m = _com_o_valor_sem_titulo(tmp_path, DUAS_SEM_TITULO, "abs_vl_icms_st")
+    mar = _sem_titulo(m, DUAS_SEM_TITULO, "03/2030", da_coluna_b=True)
+    foto = _foto(m, m.rodar(m.corpo(
+        m.a1, mar, configMapeamentoId=_mapear(m, ("valor", "vl_icms_st")))))
+    assert foto["mapeamentos"] == [["valor", "col_4"]]

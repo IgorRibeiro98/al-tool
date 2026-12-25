@@ -31,7 +31,7 @@ class Nome:
     """Nome que alguém confirmou para uma coluna da regra."""
 
     titulo: str
-    nome: str
+    posicao: int  # o lugar dela em `titulos`, a partir de zero
     titulos: tuple[str, ...]  # o layout em que foi confirmado
     dinheiro: bool = False
 
@@ -92,9 +92,10 @@ def achar(coluna: str, titulo: str, colunas: Sequence[Coluna], nomes: Sequence[N
             continue
         identico = n.titulos == layout
         usar = a_unica(n.titulo)
-        # Título vazio ou repetido só vale em layout idêntico, pelo nome interno.
-        if usar is None and identico and n.nome in existentes:
-            usar = n.nome
+        # Título vazio ou repetido só vale em layout idêntico, pelo lugar. O nome interno não serve:
+        # o `col_2` da coluna sem título conta desde a coluna A, e a tabela pode começar em outra.
+        if usar is None and identico and colunas[n.posicao].titulo == n.titulo:
+            usar = colunas[n.posicao].nome
         if usar is not None:
             lembradas.append(((identico, em_comum(n.titulos, layout)), usar))
     if lembradas:

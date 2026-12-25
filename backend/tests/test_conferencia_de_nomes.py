@@ -87,7 +87,8 @@ def test_sem_a_base_da_regra_o_dinheiro_vem_do_nome_lembrado(m: Meses) -> None:
     assert not _usos(m, "base_b")["vl_icms_st"].dinheiro
     with m.store.tx() as tx:
         lembrar(tx, [("conciliacao", m.regra)], "b", "vl_icms_st", titulos=Meses.B2,
-                titulo="Valor do ICMS ST", nome="valor_do_icms_st", dinheiro=True, visto_em="x")
+                titulo="Valor do ICMS ST", posicao=2, nome="valor_do_icms_st", dinheiro=True,
+                visto_em="x")
     assert _usos(m, "base_b")["vl_icms_st"].dinheiro
 
 
@@ -210,7 +211,7 @@ def test_todos_os_donos_da_rodada_guardam(m: Meses) -> None:
     m.confirmar(m.a2, m.b2, m.a2, {"numeronf": "n_mero_nf"})
     for dono in (("chave", m.chave_a), ("estorno", m.estorno)):
         [nome] = lembrados(m.store, [dono], "a")["numeronf"]
-        assert (nome.titulo, nome.nome, nome.titulos) == ("Número NF", "n_mero_nf", tuple(Meses.A2))
+        assert (nome.titulo, nome.posicao, nome.titulos) == ("Número NF", 0, tuple(Meses.A2))
     vistos = m.store.query_all("SELECT DISTINCT visto_em FROM nomes_de_coluna")
     assert [r["visto_em"] for r in vistos] == ["Razão, 02/2030"]
 

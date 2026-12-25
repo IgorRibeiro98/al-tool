@@ -356,9 +356,10 @@ não vale em outra em que ninguém confirmou.
   não faz o app perguntar de novo, e um nome confirmado para um cliente não entra calado na planilha
   de outro.
 - **Lembrada:** o título confirmado tem de estar na base uma vez só, igual também nos acentos e
-  sinais. Título vazio ou repetido só vale em planilha com exatamente os mesmos títulos, pelo nome
-  interno. Se planilhas parecidas dão respostas diferentes, vale a mais parecida; no empate, o app
-  pergunta.
+  sinais. Título vazio ou repetido só vale em planilha com exatamente os mesmos títulos, pelo lugar
+  da coluna entre eles, e não pelo nome interno: `col_2` pode ser outra se a tabela começa em outra
+  coluna da planilha. Se planilhas parecidas dão respostas diferentes, vale a mais parecida; no
+  empate, o app pergunta.
 - **A mesma coluna em dois papéis** pode (valor e soma do estorno, por exemplo), mas não em dois
   lugares da mesma chave ou do mesmo estorno: aí o app pergunta, e recusa a confirmação que repetir.
   Também recusa respostas diferentes para planilhas com os mesmos títulos no mesmo lado.

@@ -20,8 +20,8 @@ Dono = tuple[str, int]  # ("chave", 3): 'chave', 'conciliacao', 'estorno' ou 'ca
 
 _TABELAS = {"chave": "keys_definitions", "conciliacao": "configs_conciliacao",
             "estorno": "configs_estorno", "cancelamento": "configs_cancelamento"}
-# Na mesma coluna, é o título que distingue um nome de outro; sem título, o nome interno.
-_ROTULO = "CASE WHEN titulo = '' THEN nome ELSE titulo END"
+# Na mesma coluna, é o título que distingue um nome de outro; sem título, o lugar na planilha.
+_ROTULO = "CASE WHEN titulo = '' THEN posicao ELSE titulo END"
 
 
 def colunas_da_planilha(store: MetadataStore, base_id: int) -> list[Coluna]:
@@ -32,23 +32,24 @@ def colunas_da_planilha(store: MetadataStore, base_id: int) -> list[Coluna]:
 
 def lembrar(
     tx: sqlite3.Connection, donos: Iterable[Dono], lado: str, coluna: str, *,
-    titulos: Sequence[str], titulo: str, nome: str, dinheiro: bool, visto_em: str,
+    titulos: Sequence[str], titulo: str, posicao: int, nome: str, dinheiro: bool, visto_em: str,
 ) -> None:
     """Guarda, para cada dono, o nome confirmado. No mesmo layout, troca o que estava.
 
-    `coluna` é o nome que está na regra; de uma derivada, o da origem. `titulos` é o layout.
+    `coluna` é o nome que está na regra; de uma derivada, o da origem. `titulos` é o layout, e
+    `posicao`, o lugar da confirmada nele.
     """
     layout = (lado, json.dumps(list(titulos), ensure_ascii=False))
     tx.execute("INSERT OR IGNORE INTO layouts (lado, titulos) VALUES (?,?)", layout)
     layout_id = tx.execute(
         "SELECT id FROM layouts WHERE lado=? AND titulos=?", layout).fetchone()[0]
     tx.executemany(
-        "INSERT INTO nomes_de_coluna (dono, dono_id, lado, coluna, layout_id, titulo, nome, "
-        "dinheiro, visto_em) VALUES (?,?,?,?,?,?,?,?,?) "
+        "INSERT INTO nomes_de_coluna (dono, dono_id, lado, coluna, layout_id, titulo, "
+        "posicao, nome, dinheiro, visto_em) VALUES (?,?,?,?,?,?,?,?,?,?) "
         "ON CONFLICT (dono, dono_id, lado, coluna, layout_id) DO UPDATE SET "
-        "titulo=excluded.titulo, nome=excluded.nome, dinheiro=excluded.dinheiro, "
-        "visto_em=excluded.visto_em, created_at=datetime('now')",
-        [(dono, dono_id, lado, coluna, layout_id, titulo, nome, int(dinheiro), visto_em)
+        "titulo=excluded.titulo, posicao=excluded.posicao, nome=excluded.nome, "
+        "dinheiro=excluded.dinheiro, visto_em=excluded.visto_em, created_at=datetime('now')",
+        [(dono, dono_id, lado, coluna, layout_id, titulo, posicao, nome, int(dinheiro), visto_em)
          for dono, dono_id in donos])
 
 
@@ -59,7 +60,7 @@ def lembrados(store: MetadataStore, donos: Iterable[Dono], lado: str) -> dict[st
         for r in store.query_all(
                 "SELECT n.*, l.titulos FROM nomes_de_coluna n JOIN layouts l ON l.id = n.layout_id "
                 "WHERE n.dono=? AND n.dono_id=? AND n.lado=? ORDER BY n.id", (dono, dono_id, lado)):
-            achado = Nome(r["titulo"], r["nome"], tuple(json.loads(r["titulos"])),
+            achado = Nome(r["titulo"], r["posicao"], tuple(json.loads(r["titulos"])),
                           bool(r["dinheiro"]))
             achados.setdefault(r["coluna"], {})[achado] = None
     return {coluna: list(nomes) for coluna, nomes in achados.items()}

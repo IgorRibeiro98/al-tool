@@ -97,7 +97,9 @@ fiscal, menos de 10%. O 80% separa os dois, mas por pouco na contábil; falta co
 
 - o título confirmado precisa existir na base uma vez só, igual inclusive nos acentos e sinais: "Valor R%" não
   entra no lugar de "Valor R$";
-- título vazio ou repetido só vale em layout idêntico, pelo nome interno; nos outros casos, *escolher*;
+- título vazio ou repetido só vale em layout idêntico, pelo lugar da coluna na lista de títulos; nos outros
+  casos, *escolher*. O nome interno não serve: o da coluna sem título (`col_2`) conta desde a coluna A, e num mês
+  em que a tabela começa em outra coluna ele é o de outra, também sem título;
 - se vários layouts parecidos dão respostas diferentes, vale o mais parecido. No empate, *escolher*, com elas no
   topo.
 
@@ -163,7 +165,8 @@ CREATE TABLE IF NOT EXISTS nomes_de_coluna (
     coluna TEXT NOT NULL,      -- o nome interno que está na regra; de derivada, o da origem
     layout_id INTEGER NOT NULL,
     titulo TEXT NOT NULL,      -- o título na planilha; vazio se ela não tem
-    nome TEXT NOT NULL,        -- o nome interno na base confirmada
+    posicao INTEGER NOT NULL,  -- o lugar dela em `layouts.titulos`, a partir de zero
+    nome TEXT NOT NULL,        -- o nome interno na base confirmada, só para ler
     dinheiro INTEGER NOT NULL DEFAULT 0,
     visto_em TEXT,             -- para ler: "Livro de Entradas, 02/2030"
     created_at TEXT DEFAULT (datetime('now')),

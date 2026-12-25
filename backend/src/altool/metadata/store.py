@@ -297,7 +297,8 @@ _SCHEMA: tuple[str, ...] = (
         coluna TEXT NOT NULL,      -- o nome interno que está na regra; de derivada, o da origem
         layout_id INTEGER NOT NULL,
         titulo TEXT NOT NULL,      -- o título na planilha; vazio se ela não tem
-        nome TEXT NOT NULL,        -- o nome interno na base confirmada
+        posicao INTEGER NOT NULL,  -- o lugar dela em `layouts.titulos`, a partir de zero
+        nome TEXT NOT NULL,        -- o nome interno na base confirmada, só para ler
         dinheiro INTEGER NOT NULL DEFAULT 0,
         visto_em TEXT,             -- para ler: "Livro de Entradas, 02/2030"
         created_at TEXT DEFAULT (datetime('now')),

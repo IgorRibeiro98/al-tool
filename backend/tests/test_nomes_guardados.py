@@ -37,10 +37,11 @@ def _chave(c: Cenario, nome: str = "Chave Nota", tipo: str = "CONTABIL") -> int:
 
 def _lembrar(
     c: Cenario, donos: list[Dono], coluna: str = "valor", titulo: str = "Total",
-    nome: str = "total", titulos: tuple[str, ...] = ("Nota", "Total"), dinheiro: bool = False,
+    nome: str = "total", titulos: tuple[str, ...] = ("Nota", "Total"), posicao: int = 1,
+    dinheiro: bool = False,
 ) -> None:
     with c.store.tx() as tx:
-        lembrar(tx, donos, "a", coluna, titulos=titulos, titulo=titulo, nome=nome,
+        lembrar(tx, donos, "a", coluna, titulos=titulos, titulo=titulo, posicao=posicao, nome=nome,
                 dinheiro=dinheiro, visto_em="Razão, 02/2030")
 
 
@@ -69,8 +70,8 @@ def test_lembrados_junta_os_donos_e_separa_por_coluna_e_lado(c: Cenario) -> None
     achados = lembrados(c.store, donos, "a")
     assert sorted(achados) == ["nota", "valor"]
     [nome] = achados["valor"]  # o mesmo nome em dois donos vem uma vez
-    assert (nome.titulo, nome.nome, nome.titulos, nome.dinheiro) == (
-        "Total", "total", ("Nota", "Total"), True)
+    assert (nome.titulo, nome.posicao, nome.titulos, nome.dinheiro) == (
+        "Total", 1, ("Nota", "Total"), True)
     assert lembrados(c.store, donos, "b") == {}
     assert lembrados(c.store, [], "a") == {}
 
@@ -86,13 +87,25 @@ def test_esquecer_vale_para_todos_os_donos_e_layouts(c: Cenario) -> None:
     assert _contar(c) == VAZIO
 
 
-def test_sem_titulo_o_nome_interno_e_que_distingue(c: Cenario) -> None:
+def test_sem_titulo_o_lugar_e_que_distingue(c: Cenario) -> None:
     e = _estorno(c)
-    _lembrar(c, [("estorno", e)], titulo="", nome="col_1")
-    _lembrar(c, [("estorno", e)], titulo="", nome="col_2", titulos=("Nota", ""))
+    _lembrar(c, [("estorno", e)], titulo="", nome="col_1", posicao=1)
+    _lembrar(c, [("estorno", e)], titulo="", nome="col_2", posicao=2, titulos=("Nota", "", ""))
     um, outro = c.configs.get_estorno(e)["outrosNomes"]
     assert esquecer(c.store, um["id"])
     assert [n["id"] for n in c.configs.get_estorno(e)["outrosNomes"]] == [outro["id"]]
+
+
+def test_sem_titulo_remover_tira_a_do_mesmo_lugar_com_outro_nome(c: Cenario) -> None:
+    """Confirmada de novo só na regra, numa planilha que começa em outra coluna."""
+    e, k = _estorno(c), _chave(c)
+    sem_titulo = {"titulo": "", "titulos": ("Nota", "")}
+    _lembrar(c, [("estorno", e), ("chave", k)], nome="col_1", **sem_titulo)  # type: ignore[arg-type]
+    _lembrar(c, [("estorno", e)], nome="col_2", **sem_titulo)  # type: ignore[arg-type]
+    [nome] = c.configs.get_estorno(e)["outrosNomes"]
+    assert nome["tambemEm"] == ["Chave Nota"]
+    assert esquecer(c.store, nome["id"])
+    assert _contar(c) == VAZIO
 
 
 def test_editar_a_regra_tira_os_nomes_do_que_ela_nao_usa_mais(c: Cenario) -> None:
@@ -230,7 +243,7 @@ def test_chave_so_no_lado_a_o_nome_da_fiscal_e_da_regra_e_fica(c: Cenario) -> No
     regra = int(c.configs.create_conciliacao_from_body(corpo)["id"])
     with c.store.tx() as tx:
         lembrar(tx, [("conciliacao", regra)], "b", "numeronf", titulos=("Nota",), titulo="Nota",
-                nome="nota", dinheiro=False, visto_em="Livro, 02/2030")
+                posicao=0, nome="nota", dinheiro=False, visto_em="Livro, 02/2030")
 
     salva = c.configs.update_conciliacao(regra, corpo)
 

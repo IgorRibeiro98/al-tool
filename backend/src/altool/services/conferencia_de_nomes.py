@@ -114,6 +114,7 @@ class _Respostas:
     usos: list[Uso]
     achados: _Achados
     base: dict[str, Any]
+    planilha: list[Coluna]
     nomes: list[dict[str, Any]]  # o que `lembrar` recebe, um por coluna da regra
 
 
@@ -319,7 +320,7 @@ class Conferencia:
         achados = self._procurar(usos, lado, base)
         rotulo = fotografia.rotulo_da_base(base)
         planilha = colunas_da_planilha(self._store, base["id"])
-        por_nome = {c.nome: c for c in planilha}
+        por_nome = {c.nome: i for i, c in enumerate(planilha)}
         nomes = []
         for fonte, escolhidas in certas.items():
             da_fonte = [u for u in usos if u.fonte == fonte]
@@ -336,11 +337,13 @@ class Conferencia:
                 raise ValueError(f'Foram escolhidas duas colunas para "{titulo}" na mesma base: '
                                  f"{_entre_aspas(base, escolhidas[:2])}.")
             [usar] = escolhidas
+            posicao = por_nome[usar]
             nomes.append({
                 "donos": _donos(usos, fonte), "lado": lado[-1], "coluna": fonte,
-                "titulos": [c.titulo for c in planilha], "titulo": por_nome[usar].titulo,
-                "nome": usar, "dinheiro": any(u.dinheiro for u in da_fonte), "visto_em": rotulo})
-        return _Respostas(usos, achados, base, nomes)
+                "titulos": [c.titulo for c in planilha], "titulo": planilha[posicao].titulo,
+                "posicao": posicao, "nome": usar, "dinheiro": any(u.dinheiro for u in da_fonte),
+                "visto_em": rotulo})
+        return _Respostas(usos, achados, base, planilha, nomes)
 
     # ------------------------------------------------------------ ao conciliar
     def traduzir(
@@ -666,20 +669,23 @@ def _nao_se_juntam(titulos: Mapping[str, str]) -> str:
 def _recusar_contradicao(iguais: list[_Respostas]) -> None:
     """ValueError se as respostas, de bases do mesmo lado e layout, não servem juntas.
 
-    O nome é guardado por layout: o que se confirma para uma vale para todas.
+    O nome é guardado por layout: o que se confirma para uma vale para todas. Compara-se o lugar na
+    planilha: a coluna sem título pode ter outro nome interno em cada base.
     """
-    juntas: dict[str, str] = {}
+    juntas: dict[str, int] = {}  # {fonte: o lugar da confirmada}
     for respostas in iguais:
         for nome in respostas.nomes:
-            fonte, usar = nome["coluna"], nome["nome"]
-            if (antes := juntas.setdefault(fonte, usar)) != usar:
+            fonte, posicao = nome["coluna"], nome["posicao"]
+            if (antes := juntas.setdefault(fonte, posicao)) != posicao:
+                quais = [respostas.planilha[i].nome for i in (antes, posicao)]
                 titulo = next(_numa_linha(u.titulo) for u in respostas.usos if u.fonte == fonte)
                 raise ValueError(
                     f'Foram escolhidas colunas diferentes para "{titulo}" em planilhas com os '
-                    f"mesmos títulos: {_entre_aspas(respostas.base, [antes, usar])}. "
+                    f"mesmos títulos: {_entre_aspas(respostas.base, quais)}. "
                     "Escolha a mesma nas duas.")
     for respostas in iguais:
-        _recusar_repetidas(respostas.usos, respostas.achados, juntas, respostas.base)
+        certas = {fonte: respostas.planilha[i].nome for fonte, i in juntas.items()}
+        _recusar_repetidas(respostas.usos, respostas.achados, certas, respostas.base)
 
 
 def _recusar_repetidas(
