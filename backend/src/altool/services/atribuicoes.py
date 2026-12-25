@@ -162,7 +162,8 @@ class AtribuicaoService:
             return
         if faltam := [c for c in dict.fromkeys(precisa) if c not in tem]:
             raise Recusada(
-                _nao_tem_mais(base["nome"] or f"Base {base_id}", [titulo_unico(self._store, c) for c in faltam]),
+                _nao_tem_mais(base["nome"] or f"Base {base_id}",
+                              [titulo_unico(self._store, c) for c in faltam]),
                 codigo="COLUNAS_SUMIRAM", base=base_id, colunas=faltam)
 
     # ------------------------------------------------------------------ start
@@ -286,7 +287,8 @@ class AtribuicaoService:
             for base, colunas, do_lado in zip(nomes, existem, (k.origem_cols, k.destino_cols)):
                 if falta := next((c for c in do_lado if c not in colunas), None):
                     par = self._keys.get_pair(int(rk["keys_pair_id"])) or {}
-                    raise ValueError(f'A base "{base}" não tem a coluna {titulo_unico(self._store, falta)}, que a chave '
+                    titulo = titulo_unico(self._store, falta)
+                    raise ValueError(f'A base "{base}" não tem a coluna {titulo}, que a chave '
                                      f'"{par.get("nome")}" usa. Corrija a chave, em Regras'
                                      f"{', e faça outra cópia' if rk['colunas'] else ''}.")
 

@@ -7,6 +7,7 @@ from typing import Any
 
 from cenario import Cenario
 
+from altool.services import colunas_valor
 from altool.services.keys import KeysService
 
 LINHAS_A = [["1", "jan", 100.5, "", "venda"], ["2", "jan", 50.25, "", "compra"],
@@ -29,6 +30,10 @@ class Meses(Cenario):
         self.b1 = self.mes("FISCAL", self.B1, "01/2030")
         self.a2 = self.mes("CONTABIL", self.A2, "02/2030")
         self.b2 = self.mes("FISCAL", self.B2, "02/2030")
+        # Na Base A, só a cópia do botão troca o sinal de "Valor": o mês da regra tem de tê-la.
+        if valor[0] == "inverter_valor":
+            for base, coluna in ((self.a1, "valor"), (self.b1, "vl_icms_st")):
+                colunas_valor.criar_manual(self.store, self.data, base, coluna, "INVERTER")
 
         keys = KeysService(self.store)
         self.chave_a, self.chave_b = (int(keys.create_key(
