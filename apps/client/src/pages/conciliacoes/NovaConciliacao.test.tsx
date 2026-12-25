@@ -1369,4 +1369,272 @@ describe("colunas com outro nome", () => {
         await painelDosNomes(NAS_DUAS_BASES);
         expect(screen.queryByText("Não serve.")).not.toBeInTheDocument();
     });
+
+    it("outra base do grupo, marcada durante a gravação, não solta o painel nem perde o motivo da recusa", async () => {
+        const gravacao = adiada();
+        vi.mocked(confirmarNomes).mockReturnValueOnce(gravacao.promessa);
+        vi.mocked(conferirNomes).mockResolvedValue(resposta({ ...NOMES, bases: [nomesDe(LIVRO_10)] }));
+        const { usuario } = await abrir("?a=2&b=4");
+        const antes = await painelDosNomes();
+        await escolherColuna(usuario, antes, "VL_ICMS_ST", "Valor do ICMS ST");
+        await usuario.click(usarELembrar(antes));
+        vi.mocked(conferirNomes).mockResolvedValue(resposta({ ...NOMES, bases: [nomesDe(LIVRO_11), nomesDe(LIVRO_10)] }));
+        await usuario.click(opcao(fiscal(), /^11\/2025/));
+        const painel = await painelDosNomes(NAS_DUAS_BASES);
+        expect(painel).not.toBe(antes);
+        expect(campoDe(painel, "VL_ICMS_ST")).toBeDisabled();
+        await usuario.click(usarELembrar(painel));
+        expect(confirmarNomes).toHaveBeenCalledTimes(1);
+
+        await act(async () => gravacao.falhar(recusa(400, { error: "Não serve." })));
+        expect(await within(painel).findByRole("alert")).toHaveTextContent("Não serve.");
+        expect(campoDe(painel, "VL_ICMS_ST")).toBeEnabled();
+    });
+
+    it("gravado com outra base já marcada, o painel guarda as respostas até a conferência dela chegar", async () => {
+        const gravacao = adiada();
+        const nova = adiada();
+        vi.mocked(confirmarNomes).mockReturnValueOnce(gravacao.promessa);
+        const { usuario } = await abrir("?a=2&b=5");
+        const painel = await painelDosNomes();
+        await escolherColuna(usuario, painel, "VL_ICMS_ST", "Valor do ICMS ST");
+        await usuario.click(usarELembrar(painel));
+        vi.mocked(conferirNomes).mockReturnValue(nova.promessa);
+        await usuario.click(opcao(fiscal(), /^10\/2025/));
+        await act(async () => gravacao.responder(resposta(NADA_MUDOU)));
+        await waitFor(() => expect(campoDe(painel, "VL_ICMS_ST")).toBeEnabled());
+        expect(campoDe(painel, "VL_ICMS_ST")).toHaveTextContent("Valor do ICMS ST");
+
+        // Se a pergunta volta, a resposta não serviu.
+        await act(async () => nova.responder(resposta(NOMES)));
+        await waitFor(() => expect(campoDe(painel, "VL_ICMS_ST")).toHaveTextContent("Escolha a coluna de valor"));
+    });
+
+    describe("já conferidas", () => {
+        const lembrada = (coluna: ColunaComOutroNome, usar = coluna.usar, tituloUsar = coluna.tituloUsar): ColunaComOutroNome => ({
+            ...coluna,
+            situacao: "lembrada",
+            usar,
+            tituloUsar,
+            sugestoes: [],
+        });
+        const conferencia = (...bases: NomesDaBase[]) => resposta({ bases, impedimentos: [] });
+        const VALOR_LEMBRADO = lembrada(VALOR, "valor_do_icms_st", "Valor do ICMS ST");
+        const TROCADA = conferencia(nomesDe(LIVRO_11, [lembrada(PERIODO, "observa_o", "Observação"), VALOR_LEMBRADO]));
+        const DUAS = "2 colunas com outro nome, já conferidas";
+        const linha = (texto: string) => within(fiscal()).findByText(texto);
+        const ver = () => within(fiscal()).getByRole("button", { name: "Ver" });
+        const trocarDe = (titulo: string) => within(fiscal()).getByRole("button", { name: `Trocar a coluna de ${titulo}` });
+        const abrirTroca = async (usuario: ReturnType<typeof userEvent.setup>, titulo = "Periodo") => {
+            await usuario.click(ver());
+            await usuario.click(trocarDe(titulo));
+        };
+
+        beforeEach(() => {
+            vi.mocked(conferirNomes).mockResolvedValue(conferencia(nomesDe(LIVRO_11, [lembrada(PERIODO), VALOR_LEMBRADO])));
+            vi.mocked(confirmarNomes).mockResolvedValue(TROCADA);
+        });
+
+        it("o que já foi conferido é uma linha recolhida, e não impede de conciliar", async () => {
+            const cinco = ["Periodo", "Divisao", "NumeroNF", "CNPJ_Forn", "Vlr"].map((titulo) =>
+                lembrada({ ...PERIODO, coluna: titulo.toLowerCase(), titulo }),
+            );
+            vi.mocked(conferirNomes).mockResolvedValue(conferencia(nomesDe(LIVRO_11, cinco)));
+            const { usuario } = await abrir("?a=2&b=5");
+            await linha("5 colunas com outro nome, já conferidas");
+            semPainel();
+            expect(opcao(fiscal(), /^11\/2025/)).toHaveAccessibleDescription(/5 colunas com outro nome, já conferidas/);
+            expect(ver()).toHaveAttribute("aria-expanded", "false");
+            expect(screen.queryByText(/no lugar de/)).not.toBeInTheDocument();
+            expect(getBaseColumns).not.toHaveBeenCalled();
+            await usuario.click(ver());
+            expect(ver()).toHaveAttribute("aria-expanded", "true");
+            expect(within(fiscal()).getAllByText(/^Período no lugar de /)).toHaveLength(5);
+            await usuario.click(ver());
+            expect(screen.queryByText(/no lugar de/)).not.toBeInTheDocument();
+            await usuario.click(botao());
+            await waitFor(() => expect(createConciliacao).toHaveBeenCalledTimes(1));
+        });
+
+        it("Trocar corrige uma confirmação na hora", async () => {
+            const colunas = [
+                { col_index: 0, letra: "A", excel_name: "Período", sqlite_name: "per_odo" },
+                { col_index: 1, letra: "B", excel_name: "Competência", sqlite_name: "competencia" },
+            ];
+            vi.mocked(getBaseColumns).mockResolvedValue(resposta({ data: colunas }));
+            vi.mocked(confirmarNomes).mockResolvedValue(
+                conferencia(nomesDe(LIVRO_11, [lembrada(PERIODO, "competencia", "Competência"), VALOR_LEMBRADO])),
+            );
+            const { usuario } = await abrir("?a=2&b=5");
+            await linha(DUAS);
+            await abrirTroca(usuario);
+            expect(campoDe(fiscal(), "Periodo")).toHaveFocus();
+            expect(campoDe(fiscal(), "Periodo")).toHaveTextContent("Período");
+            await escolherColuna(usuario, fiscal(), "Periodo", "Competência");
+            expect(vi.mocked(confirmarNomes).mock.lastCall![0]).toMatchObject({ basesFiscais: [5], mostrado: { bases: [{ id: 2 }, { id: 5 }] } });
+            expect(vi.mocked(confirmarNomes).mock.lastCall![0].confirmadas).toEqual([{ baseId: 5, coluna: "periodo", usar: "competencia" }]);
+            expect(await linha("Competência no lugar de Periodo")).toHaveAttribute("aria-live", "polite");
+            expect(trocarDe("Periodo")).toHaveFocus();
+            expect(within(fiscal()).getByText("Valor do ICMS ST no lugar de VL_ICMS_ST")).toBeInTheDocument();
+        });
+
+        it("depois de Usar e lembrar, o foco vai para a linha recolhida, e ela é anunciada", async () => {
+            vi.mocked(conferirNomes).mockResolvedValue(resposta(NOMES));
+            vi.mocked(confirmarNomes).mockResolvedValue(conferencia(nomesDe(LIVRO_11, [lembrada(PERIODO), VALOR_LEMBRADO])));
+            const { usuario } = await abrir("?a=2&b=5");
+            const painel = await painelDosNomes();
+            // O lugar do anúncio já existe antes dele.
+            const anuncio = within(painel.closest("li")!).getByRole("status");
+            expect(anuncio).toBeEmptyDOMElement();
+            await escolherColuna(usuario, painel, "VL_ICMS_ST", "Valor do ICMS ST");
+            await usuario.click(usarELembrar(painel));
+            await waitFor(semPainel);
+            expect(anuncio).toBeInTheDocument();
+            expect(anuncio).toHaveTextContent(DUAS);
+            expect(ver()).toHaveFocus();
+        });
+
+        it("sair da troca sem escolher devolve o foco ao Trocar e não grava", async () => {
+            const { usuario } = await abrir("?a=2&b=5");
+            await linha(DUAS);
+            await abrirTroca(usuario);
+            // O primeiro Esc fecha só a lista.
+            await usuario.keyboard("{Enter}");
+            await screen.findByRole("option", { name: "Observação" });
+            await usuario.keyboard("{Escape}");
+            expect(screen.queryByRole("option")).not.toBeInTheDocument();
+            expect(campoDe(fiscal(), "Periodo")).toHaveFocus();
+            await usuario.keyboard("{Escape}");
+            expect(trocarDe("Periodo")).toHaveFocus();
+
+            await usuario.click(trocarDe("Periodo"));
+            await usuario.click(within(fiscal()).getByRole("button", { name: "Cancelar" }));
+            expect(trocarDe("Periodo")).toHaveFocus();
+            expect(within(fiscal()).getByText("Período no lugar de Periodo")).toBeInTheDocument();
+            expect(confirmarNomes).not.toHaveBeenCalled();
+        });
+
+        it("enquanto a troca é gravada, não há outra troca nem conciliação", async () => {
+            const gravacao = adiada();
+            vi.mocked(confirmarNomes).mockReturnValueOnce(gravacao.promessa);
+            const { usuario } = await abrir("?a=2&b=5");
+            await linha(DUAS);
+            await abrirTroca(usuario);
+            await usuario.click(trocarDe("VL_ICMS_ST"));
+            await escolherColuna(usuario, fiscal(), "Periodo", "Observação");
+            expect(campoDe(fiscal(), "VL_ICMS_ST")).toBeDisabled();
+            expect(trocarDe("Periodo")).toHaveAttribute("aria-disabled", "true");
+            expect(trocarDe("Periodo")).toHaveFocus();
+            await usuario.click(trocarDe("Periodo"));
+            expect(within(fiscal()).queryByRole("combobox", { name: "Periodo" })).not.toBeInTheDocument();
+            // Sairia com a coluna de antes.
+            expect(botao()).toHaveAttribute("aria-disabled", "true");
+            await usuario.click(botao());
+            expect(createConciliacao).not.toHaveBeenCalled();
+
+            await act(async () => gravacao.responder(TROCADA));
+            await linha("Observação no lugar de Periodo");
+            expect(confirmarNomes).toHaveBeenCalledTimes(1);
+            expect(campoDe(fiscal(), "VL_ICMS_ST")).toBeEnabled();
+            await usuario.click(botao());
+            await waitFor(() => expect(createConciliacao).toHaveBeenCalledTimes(1));
+        });
+
+        it("com a resposta de outra regra por chegar, não troca", async () => {
+            servidor.conciliacao = [regra(10, "Razão x Livro"), regra(11, "Razão x Saídas")];
+            servidor.rodadas = [rodada()];
+            const { usuario } = await abrir("?a=2&b=5");
+            await linha(DUAS);
+            await abrirTroca(usuario);
+            const nova = adiada();
+            vi.mocked(conferirNomes).mockReturnValue(nova.promessa);
+            await escolher(usuario, "Regra de conciliação", "Razão x Saídas");
+            expect(campoDe(fiscal(), "Periodo")).toBeDisabled();
+            expect(trocarDe("VL_ICMS_ST")).toHaveAttribute("aria-disabled", "true");
+            await usuario.click(trocarDe("VL_ICMS_ST"));
+            expect(within(fiscal()).queryByRole("combobox", { name: "VL_ICMS_ST" })).not.toBeInTheDocument();
+
+            await act(async () => nova.responder(conferencia(nomesDe(LIVRO_11, [lembrada(PERIODO), VALOR_LEMBRADO]))));
+            await waitFor(() => expect(campoDe(fiscal(), "Periodo")).toBeEnabled());
+            await escolherColuna(usuario, fiscal(), "Periodo", "Observação");
+            expect(confirmarNomes).toHaveBeenCalledTimes(1);
+            expect(vi.mocked(confirmarNomes).mock.lastCall![0]).toMatchObject({ configConciliacaoId: 11 });
+        });
+
+        it("a troca recusada diz por quê, na linha dela, que fica com a coluna de antes", async () => {
+            const error = 'Na mesma chave, "Valor do ICMS ST" não pode ficar no lugar de "Periodo" e de "VL_ICMS_ST".';
+            vi.mocked(confirmarNomes).mockRejectedValueOnce(recusa(400, { error }));
+            const { usuario } = await abrir("?a=2&b=5");
+            await linha(DUAS);
+            await abrirTroca(usuario);
+            await escolherColuna(usuario, fiscal(), "Periodo", "Valor do ICMS ST");
+            const aviso = await within(fiscal()).findByRole("alert");
+            expect(aviso).toHaveTextContent(error);
+            expect(aviso.closest("li")).toHaveTextContent("Período no lugar de Periodo");
+            expect(trocarDe("Periodo")).toHaveFocus();
+
+            await usuario.click(trocarDe("Periodo"));
+            await escolherColuna(usuario, fiscal(), "Periodo", "Observação");
+            await linha("Observação no lugar de Periodo");
+            expect(within(fiscal()).queryByRole("alert")).not.toBeInTheDocument();
+        });
+
+        it("se algo mudou em outra janela, a troca diz o quê no rodapé, e a tela mostra como está agora", async () => {
+            const error = 'A regra de estorno "Estorno por documento" mudou em Regras: as colunas. Confira e concilie de novo.';
+            vi.mocked(confirmarNomes).mockRejectedValueOnce(recusa(409, { error, codigo: "TELA_ATRASADA" }));
+            const { usuario } = await abrir("?a=2&b=5");
+            await linha(DUAS);
+            await abrirTroca(usuario);
+            servidor.estorno = [{ ...regra(20, "Estorno por número", 1), coluna_a: "numero" }];
+            await escolherColuna(usuario, fiscal(), "Periodo", "Observação");
+            expect(await screen.findByRole("alert")).toHaveTextContent(`Os nomes não foram gravados. ${error}`);
+            expect(within(fiscal()).queryByRole("alert")).not.toBeInTheDocument();
+            await waitFor(() => expect(escolhaDe("Regra de estorno")).toHaveTextContent("Estorno por número"));
+            expect(await linha("Período no lugar de Periodo")).toBeInTheDocument();
+        });
+
+        it("se as colunas da base não carregam, o campo da troca diz por quê e tenta de novo", async () => {
+            vi.mocked(getBaseColumns).mockRejectedValueOnce(recusa(500, { error: "Banco ocupado" }));
+            const { usuario } = await abrir("?a=2&b=5");
+            await linha(DUAS);
+            await abrirTroca(usuario);
+            await within(fiscal()).findByText("Não foi possível carregar as colunas: Banco ocupado");
+            await usuario.click(within(fiscal()).getByRole("button", { name: "Tentar de novo" }));
+            await waitFor(() => expect(screen.queryByText(/Banco ocupado/)).not.toBeInTheDocument());
+            expect(campoDe(fiscal(), "Periodo")).toHaveFocus();
+            await escolherColuna(usuario, fiscal(), "Periodo", "Observação");
+            await linha("Observação no lugar de Periodo");
+        });
+
+        it("com pendentes na mesma base, a linha fica embaixo do painel, e só o painel é cobrado", async () => {
+            vi.mocked(conferirNomes).mockResolvedValue(conferencia(nomesDe(LIVRO_11, [lembrada(PERIODO), VALOR])));
+            const { usuario } = await abrir("?a=2&b=5");
+            const painel = await painelDosNomes("1 coluna mudou de nome nesta base");
+            const conferida = await linha("1 coluna com outro nome, já conferida");
+            expect(painel.compareDocumentPosition(conferida)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+            await usuario.click(botao());
+            expect(campoDe(painel, "VL_ICMS_ST")).toHaveFocus();
+        });
+
+        it("a falta que o app recusa aparece também na base que só tem conferidas", async () => {
+            recusar(falta(LIVRO_11, "Nota Fiscal", ["conciliacao"]));
+            const { usuario } = await abrir("?a=2&b=5");
+            await linha(DUAS);
+            await usuario.click(botao());
+            expect(await within(fiscal()).findByText(/A coluna "Nota Fiscal"/)).toBeInTheDocument();
+            expect(opcao(fiscal(), /^11\/2025/)).toHaveFocus();
+        });
+
+        it("duas bases com as mesmas conferidas são uma linha só, e trocar vale para as duas", async () => {
+            const duas = [lembrada(PERIODO), VALOR_LEMBRADO];
+            vi.mocked(conferirNomes).mockResolvedValue(conferencia(nomesDe(LIVRO_11, duas), nomesDe(LIVRO_10, duas)));
+            const { usuario } = await abrir("?a=2&b=5&b=4");
+            await linha("2 colunas com outro nome em Livro de Entradas, 11/2025 e Livro de Entradas, 10/2025, já conferidas");
+            await abrirTroca(usuario);
+            await escolherColuna(usuario, fiscal(), "Periodo", "Observação");
+            expect(vi.mocked(confirmarNomes).mock.lastCall![0].confirmadas).toEqual(
+                [5, 4].map((baseId) => ({ baseId, coluna: "periodo", usar: "observa_o" })),
+            );
+        });
+    });
 });

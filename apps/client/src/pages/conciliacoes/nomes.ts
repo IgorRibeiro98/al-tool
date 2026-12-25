@@ -1,5 +1,5 @@
 import type { Lado } from "@/lib/bases";
-import type { ColunaComOutroNome, NomesDaBase } from "@/services/nomesService";
+import type { ColunaComOutroNome, NomeConfirmado, NomesDaBase } from "@/services/nomesService";
 
 /** As bases de um lado em que mudaram os mesmos nomes: são uma pergunta só. */
 export type GrupoDeNomes = { lado: Lado; bases: Array<{ id: number; nome: string }>; colunas: ColunaComOutroNome[] };
@@ -21,13 +21,36 @@ export function agrupar(bases: NomesDaBase[]): GrupoDeNomes[] {
 /** As reconhecidas e as a escolher. */
 export const porConferir = (g: GrupoDeNomes): ColunaComOutroNome[] => g.colunas.filter((c) => c.situacao !== "lembrada");
 
+/** As que alguém já confirmou. */
+export const jaConferidas = (g: GrupoDeNomes): ColunaComOutroNome[] => g.colunas.filter((c) => c.situacao === "lembrada");
+
+/** Nulo se a base é uma só. */
+function emQuais({ bases }: GrupoDeNomes): string | null {
+    const nomes = bases.map((b) => b.nome);
+    // Cada nome já tem vírgula, antes do período.
+    return nomes.length === 1 ? null : `em ${nomes.slice(0, -1).join("; ")} e ${nomes[nomes.length - 1]}`;
+}
+
 export function tituloDoPainel(g: GrupoDeNomes): string {
     const quantas = porConferir(g).length;
-    const nomes = g.bases.map((b) => b.nome);
-    // Cada nome já tem vírgula, antes do período.
-    const onde = nomes.length === 1 ? "nesta base" : `em ${nomes.slice(0, -1).join("; ")} e ${nomes[nomes.length - 1]}`;
-    return `${quantas === 1 ? "1 coluna mudou" : `${quantas} colunas mudaram`} de nome ${onde}`;
+    return `${quantas === 1 ? "1 coluna mudou" : `${quantas} colunas mudaram`} de nome ${emQuais(g) ?? "nesta base"}`;
 }
+
+export function tituloDosConferidos(g: GrupoDeNomes): string {
+    const quantas = jaConferidas(g).length;
+    const onde = emQuais(g);
+    return `${quantas === 1 ? "1 coluna" : `${quantas} colunas`} com outro nome${onde ? ` ${onde}` : ""}, já ${quantas === 1 ? "conferida" : "conferidas"}`;
+}
+
+/** O que se tentou gravar, e por que não deu. */
+export type NomesRecusados = { confirmadas: NomeConfirmado[]; erro: unknown };
+
+/** A recusa, se foi destas colunas, em alguma base do grupo. */
+export const recusaDe = (g: GrupoDeNomes, colunas: ColunaComOutroNome[], recusados: NomesRecusados | null) =>
+    recusados?.confirmadas.some((r) => g.bases.some((b) => b.id === r.baseId)) &&
+    recusados.confirmadas.every((r) => colunas.some((c) => c.coluna === r.coluna))
+        ? recusados
+        : null;
 
 /** O que a pessoa escolheu nos painéis, antes de gravar: a coluna da base, por `ondeFica`. */
 export type NomesEscolhidos = Record<string, string>;

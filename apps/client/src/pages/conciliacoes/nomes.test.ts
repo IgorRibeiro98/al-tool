@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { ColunaComOutroNome, NomesDaBase } from "@/services/nomesService";
-import { agrupar, porConferir, tituloDoPainel } from "./nomes";
+import { agrupar, porConferir, tituloDoPainel, tituloDosConferidos } from "./nomes";
 
 const coluna = (nome: string, campos: Partial<ColunaComOutroNome> = {}): ColunaComOutroNome => ({
     coluna: nome,
@@ -52,4 +52,14 @@ it("separa as que têm outra coluna no lugar, e as de lados diferentes", () => {
     const outra = CINCO.map((c, i) => (i === 0 ? { ...c, usar: "z" } : c));
     expect(agrupar([LIVRO_A, base(2, "Livro B", outra)])).toHaveLength(2);
     expect(agrupar([LIVRO_A, base(2, "Razão", CINCO, "a")])).toHaveLength(2);
+});
+
+it("a linha das já conferidas conta só elas e, com mais de uma base, diz em quais", () => {
+    const lembrada = (nome: string) => coluna(nome, { situacao: "lembrada" });
+    const frases = (...bases: NomesDaBase[]) => agrupar(bases).map(tituloDosConferidos);
+    expect(frases(base(1, "Livro A", [lembrada("a"), coluna("b")]))).toEqual(["1 coluna com outro nome, já conferida"]);
+    const duas = [lembrada("a"), lembrada("b")];
+    expect(frases(base(1, "Livro A, 02/2030", duas), base(2, "Livro B, 02/2030", duas))).toEqual([
+        "2 colunas com outro nome em Livro A, 02/2030 e Livro B, 02/2030, já conferidas",
+    ]);
 });

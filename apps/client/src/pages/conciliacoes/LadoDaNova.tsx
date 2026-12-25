@@ -9,7 +9,8 @@ import { cn } from "@/lib/utils";
 import { achada, detalheDaBase, impedimento } from "./basesDaNova";
 import { ColunasQueFaltam } from "./ColunasQueFaltam";
 import type { Falta } from "./faltas";
-import type { GrupoDeNomes } from "./nomes";
+import { porConferir, type GrupoDeNomes } from "./nomes";
+import { NomesConferidos } from "./NomesConferidos";
 import { PainelDosNomes } from "./PainelDosNomes";
 import { Problema } from "./Problema";
 import { basesJuntas, DO_LADO } from "./textosDaNova";
@@ -31,7 +32,7 @@ type LadoDaNovaProps = {
     /** Por que as marcadas não podem ser juntadas. */
     impedimento?: string;
     faltas: Falta[];
-    /** Os que têm nomes por conferir. */
+    /** Os que têm colunas com outro nome, por conferir ou já conferidas. */
     grupos: GrupoDeNomes[];
     /** O que os painéis deles têm em comum. */
     nomes: Omit<ComponentProps<typeof PainelDosNomes>, "id" | "grupo">;
@@ -112,18 +113,21 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                                 const grupo = grupos.find((g) => g.bases.some((x) => x.id === b.id));
                                 // O painel fica sob a primeira do grupo na tela, e as outras apontam para ele.
                                 const primeira = grupo && naTela.find((x) => grupo.bases.some((y) => y.id === x.id))!;
-                                const dela = grupo ? [] : faltas.filter((f) => f.baseId === b.id);
+                                const pergunta = !!grupo && porConferir(grupo).length > 0;
+                                const dela = pergunta ? [] : faltas.filter((f) => f.baseId === b.id);
                                 const motivo = impedimento(b);
                                 const explicacao = `${id}-${b.id}`;
+                                const conferidos = primeira && `${id}-${primeira.id}-conferidos`;
+                                const explicadaPor = [pergunta && `${id}-${primeira!.id}`, (motivo || dela.length > 0) && explicacao, conferidos];
                                 return (
-                                    <li key={b.id} className="scroll-my-3" data-marcada={marcada ? "" : undefined} data-problema={dela.length > 0 ? "" : undefined}>
+                                    <li key={b.id} data-base="" className="scroll-my-3" data-marcada={marcada ? "" : undefined} data-problema={dela.length > 0 ? "" : undefined}>
                                         <Opcao
                                             nome={nomeDaBase(b)}
                                             detalhe={detalheDaBase(b)}
                                             marcada={marcada}
                                             aoMudar={(sim) => aoMarcar(b.id, sim)}
                                             desabilitada={!!semUso || !!motivo}
-                                            explicadaPor={primeira ? `${id}-${primeira.id}` : motivo || dela.length > 0 ? explicacao : undefined}
+                                            explicadaPor={explicadaPor.filter(Boolean).join(" ")}
                                         />
                                         {motivo && (
                                             <p
@@ -134,7 +138,17 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                                             </p>
                                         )}
                                         {dela.length > 0 && <ColunasQueFaltam id={explicacao} faltas={dela} className="px-2.5 pb-2 pt-1.5" />}
-                                        {grupo && primeira === b && <PainelDosNomes id={explicacao} grupo={grupo} {...nomes} />}
+                                        {pergunta && primeira === b && <PainelDosNomes id={explicacao} grupo={grupo} {...nomes} />}
+                                        {grupo && primeira === b && (
+                                            <NomesConferidos
+                                                id={conferidos!}
+                                                grupo={grupo}
+                                                aoTrocar={nomes.aoConfirmar}
+                                                esperando={nomes.esperando}
+                                                gravando={nomes.gravando}
+                                                recusados={nomes.recusados}
+                                            />
+                                        )}
                                     </li>
                                 );
                             })}
