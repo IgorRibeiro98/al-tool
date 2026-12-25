@@ -1,24 +1,29 @@
 """O que as regras de uma conciliação usam nas bases do mês, quando os cabeçalhos mudam.
 
 A regra guarda o nome interno de cada coluna. Aqui se lista quem usa cada uma, com que papel, e
-quem é o dono dela (`services.nomes_de_coluna`): é com o dono que os outros nomes ficam.
+quem é o dono dela (`services.nomes_de_coluna`): é com o dono que os outros nomes ficam. Com isso,
+se diz o que mudou de nome em cada base e se guarda o que a pessoa confirmou.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from ..domain.chaves import colunas_na_b
+from ..domain.nomes_de_coluna import IGUAL, LEMBRADA, Achado, achar, sem_repetir
 from ..engine.data_store import DuckDBStore
+from ..engine.db import colunas_da_tabela
 from ..metadata.store import MetadataStore
 from . import colunas_valor, fotografia
-from .nomes_de_coluna import Dono, lembrados
+from .nomes_de_coluna import Dono, colunas_da_planilha, lembrados, lembrar
 from .titulos import titulo_unico
 
 # Por lado: o campo da base na regra de conciliação.
 _BASE_DA_REGRA = {"base_a": "base_contabil_id", "base_b": "base_fiscal_id"}
+# Da coluna com mais de um papel, a tela mostra o primeiro destes.
+_PAPEIS = ("valor", "soma", "cancelamento", "chave", "estorno")
 
 
 @dataclass(frozen=True)
@@ -44,6 +49,17 @@ class _NaRegra:
     regra: str
     dono: Dono
     base_id: int | None  # a base com que a regra foi criada
+
+
+@dataclass(frozen=True)
+class _Achados:
+    """Numa base: as colunas da regra que ela tem, e o que se achou para as fontes das outras."""
+
+    iguais: dict[str, Achado]  # por `Uso.coluna`
+    fontes: dict[str, Achado]  # por `Uso.fonte`
+
+    def de(self, u: Uso) -> Achado:
+        return self.iguais.get(u.coluna) or self.fontes[u.fonte]
 
 
 class Conferencia:
@@ -122,3 +138,195 @@ class Conferencia:
             coluna=x.coluna, fonte=fonte, efeito=efeito,
             titulo=titulos.get(fonte) or titulo_unico(self._store, fonte),
             papel=x.papel, lugar=x.lugar, regra=x.regra, dono=x.dono, dinheiro=bool(dinheiro))
+
+    # ------------------------------------------------------------- numa base
+    def achados(self, job: Any, lado: str, base: dict[str, Any]) -> dict[str, Achado]:
+        """{`Uso.coluna`: o que usar nesta base no lugar dela}.
+
+        De uma derivada que a base não tem, o achado é o da fonte. `base` vem de `Fotografo.bases`.
+        """
+        usos = self.usos(job, lado)
+        achados = _sem_disputa(usos, self._procurar(usos, lado, base))
+        return {u.coluna: achados.de(u) for u in usos}
+
+    def _procurar(self, usos: list[Uso], lado: str, base: dict[str, Any]) -> _Achados:
+        """Cada coluna sozinha, sem olhar se duas da mesma chave caíram na mesma."""
+        colunas = {u.coluna for u in usos}
+        existem = {c["nome"] for c in base["colunas"]}
+        if not colunas <= existem:
+            # A tabela pode ter colunas fora da lista (ABS de uma escolha anterior).
+            with self._data.ler() as con:
+                existem |= colunas_da_tabela(con, base["tabela"])
+        iguais = {c: Achado(IGUAL, c) for c in colunas & existem}
+        titulos = {u.fonte: u.titulo for u in usos if u.coluna not in iguais}
+        planilha = colunas_da_planilha(self._store, base["id"]) if titulos else []
+        return _Achados(iguais, {
+            fonte: achar(fonte, titulo, planilha, lembrados(
+                self._store, _donos(usos, fonte), lado[-1]).get(fonte, []))
+            for fonte, titulo in titulos.items()})
+
+    # --------------------------------------------------------------- na tela
+    def conferir(self, job: Any, bases: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+        """Por base, as colunas que não são *iguais*; por lado, por que as bases não se juntam."""
+        saida: list[dict[str, Any]] = []
+        impedimentos: list[dict[str, str]] = []
+        for lado, do_lado in bases.items():
+            usos = self.usos(job, lado) if do_lado else []
+            achados = [_sem_disputa(usos, self._procurar(usos, lado, b)) for b in do_lado]
+            for base, achado in zip(do_lado, achados):
+                if colunas := _mudaram(usos, achado, base):
+                    saida.append({"lado": lado[-1], "baseId": base["id"],
+                                  "base": fotografia.rotulo_da_base(base), "colunas": colunas})
+            if mensagem := _impedimento(usos, do_lado, achados):
+                impedimentos.append({"lado": lado[-1], "mensagem": mensagem})
+        return {"bases": saida, "impedimentos": impedimentos}
+
+    def confirmar(
+        self, job: Any, bases: dict[str, list[dict[str, Any]]],
+        confirmadas: Sequence[Mapping[str, Any]],
+    ) -> None:
+        """Guarda cada `{baseId, coluna, usar}`; `coluna` é a que `conferir` mostrou.
+
+        ValueError, com a frase para a pessoa, se alguma não serve; aí, nada é gravado.
+        """
+        por_base: dict[Any, dict[Any, Any]] = {}
+        for c in confirmadas:
+            por_base.setdefault(c.get("baseId"), {})[c.get("coluna")] = c.get("usar")
+        do_pedido = {b["id"]: (lado, b) for lado, do_lado in bases.items() for b in do_lado}
+        with self._store.tx() as tx:
+            nomes: list[dict[str, Any]] = []
+            for base_id, certas in por_base.items():
+                if base_id not in do_pedido:
+                    raise ValueError(
+                        "Uma das bases não está nesta conciliação ou ainda não foi lida.")
+                nomes += self._conferidas(job, *do_pedido[base_id], certas)
+            for nome in nomes:
+                lembrar(tx, **nome)
+
+    def _conferidas(
+        self, job: Any, lado: str, base: dict[str, Any], certas: Mapping[Any, Any]
+    ) -> list[dict[str, Any]]:
+        """O que `lembrar` recebe para cada {coluna: usar} de `certas`, se todas servem na base."""
+        usos = self.usos(job, lado)
+        achados = self._procurar(usos, lado, base)
+        rotulo = fotografia.rotulo_da_base(base)
+        planilha = colunas_da_planilha(self._store, base["id"])
+        por_nome = {c.nome: c for c in planilha}
+        nomes = []
+        for fonte, usar in certas.items():
+            da_fonte = [u for u in usos if u.fonte == fonte]
+            if not da_fonte:
+                raise ValueError(f'As regras escolhidas não usam a coluna "{fonte}".')
+            titulo = _numa_linha(da_fonte[0].titulo)
+            if all(achados.de(u).situacao == IGUAL for u in da_fonte):
+                # O nome da regra vale antes de qualquer outro: a escolha não teria efeito.
+                raise ValueError(f'A base "{rotulo}" já tem a coluna "{titulo}".')
+            if usar not in por_nome:
+                raise ValueError(
+                    f'A base "{rotulo}" não tem a coluna escolhida para "{titulo}".')
+            nomes.append({
+                "donos": _donos(usos, fonte), "lado": lado[-1], "coluna": fonte,
+                "titulos": [c.titulo for c in planilha], "titulo": por_nome[usar].titulo,
+                "nome": usar, "dinheiro": any(u.dinheiro for u in da_fonte), "visto_em": rotulo})
+        _recusar_repetidas(usos, achados, certas, base)
+        return nomes
+
+
+def _donos(usos: list[Uso], fonte: str) -> list[Dono]:
+    """Os da rodada que usam a `fonte`, sem repetir."""
+    return list(dict.fromkeys(u.dono for u in usos if u.fonte == fonte))
+
+
+def _por_lugar(usos: list[Uso]) -> dict[str, list[Uso]]:
+    lugares: dict[str, list[Uso]] = {}
+    for u in usos:
+        if u.lugar:
+            lugares.setdefault(u.lugar, []).append(u)
+    return lugares
+
+
+def _sem_disputa(usos: list[Uso], achados: _Achados) -> _Achados:
+    """Com `sem_repetir`, pela fonte: `x` e `abs_x` na mesma chave saem da mesma coluna."""
+    fontes = sem_repetir({**achados.iguais, **achados.fontes}, [
+        {u.coluna if u.coluna in achados.iguais else u.fonte for u in no_lugar}
+        for no_lugar in _por_lugar(usos).values()])
+    return _Achados(achados.iguais, {fonte: fontes[fonte] for fonte in achados.fontes})
+
+
+def _mudaram(usos: list[Uso], achados: _Achados, base: dict[str, Any]) -> list[dict[str, Any]]:
+    """Uma linha por fonte que a base não tem com o nome da regra, na ordem dos usos."""
+    linhas = []
+    for fonte in dict.fromkeys(u.fonte for u in usos):
+        achado = achados.fontes.get(fonte)
+        if achado is None or achado.situacao == IGUAL:
+            continue
+        da_fonte = [u for u in usos if u.fonte == fonte]
+        linhas.append({
+            "coluna": fonte, "titulo": _numa_linha(da_fonte[0].titulo),
+            "papel": min((u.papel for u in da_fonte), key=_PAPEIS.index),
+            "regras": list(dict.fromkeys(u.regra for u in da_fonte)),
+            "dinheiro": any(u.dinheiro for u in da_fonte),
+            "situacao": achado.situacao, "usar": achado.usar,
+            "tituloUsar": achado.usar and _titulo_na_base(base, achado.usar), "sugestoes": []})
+    return linhas
+
+
+def _impedimento(
+    usos: list[Uso], bases: list[dict[str, Any]], achados: list[_Achados]
+) -> str | None:
+    """Por que as bases do lado não se juntam: a primeira coluna com nomes diferentes nelas."""
+    for u in usos:
+        titulos: dict[str, str] = {}  # {nome interno: título}, na ordem das bases
+        for base, achado in zip(bases, achados):
+            # Ter a derivada ou só a fonte dela não é diferença: a que falta é criada ao rodar.
+            usar = u.fonte if u.coluna in achado.iguais else achado.de(u).usar
+            if usar:
+                titulos.setdefault(usar, _titulo_na_base(base, usar))
+        if len(titulos) > 1:
+            distintos = len(set(titulos.values())) == len(titulos)
+            return (f"Estas bases chamam a mesma coluna de nomes diferentes: "
+                    f"{_lista(titulos.values() if distintos else titulos)}. "
+                    "Concilie uma de cada vez.")
+    return None
+
+
+def _recusar_repetidas(
+    usos: list[Uso], achados: _Achados, certas: Mapping[Any, Any], base: dict[str, Any]
+) -> None:
+    """ValueError se uma confirmada cai na coluna que outra da mesma chave ou estorno já ocupa.
+
+    Ocupam as confirmadas, as *iguais* e as *lembradas*, também as lembradas em disputa: se uma
+    delas não for trocada junto, a disputa continua depois de gravar.
+    """
+    for lugar, no_lugar in _por_lugar(usos).items():
+        ocupadas: dict[str, dict[str, str]] = {}  # {coluna da base: {fonte: título}}
+        for u in no_lugar:
+            achado = achados.de(u)
+            usar = achado.usar if achado.situacao in (IGUAL, LEMBRADA) else None
+            if achado.situacao != IGUAL:
+                usar = certas.get(u.fonte, usar)
+            if usar:
+                ocupadas.setdefault(usar, {})[u.fonte] = _numa_linha(u.titulo)
+        for usar, fontes in ocupadas.items():
+            if len(fontes) > 1 and not certas.keys().isdisjoint(fontes):
+                onde = "No mesmo estorno" if lugar == fotografia.ESTORNO else "Na mesma chave"
+                quais = _lista(f'de "{titulo}"' for titulo in fontes.values())
+                raise ValueError(f'{onde}, "{_titulo_na_base(base, usar)}" não pode ficar '
+                                 f"no lugar {quais}.")
+
+
+def _numa_linha(titulo: str) -> str:
+    """O cabeçalho da planilha pode ter quebra de linha dentro da célula."""
+    return " ".join(titulo.split())
+
+
+def _titulo_na_base(base: dict[str, Any], coluna: str) -> str:
+    """O título da coluna na base, ou o nome interno se ela não tem um."""
+    return next((t for c in base["colunas"] if c["nome"] == coluna
+                 and (t := _numa_linha(c["titulo"]))), coluna)
+
+
+def _lista(itens: Iterable[str]) -> str:
+    """"A, B e C"."""
+    *primeiros, ultimo = itens
+    return " e ".join([*([", ".join(primeiros)] if primeiros else []), ultimo])

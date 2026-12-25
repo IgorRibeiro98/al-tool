@@ -41,6 +41,11 @@ def partes(lado: dict[str, Any] | None) -> list[dict[str, Any]]:
     return lado.get("partes") or [{"id": lado["id"], "nome": lado.get("nome"), "periodo": None}]
 
 
+def rotulo_da_base(base: dict[str, Any]) -> str:
+    """"Razão, 11/2025": bases de meses diferentes costumam ter o mesmo nome."""
+    return ", ".join(x for x in (base["nome"], base["periodo"]) if x)
+
+
 class Fotografo:
     def __init__(self, store: MetadataStore, configs: ConfigsService) -> None:
         self._store = store
@@ -96,9 +101,19 @@ class Fotografo:
                 raise ValueError(f"Escolha a base {nome}.")
         return out
 
-    def bases(self, job: Any) -> dict[str, list[dict[str, Any]]]:
-        """Cada base participante, com nome, período, tabela atual e colunas."""
-        return {lado: [self._base(i) for i in ids] for lado, ids in self.ids(job).items()}
+    def bases(self, job: Any, *, so_lidas: bool = False) -> dict[str, list[dict[str, Any]]]:
+        """Cada base participante, com nome, período, tabela atual e colunas.
+
+        `so_lidas`: sem as que ainda não foram importadas, em vez de levantar erro por elas.
+        """
+        return {lado: [self._base(i) for i in ids if not so_lidas or not self._por_ler(i)]
+                for lado, ids in self.ids(job).items()}
+
+    def _por_ler(self, base_id: int) -> bool:
+        """A base existe e ainda não foi importada. Da excluída, quem fala é `_base`."""
+        return self._store.query_one(
+            "SELECT 1 FROM bases b WHERE id=? AND (coalesce(tabela_sqlite, '') = '' OR NOT EXISTS "
+            "(SELECT 1 FROM base_columns WHERE base_id = b.id))", (base_id,)) is not None
 
     def importadas(self, job: Any) -> bool:
         return all(self._store.query_one(

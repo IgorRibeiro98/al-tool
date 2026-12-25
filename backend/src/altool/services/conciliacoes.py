@@ -130,6 +130,29 @@ class ConciliacaoService:
                 int(i) for campo in ("basesContabeis", "basesFiscais") for i in body.get(campo) or []])
         return lido
 
+    def conferir_nomes(self, body: dict[str, Any]) -> dict[str, Any]:
+        """O que mudou de nome nas bases do pedido (`Conferencia.conferir`). Não grava nada."""
+        with self._store.tx():  # uma versão só das regras e das bases
+            return self.nomes.conferir(*self._para_conferir(body))
+
+    def confirmar_nomes(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Guarda os nomes em `confirmadas` e devolve a nova conferência.
+
+        TelaAtrasada ou ValueError se algo não serve; aí, nada é gravado.
+        """
+        # Como em `create_job`: outra janela pode mudar a regra ou a base no meio.
+        with self._store.tx():
+            job, bases = self._para_conferir(body)
+            self.nomes.confirmar(job, bases, body.get("confirmadas") or [])
+            return self.nomes.conferir(job, bases)
+
+    def _para_conferir(
+        self, body: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
+        job = self.ler_pedido(body)
+        self._conferir_regras(job)  # antes: `usos` não vê falta em etapa de regra excluída
+        return job, self._fotos.bases(job, so_lidas=True)
+
     def _regras_usadas(self, job: Any) -> dict[str, dict[str, Any] | None]:
         """As das etapas do job, como estão agora. None: não existe mais."""
         etapas = fotografia.etapas(job)
@@ -178,7 +201,7 @@ class ConciliacaoService:
 
             def faltando(existentes: set[str]) -> list[verificacao.Falta]:
                 return verificacao.faltas_da_base(
-                    foto, lado, base["id"], _rotulo_da_base(base), existentes, titulos)
+                    foto, lado, base["id"], fotografia.rotulo_da_base(base), existentes, titulos)
 
             # A tabela pode ter colunas fora da lista (ABS de uma escolha anterior).
             return faltando(colunas) and faltando(colunas | na_tabela(base))
@@ -684,11 +707,6 @@ def _resumo_gravado(job: dict[str, Any]) -> dict[str, Any] | None:
     except ValueError:
         _log.warning("Conciliação %s com o resumo ilegível", job.get("id"))
         return None
-
-
-def _rotulo_da_base(base: dict[str, Any]) -> str:
-    """"Razão, 11/2025": bases de meses diferentes costumam ter o mesmo nome."""
-    return ", ".join(x for x in (base["nome"], base["periodo"]) if x)
 
 
 def _bases_da_foto(foto: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:

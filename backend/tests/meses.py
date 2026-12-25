@@ -66,3 +66,21 @@ class Meses(Cenario):
             "basesFiscais": b if isinstance(b, list) else [b],
             **extra,
         }
+
+    def conferir(self, a: int | list[int], b: int | list[int], **extra: Any) -> dict[str, Any]:
+        return self.concil.conferir_nomes(self.corpo(a, b, **extra))
+
+    def confirmar(
+        self, a: int | list[int], b: int | list[int], base: int, certas: dict[str, str],
+        **extra: Any,
+    ) -> dict[str, Any]:
+        """Confirma {coluna da regra: a da `base`} e devolve a nova conferência."""
+        return self.concil.confirmar_nomes({**self.corpo(a, b, **extra), "confirmadas": [
+            {"baseId": base, "coluna": coluna, "usar": usar} for coluna, usar in certas.items()]})
+
+    def situacoes(
+        self, a: int | list[int], b: int | list[int], **extra: Any
+    ) -> dict[int, dict[str, str]]:
+        """{base: {coluna: situação}}, só com o que mudou de nome."""
+        return {x["baseId"]: {c["coluna"]: c["situacao"] for c in x["colunas"]}
+                for x in self.conferir(a, b, **extra)["bases"]}
