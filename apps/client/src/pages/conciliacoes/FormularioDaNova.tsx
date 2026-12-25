@@ -22,7 +22,7 @@ import { RegrasDaNova } from "./RegrasDaNova";
 import { RodapeDaNova, type Recusa } from "./RodapeDaNova";
 import { DO_LADO, motivoDoLado, oQueVaiAcontecer, PASSOS, problemasDe } from "./textosDaNova";
 import { useNomes } from "./useNomes";
-import { recarregarSeAtrasada } from "./useNova";
+import { recarregarSeAtrasada, telaAtrasada } from "./useNova";
 
 const COLUNAS = "minmax(0,1fr) minmax(320px,1.15fr) minmax(0,1fr)";
 
@@ -60,6 +60,8 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
     const [faltas, setFaltas] = useState<Falta[]>([]);
     const [recusa, setRecusa] = useState<Recusa | null>(null);
     const [nomesEscolhidos, setNomesEscolhidos] = useState<NomesEscolhidos>(state?.nova?.nomes ?? {});
+    /** As bases que tinham nomes por conferir quando a pessoa clicou em Conciliar. */
+    const [cobradas, setCobradas] = useState<number[]>([]);
     const [tentou, setTentou] = useState(false);
 
     const escolha = vigente(escolhida, regras);
@@ -91,6 +93,7 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
         const nova = { ...escolhida, ...campos };
         setEscolhida(nova);
         setFaltas((antes) => aindaFaltam(antes, nova));
+        setCobradas((antes) => antes.filter((i) => nova.a.includes(i) || nova.b.includes(i)));
         setRecusa(null);
     };
 
@@ -141,6 +144,7 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
         setRecusa(null);
         if (Object.keys(problemas).length > 0 || faltaConferir) {
             setTentou(true);
+            setCobradas(LADOS.flatMap((l) => grupos[l].flatMap((g) => g.bases.map((b) => b.id))));
             setRecusados((n) => n + 1);
             return;
         }
@@ -160,6 +164,8 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
                     const ausentes = (erro as { response?: { data?: { faltas?: FaltaDeColuna[] } } }).response?.data?.faltas;
                     if (ausentes?.length) {
                         setFaltas(comAsRegras(ausentes, escolha));
+                        // Se a base tem painel, é ele que aparece no lugar da falta.
+                        setCobradas(ausentes.map((f) => f.baseId));
                         setRecusados((n) => n + 1);
                         return;
                     }
@@ -173,16 +179,26 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
         );
     };
 
-    const escolherNome = (grupo: GrupoDeNomes, coluna: string, usar: string) =>
+    const escolherNome = (grupo: GrupoDeNomes, coluna: string, usar: string) => {
         setNomesEscolhidos((antes) => ({ ...antes, ...Object.fromEntries(grupo.bases.map((b) => [ondeFica(b.id, coluna), usar])) }));
+        setRecusa(null);
+    };
 
     const confirmarNomes = async (confirmadas: NomeConfirmado[]) => {
-        await confirmar(confirmadas);
+        setRecusa(null);
+        try {
+            await confirmar(confirmadas);
+        } catch (erro) {
+            if (!telaAtrasada(erro)) throw erro;
+            // No rodapé: com a regra ou a base de agora, o painel pode nem existir mais.
+            setRecusa({ incerto: false, motivo: mensagemDoErro(erro) ?? "", dosNomes: true });
+            return;
+        }
         // Se um dia a pergunta voltar, é porque a resposta não serviu.
         const gravados = confirmadas.map((c) => ondeFica(c.baseId, c.coluna));
         setNomesEscolhidos((antes) => Object.fromEntries(Object.entries(antes).filter(([onde]) => !gravados.includes(onde))));
+        setCobradas((antes) => antes.filter((i) => !confirmadas.some((c) => c.baseId === i)));
         setFaltas([]);
-        setRecusa(null);
     };
 
     const lado = (qual: Lado) => (
@@ -193,11 +209,14 @@ export function FormularioDaNova({ bases, regras, ultima, de, semDe }: Formulari
             marcadas={marcadas[qual]}
             aoMarcar={(i, sim) => mudar({ [qual]: sim ? [...escolhida[qual], i] : escolhida[qual].filter((outra) => outra !== i) })}
             semUso={motivoDoLado(etapas, qual)}
-            problema={visiveis[qual] ?? impedimento(qual)}
+            problema={visiveis[qual]}
+            impedimento={impedimento(qual)}
             faltas={faltas.filter((f) => f.lado === qual)}
             grupos={grupos[qual]}
             nomes={{
                 escolhidos: nomesEscolhidos,
+                cobradas,
+                esperando: deAntes,
                 aoEscolher: escolherNome,
                 aoConfirmar: confirmarNomes,
                 regras: etapas.flatMap((tipo) => (escolha[tipo] ? [{ tipo, id: escolha[tipo] }] : [])),

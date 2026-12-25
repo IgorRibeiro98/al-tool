@@ -28,8 +28,8 @@ export function useNomes(pedido: PedidoDeConciliacao | null) {
         if (!pedido) return;
         try {
             const resposta = await confirmarNomes({ ...pedido, confirmadas });
-            // Uma conferência pedida antes de gravar não pode chegar por cima desta.
-            await cache.cancelQueries({ queryKey: chave });
+            // Uma conferência pedida antes de gravar, também a de outras bases, não pode chegar por cima desta.
+            await cache.cancelQueries({ queryKey: [CHAVE] });
             cache.setQueryData<ConferenciaDeNomes>(chave, resposta.data);
             // As de outras bases e regras podem ter as mesmas colunas.
             const outras = { queryKey: [CHAVE], predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[1] !== texto };

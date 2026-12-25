@@ -11,12 +11,15 @@ const useRegras = <T>(chave: string, buscar: () => Promise<{ data: T[] }>) =>
 
 const CHAVES_DAS_REGRAS = ["configsConciliacao", "configsEstorno", "configsCancelamento", "configsMapeamento"];
 
+/** Uma regra ou uma base não é mais a que a tela mostrou, e por isso o app recusou. */
+export const telaAtrasada = (erro: unknown) => (erro as { response?: { data?: { codigo?: string } } }).response?.data?.codigo === "TELA_ATRASADA";
+
 /**
- * O app recusou porque uma regra ou uma base não é mais a que a tela mostrou: quando o motivo aparece, a tela já mostra
+ * Se o app recusou por isso, busca tudo de novo: quando o motivo aparece, a tela já mostra
  * todas como estão agora.
  */
 export async function recarregarSeAtrasada(cache: QueryClient, erro: unknown) {
-    if ((erro as { response?: { data?: { codigo?: string } } }).response?.data?.codigo !== "TELA_ATRASADA") return;
+    if (!telaAtrasada(erro)) return;
     await Promise.all([basesQueryKey, ...CHAVES_DAS_REGRAS.map((c) => [c])].map((queryKey) => cache.invalidateQueries({ queryKey })));
 }
 

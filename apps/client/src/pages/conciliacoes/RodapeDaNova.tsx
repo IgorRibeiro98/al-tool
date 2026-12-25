@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Problema } from "./Problema";
 
 /** Por que a API recusou o pedido. `incerto`: não se sabe se ela o atendeu. */
-export type Recusa = { incerto: boolean; motivo: string };
+export type Recusa = { incerto: boolean; motivo: string; /** O que se tentava era gravar os nomes das colunas. */ dosNomes?: boolean };
 
 type RodapeDaNovaProps = {
     frase: string;
@@ -14,13 +14,18 @@ type RodapeDaNovaProps = {
     enviando: boolean;
 };
 
+const comeco = ({ incerto, dosNomes }: Recusa) => {
+    if (dosNomes) return "Os nomes não foram gravados.";
+    return incerto ? "Não dá para saber se a conciliação começou." : "A conciliação não começou.";
+};
+
 export function RodapeDaNova({ frase, recusa, enviando }: RodapeDaNovaProps) {
     return (
         <>
             {recusa && (
                 <div role="alert" className="shrink-0 border-t bg-card px-5 py-3">
                     <Problema className="text-sm">
-                        <span className="font-semibold">{recusa.incerto ? "Não dá para saber se a conciliação começou." : "A conciliação não começou."}</span> {recusa.motivo}
+                        <span className="font-semibold">{comeco(recusa)}</span> {recusa.motivo}
                         {recusa.incerto && (
                             <>
                                 {" Veja em "}

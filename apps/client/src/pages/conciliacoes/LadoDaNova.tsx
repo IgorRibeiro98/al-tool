@@ -28,6 +28,8 @@ type LadoDaNovaProps = {
     /** Por que nenhuma etapa usa este lado; nulo se alguma usa. */
     semUso: string | null;
     problema?: string;
+    /** Por que as marcadas não podem ser juntadas. */
+    impedimento?: string;
     faltas: Falta[];
     /** Os que têm nomes por conferir. */
     grupos: GrupoDeNomes[];
@@ -35,7 +37,7 @@ type LadoDaNovaProps = {
     nomes: Omit<ComponentProps<typeof PainelDosNomes>, "id" | "grupo">;
 };
 
-export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, problema, faltas, grupos, nomes }: LadoDaNovaProps) {
+export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, problema, impedimento: naoSeJuntam, faltas, grupos, nomes }: LadoDaNovaProps) {
     const id = useId();
     const [busca, setBusca] = useState("");
     const importar = useImportar();
@@ -53,7 +55,7 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
     const nadaAchado = busca.trim() !== "" && !bases.some((b) => achada(b, busca));
     const soltas = faltas.filter((f) => !estaMarcada(f.baseId));
     const juntas = !semUso && marcadas.length > 1;
-    const aviso = semUso ? `${id}-uso` : problema ? `${id}-problema` : undefined;
+    const aviso = semUso ? `${id}-uso` : problema || naoSeJuntam ? `${id}-problema` : undefined;
 
     return (
         <div className="flex min-h-0 min-w-0 flex-col text-sm">
@@ -89,12 +91,20 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                             <ColunasQueFaltam faltas={soltas} className="px-2.5 pb-2" />
                         </div>
                     )}
-                    <div data-problema={problema && ""}>
+                    <div data-problema={problema || naoSeJuntam ? "" : undefined}>
                         {problema && (
                             <Problema id={`${id}-problema`} className="px-2.5 pb-2 font-semibold">
                                 {problema}
                             </Problema>
                         )}
+                        {/* Sempre na tela: o leitor só anuncia o que entra num lugar que ele já conhecia. */}
+                        <div role="status">
+                            {naoSeJuntam && (
+                                <Problema id={`${id}-problema`} className="px-2.5 pb-2 font-semibold">
+                                    {naoSeJuntam}
+                                </Problema>
+                            )}
+                        </div>
                         {bases.length === 0 && <p className="px-2.5 pb-3 pt-1">Nenhuma {qual} ainda.</p>}
                         <ul ref={lista} className="space-y-0.5">
                             {naTela.map((b) => {
