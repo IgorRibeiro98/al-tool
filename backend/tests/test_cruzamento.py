@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
+from dataclasses import replace
 
 import duckdb
 import pytest
 
 from altool.engine import cruzamento
 from altool.engine.conciliacao import KeyDef, conciliar_multichave
-from altool.engine.cruzamento import Descartadas, Ligacao, descartadas, ligacoes, protecoes
+from altool.engine.cruzamento import (
+    Descartadas,
+    Ligacao,
+    descartadas,
+    escolher_principal,
+    ligacoes,
+    protecoes,
+)
 from altool.engine.data_store import DuckDBStore
 from altool.engine.notas_da_chave import Contagem, Lado, contar, perdidas
 from altool.engine.valores_da_regra import OpcaoDeValor, Valores, numeros, valores
@@ -378,6 +386,88 @@ def test_amostra_nao_muda_as_contagens(
     assert ligacoes(con, a, b) == [Ligacao(("nota", "nf"), 999, 1000, 1000)]
 
 
+def _principal(con: duckdb.DuckDBPyConnection, a: Lado, b: Lado) -> tuple[str, str]:
+    with numeros(con, a, b) as lidos:
+        par, achados = escolher_principal(con, a, b, ligacoes(con, a, b), lidos)
+        assert achados == valores(con, a, b, [par])
+    return par
+
+
+def _embaralhar(celulas: Sequence[str]) -> list[str]:
+    """As mesmas, em outra ordem, sempre a mesma; o tamanho não é múltiplo de 7."""
+    return [celulas[i * 7 % len(celulas)] for i in range(len(celulas))]
+
+
+def test_numero_da_linha_perde_para_a_nota(con: duckdb.DuckDBPyConnection) -> None:
+    n = 600
+    a = _lado(con, "a", ["valor"], seq=_notas(2 * n, 1), nota=_notas(n) * 2,
+              valor=_valores(n) + ["0"] * n)
+    b = _lado(con, "b", ["total"], linha=_notas(1201, 1), nf=_embaralhar([*_notas(n) * 2, "9"]),
+              total=_embaralhar([*_valores(n), *["0"] * n, "3.33"]))
+    assert ligacoes(con, a, b)[0].par == ("seq", "linha")
+    assert _principal(con, a, b) == ("nota", "nf")
+
+
+def test_nota_em_sequencia_ganha_do_cliente(con: duckdb.DuckDBPyConnection) -> None:
+    n = 600
+    cliente = [str(70000 + i % 150) for i in range(n)]
+    a = _lado(con, "a", ["valor"], cliente=cliente, nota=_notas(n, 1), valor=_valores(n))
+    b = _lado(con, "b", ["total"], cliente=cliente, nf=_notas(n, 1), total=_valores(n))
+    assert _principal(con, a, b) == ("nota", "nf")
+
+
+def test_nota_e_chave_de_acesso_ficam_na_ordem_da_planilha(
+    con: duckdb.DuckDBPyConnection
+) -> None:
+    acesso = [f"35{i:042d}" for i in range(N)]
+    a = _lado(con, "a", ["valor"], nota=_notas(), acesso=acesso, valor=_valores())
+    b = _lado(con, "b", ["total"], acesso=acesso, nf=_notas(), total=_valores())
+    assert _principal(con, a, b) == ("nota", "nf")
+
+
+@pytest.mark.parametrize("notas,ganha", [(100, "lote"), (101, "nota")])
+def test_so_perde_para_mais_do_dobro(
+    con: duckdb.DuckDBPyConnection, notas: int, ganha: str
+) -> None:
+    lote = _notas(notas, 5000)
+    a = _lado(con, "a", ["valor"], lote=lote, nota=_notas(notas), valor=_valores(notas))
+    # Pelo lote, só as 50 primeiras batem.
+    b = _lado(con, "b", ["total"], lote=[*lote[:50], *lote[51:], lote[50]], nota=_notas(notas),
+              total=_valores(notas))
+    assert _principal(con, a, b) == (ganha, ganha)
+
+
+@pytest.mark.parametrize("dinheiro", [[], ["valor"]])
+def test_sem_valor_que_bata_a_ordem_nao_muda(
+    con: duckdb.DuckDBPyConnection, dinheiro: list[str]
+) -> None:
+    a = _lado(con, "a", dinheiro, lote=_notas(), nota=_notas(), valor=["0.10"] * N)
+    b = _lado(con, "b", dinheiro, lote=_notas(), nota=_notas(), valor=["900.10"] * N)
+    assert _principal(con, a, b) == ligacoes(con, a, b)[0].par == ("lote", "lote")
+
+
+def test_so_os_primeiros_sao_contados_e_uma_vez(
+    con: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    contados: list[object] = []
+
+    def contando(*args: object, **pedido: object) -> Valores:
+        contados.append(args[3])
+        return valores(*args, **pedido)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(cruzamento, "valores", contando)
+    a = _lado(con, "a", ["v"], x=_notas(), y=_notas(), v=_valores())
+    b = _lado(con, "b", ["v"], z=_notas(), w=_notas(), v=_valores())
+    achadas = ligacoes(con, a, b)
+    assert len(achadas) == 4
+    with numeros(con, a, b) as lidos:
+        escolher_principal(con, a, b, achadas, lidos)
+        assert contados == [[x.par] for x in achadas[:3]]
+        contados.clear()
+        escolher_principal(con, a, b, achadas[:1], lidos)
+        assert contados == [[achadas[0].par]]
+
+
 NOTA = ("nota", "nf")
 
 
@@ -571,6 +661,32 @@ def test_ate_200_valores(con: duckdb.DuckDBPyConnection, quantos: int, entra: bo
 def test_coluna_sem_titulo_nao_tem_o_mesmo_titulo(con: duckdb.DuckDBPyConnection) -> None:
     a = _lado(con, "a", nota=_notas(), col_2=["1"] * N)
     b = _lado(con, "b", nf=_notas(), col_2=["1"] * N)
+    assert protecoes(con, a, b, NOTA) == []
+
+
+def test_titulo_periodo_com_acento(con: duckdb.DuckDBPyConnection) -> None:
+    def de(k: int) -> list[str]:
+        return [f"{k}-{i % k}" for i in range(N)]
+
+    # "012.2030" não se lê como mês e ano: só o título diz que é o período.
+    iguais = {"c4": de(4), "c5": de(5), "c6": de(6), "per_odo": ["012.2030"] * N}
+    a = _lado(con, "a", nota=_notas(), **iguais)
+    b = _lado(con, "b", nf=_notas(), **iguais)
+    assert protecoes(con, a, b, NOTA) == [("c6", "c6"), ("c5", "c5"), ("c4", "c4")]
+    a, b = (replace(x, titulos={"per_odo": "Período"}) for x in (a, b))
+    assert protecoes(con, a, b, NOTA) == [("per_odo", "per_odo"), ("c6", "c6"), ("c5", "c5")]
+
+
+def test_mesmo_titulo_com_e_sem_acento(con: duckdb.DuckDBPyConnection) -> None:
+    um_so = ["10SP"] * N  # constante: de títulos diferentes, não entra
+    a = _lado(con, "a", nota=_notas(), divis_o=um_so)
+    b = _lado(con, "b", nf=_notas(), divisao=um_so)
+    assert protecoes(con, a, b, NOTA) == []
+    a = replace(a, titulos={"divis_o": "Divisão"})
+    assert protecoes(con, a, replace(b, titulos={"divisao": "Divisao"}), NOTA) == [
+        ("divis_o", "divisao")]
+    # Sem letra nem número, o título não diz nada.
+    a, b = replace(a, titulos={"divis_o": "--"}), replace(b, titulos={"divisao": "**"})
     assert protecoes(con, a, b, NOTA) == []
 
 

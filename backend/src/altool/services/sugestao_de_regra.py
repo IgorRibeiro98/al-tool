@@ -15,7 +15,7 @@ import duckdb
 
 from ..domain.nomes_de_coluna import Coluna, dobrar
 from ..domain.periodo import normalizar_periodo
-from ..engine.cruzamento import descartadas, ligacoes, protecoes
+from ..engine.cruzamento import descartadas, escolher_principal, ligacoes, protecoes
 from ..engine.data_store import DuckDBStore
 from ..engine.notas_da_chave import Lado, Par, contar, perdidas
 from ..engine.pipeline import coluna_de_referencia, documento_sql
@@ -115,10 +115,9 @@ class SugestaoDeRegra:
             achadas = ligacoes(con, la, lb, fora_a=fora_a, fora_b=fora_b)
             if not achadas:
                 raise SemProposta("Nenhuma coluna liga estas duas bases. Crie a regra à mão.")
-            principal = achadas[0].par
-            andamento("Conferindo período e divisão")
             with numeros(con, la, lb, valor) as lidos:
-                achados = valores(con, la, lb, [principal], valor, lidos=lidos)
+                principal, achados = escolher_principal(con, la, lb, achadas, lidos, valor)
+                andamento("Conferindo período e divisão")
                 chave = [principal, *protecoes(con, la, lb, principal, fora_a=fora_a,
                                                fora_b=fora_b, lidos=lidos, da_principal=achados)]
                 andamento("Comparando os valores")
@@ -162,7 +161,8 @@ class SugestaoDeRegra:
              "leituras": base["leituras"]},
             planilha, dos_titulos,
             Lado(tabela, colunas, frozenset(dinheiro), frozenset(monetarias),
-                 frozenset(c for c in dinheiro if usa_ponto_milhar(con, tabela, c))))
+                 frozenset(c for c in dinheiro if usa_ponto_milhar(con, tabela, c)),
+                 {c.nome: c.titulo for c in planilha}))
 
 
 def _exigir_colunas(a: Lado, b: Lado, chave: Sequence[Par] | None, valor: Par | None) -> None:

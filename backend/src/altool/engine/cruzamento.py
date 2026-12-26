@@ -27,6 +27,8 @@ from .valores_da_regra import (
 
 MIN_EM_COMUM = 100
 MIN_DO_MENOR = 0.5  # parte dos valores do lado menor que existe no outro
+MAX_PRINCIPAIS = 3  # ligações em que se conta o valor, para escolher a principal
+VEZES_A_PRIMEIRA = 2  # outra ligação só ganha da primeira batendo em mais do que isso
 AMOSTRA = 3_000  # linhas, no máximo
 MIN_DA_AMOSTRA = 0.95  # das linhas preenchidas, as que contêm o valor ou juntam outras colunas
 MIN_DE_VALORES = 3  # diferentes, para um valor achado só em parte das linhas não ser acaso
@@ -95,6 +97,22 @@ def ligacoes(
     ordenadas = [x[-1] for x in sorted(achadas, key=lambda x: x[:3])]
     return [x for x in ordenadas
             if x.par[0] not in fora_a.juntam and x.par[1] not in fora_b.juntam] or ordenadas
+
+
+def escolher_principal(
+    con: duckdb.DuckDBPyConnection, a: Lado, b: Lado, achadas: Sequence[Ligacao], lidos: Numeros,
+    pedida: Par | None = None,
+) -> tuple[Par, Valores]:
+    """Das `ligacoes`, a coluna principal da chave, e os `valores` só com ela.
+
+    É a primeira, a não ser que com outra batam bem mais notas: o número da linha, de 1 em diante
+    nos dois lados, liga mais do que a nota, mas junta linhas que não têm relação.
+    """
+    contadas = [(x.par, valores(con, a, b, [x.par], pedida, lidos=lidos))
+                for x in achadas[:MAX_PRINCIPAIS]]
+    batem = [max(map(que_batem, v.opcoes), default=0) for _, v in contadas]
+    melhor = max(batem)
+    return contadas[batem.index(melhor) if melhor > VEZES_A_PRIMEIRA * batem[0] else 0]
 
 
 def _distintos(
@@ -390,8 +408,9 @@ def _que_concordam(
     achadas = []
     for i, j, notas, raras, todas_raras, la, lb in linhas:
         par = x, y = cols_a[i], cols_b[j]
-        periodo = _e_periodo(x, de_a[x]) and _e_periodo(y, de_b[y])
-        titulo = dobrar(x) == dobrar(y) and not nome_de_sem_titulo(x)
+        tx, ty = a.titulo(x), b.titulo(y)
+        periodo = _e_periodo(tx, de_a[x]) and _e_periodo(ty, de_b[y])
+        titulo = dobrar(tx) == dobrar(ty) != "" and not nome_de_sem_titulo(tx)
         if not ao_menos(notas, MIN_MANTIDO_NA_AMOSTRA, amostra):
             continue
         # Uma nota enorme pesa demais nas linhas da amostra: só decide sem outro indício.
@@ -405,5 +424,5 @@ def _que_concordam(
     return [(par, periodo) for _, par, periodo in sorted(achadas)]
 
 
-def _e_periodo(coluna: str, vistos: frozenset[str]) -> bool:
-    return "periodo" in dobrar(coluna) or all(normalizar_periodo(x) for x in vistos)
+def _e_periodo(titulo: str, vistos: frozenset[str]) -> bool:
+    return "periodo" in dobrar(titulo) or all(normalizar_periodo(x) for x in vistos)

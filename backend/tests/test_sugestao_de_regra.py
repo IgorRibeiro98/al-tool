@@ -205,6 +205,22 @@ def test_soma_do_estorno_sem_valor_claro_e_a_primeira_de_dinheiro(c: Cenario) ->
     assert achado and achado["soma"] == "montante"
 
 
+def test_numero_da_linha_nao_e_a_principal(c: Cenario) -> None:
+    # Cada nota tem duas linhas, e a B está na ordem contrária.
+    a, b = (_base(c, tipo, {
+        "Linha": [str(i + 1) for i in range(2 * N)], "Nota": (_notas() * 2)[::passo],
+        "Valor": [*_valores(), *[0] * N][::passo]})
+        for tipo, passo in (("CONTABIL", 1), ("FISCAL", -1)))
+    proposta = _montar(c, a, b)
+    assert [x["a"] for x in proposta["chave"]] == ["nota"]
+    assert proposta["valor"]["clara"] and proposta["contagem"]["emComum"] == N
+
+
+def test_titulo_com_acento_chega_a_comparacao(c: Cenario) -> None:
+    a, b = _simples(c, de_a={"Divisão": ["10SP"] * N}, de_b={"DIVISAO": ["10SP"] * N})
+    assert [x["tituloB"] for x in _montar(c, a, b)["chave"]] == ["Nº da nota", "DIVISAO"]
+
+
 def test_sem_ligacao(c: Cenario) -> None:
     a, b = _simples(c, de_b={"Nº da nota": _notas(inicio=90000)})
     with pytest.raises(SemProposta) as erro:

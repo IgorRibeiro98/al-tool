@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import duckdb
 
@@ -21,6 +21,10 @@ class Lado:
     dinheiro: frozenset[str]  # marcadas na base, ou que parecem dinheiro
     monetarias: frozenset[str]  # só as marcadas: comparam por valor na chave
     milhar: frozenset[str]  # "1.234" é 1234
+    titulos: Mapping[str, str] = field(default_factory=dict)  # os da planilha, das que têm
+
+    def titulo(self, coluna: str) -> str:
+        return self.titulos.get(coluna) or coluna
 
 
 Par = tuple[str, str]  # (coluna de A, coluna de B)
