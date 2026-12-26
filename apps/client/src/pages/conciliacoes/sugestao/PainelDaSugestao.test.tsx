@@ -173,6 +173,7 @@ const escolher = async (usuario: Usuario, qual: string, opcaoNova: string) => {
 };
 const buscas = () => vi.mocked(comecarBusca).mock.calls.map(([p]) => p);
 const enviados = () => vi.mocked(salvarSugestao).mock.calls.map(([p]) => p);
+const SUMIU = "Uma das colunas escolhidas não está mais na base. Procure de novo.";
 const CHAVE = [["nota_fiscal", "n__da_nota"], ["per_odo", "per_odo"], ["divis_o", "divis_o"]];
 
 describe("a busca", () => {
@@ -298,7 +299,7 @@ describe("a proposta", () => {
         expect(caixa("Cancelamento")).toBeChecked();
         expect(caixa("Cancelamento")).toHaveAccessibleDescription(/Cancelada = S\s*tira 1\.548 linhas da conta/);
         expect(caixa("Estorno")).not.toBeChecked();
-        expect(caixa("Estorno")).toHaveAccessibleDescription(/Estorno c\/ e Nº doc\.\s*Não há estornos nestas bases para confirmar/);
+        expect(caixa("Estorno")).toHaveAccessibleDescription(/Estorno c\/ e Nº doc\., somando Montante\s*Não há estornos nestas bases para confirmar/);
     });
 
     it("sem coluna de cancelamento nem de estorno, as etapas não aparecem", async () => {
@@ -311,7 +312,7 @@ describe("a proposta", () => {
     it("quase empate: nada marcado, e Salvar pede a coluna de valor", async () => {
         respostas = [pronta(EM_DUVIDA)];
         const { usuario } = await comProposta();
-        expect(screen.getByText("Duas opções quase empatam. Escolha a certa.")).toBeInTheDocument();
+        expect(screen.getByText("Mais de uma opção bate em muitas notas. Escolha a certa.")).toBeInTheDocument();
         for (const opcaoDeValor of screen.getAllByRole("radio")) expect(opcaoDeValor).not.toBeChecked();
         await usuario.click(salvar());
         expect(screen.getByText("Escolha a coluna de valor.")).toBeInTheDocument();
@@ -396,6 +397,66 @@ describe("outra coluna de valor", () => {
         await escolher(usuario, "Valor na contábil", "Montante");
         await escolher(usuario, "Valor na fiscal", "ICMS ST ajustado");
         expect(radio("Montante = ICMS ST ajustado")).toBeChecked();
+        expect(comecarBusca).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("o valor durante e depois de uma contagem", () => {
+    it("a escolhida enquanto conta outra chave vai numa busca nova, e nunca fica sem contagem", async () => {
+        const velha = adiada();
+        const nova = adiada();
+        respostas = [pronta(EM_DUVIDA), velha.promessa, nova.promessa];
+        const { usuario } = await comProposta();
+        await usuario.click(radio("Outra coluna"));
+        await usuario.click(botao("Remover Divisão da chave"));
+        await escolher(usuario, "Valor na contábil", "Montante");
+        await escolher(usuario, "Valor na fiscal", "ICMS ST ajustado"); // está na lista da chave de antes
+        expect(buscas()[2]).toEqual({ a: [1, 3], b: [2], chave: CHAVE.slice(0, 2), valor: ["montante", "icms_st_ajustado"] });
+        const semDivisao = { chave: [NOTA, PERIODO] };
+        await act(async () => velha.responder(resposta(pronta(proposta({ ...semDivisao, valor: { clara: false, opcoes: [ST] } })))));
+        await act(async () => nova.responder(resposta(pronta(proposta({ ...semDivisao, valor: { clara: false, opcoes: [ST, { ...CONV, batem: 2 }] } })))));
+        expect(radio("Montante = ICMS ST ajustado")).toBeChecked();
+        expect(radio("Montante = ICMS ST ajustado")).toHaveFocus();
+        await usuario.click(salvar());
+        expect(enviados()[0].valor.b).toBe("icms_st_ajustado");
+    });
+
+    it("se a escolhida não vier na resposta, Salvar diz o que falta", async () => {
+        respostas = [pronta(EM_DUVIDA)]; // a segunda resposta também vem sem o frete
+        const { usuario } = await comProposta();
+        await usuario.click(radio("Outra coluna"));
+        await escolher(usuario, "Valor na contábil", "Montante");
+        await escolher(usuario, "Valor na fiscal", "Frete");
+        await waitFor(() => expect(salvar()).not.toHaveAttribute("aria-disabled"));
+        await usuario.click(salvar());
+        expect(screen.getByText("Escolha a coluna de valor.")).toBeInTheDocument();
+        expect(campo("Valor na fiscal")).toHaveFocus();
+    });
+
+    const LIQUIDO = { ...ST, a: "liquido", tituloA: "Líquido" };
+    const estorno = (soma: string, titulo: string) => ({ ...proposta().estorno!, soma, titulos: { ...proposta().estorno!.titulos, soma: titulo } });
+
+    it("outra coluna da contábil conta o estorno de novo, com a soma dela", async () => {
+        const valor = { clara: false, opcoes: [ST, LIQUIDO] };
+        const contando = adiada();
+        respostas = [pronta(proposta({ valor })), contando.promessa];
+        const { usuario } = await comProposta();
+        await usuario.click(radio("Montante = ICMS ST"));
+        expect(comecarBusca).toHaveBeenCalledTimes(1); // é a que o estorno já soma
+        await usuario.click(radio("Líquido = ICMS ST"));
+        expect(buscas()[1]).toEqual({ a: [1, 3], b: [2], chave: CHAVE, valor: ["liquido", "icms_st"] });
+        expect(caixa("Estorno")).toHaveAccessibleDescription(/Contando de novo/);
+        await act(async () => contando.responder(resposta(pronta(proposta({ valor, estorno: { ...estorno("liquido", "Líquido"), comPar: 2, marcada: true } })))));
+        expect(caixa("Estorno")).toHaveAccessibleDescription(/somando Líquido\s*anula 2 documentos/);
+        expect(radio("Líquido = ICMS ST")).toBeChecked();
+        await usuario.click(salvar());
+        expect(enviados()[0].estorno!.soma).toBe("liquido");
+    });
+
+    it("sem estorno na proposta, trocar de opção não conta nada", async () => {
+        respostas = [pronta(proposta({ estorno: null, valor: { clara: false, opcoes: [ST, LIQUIDO] } }))];
+        const { usuario } = await comProposta();
+        await usuario.click(radio("Líquido = ICMS ST"));
         expect(comecarBusca).toHaveBeenCalledTimes(1);
     });
 });
@@ -501,17 +562,63 @@ describe("mexer na chave", () => {
         await waitFor(() => expect(salvar()).not.toHaveAttribute("aria-disabled"));
     });
 
-    it("não deu para contar as escolhidas: procurar de novo é do zero, e o nome fica", async () => {
-        const sumiu = "Uma das colunas escolhidas não está mais na base. Procure de novo.";
+    const falhou = (erro: string) => resposta({ estado: "falhou", etapa: null, proposta: null, erro });
+    const SEM_MEMORIA = "Faltou memória para procurar.";
+    const VOLTARAM = "A chave e o valor voltaram ao que o app propôs.";
+
+    it("falhou uma vez: procurar de novo repete com as escolhas da pessoa", async () => {
+        respostas = [pronta(EM_DUVIDA)];
+        const { usuario } = await comProposta();
+        await usuario.click(radio("Montante = ICMS ST ajustado"));
+        vi.mocked(lerBusca).mockResolvedValueOnce(falhou(SEM_MEMORIA));
+        await usuario.click(botao("Remover Divisão da chave"));
+        expect(await screen.findByRole("alert")).toHaveTextContent(SEM_MEMORIA);
+        await usuario.click(botao("Procurar de novo"));
+        expect(buscas()[2]).toEqual({ a: [1, 3], b: [2], chave: CHAVE.slice(0, 2), valor: ["montante", "icms_st_ajustado"] });
+        await waitFor(() => expect(salvar()).not.toHaveAttribute("aria-disabled"));
+        expect(radio("Montante = ICMS ST ajustado")).toBeChecked();
+        expect(screen.queryByText(VOLTARAM)).toBeNull();
+    });
+
+    it("o mesmo pedido falhou duas vezes: do zero, sem perder o nome nem as etapas, e a tela diz o que voltou", async () => {
         const { usuario } = await comProposta();
         await usuario.type(screen.getByRole("textbox", { name: "Nome da regra" }), " 2");
-        vi.mocked(lerBusca).mockResolvedValueOnce(resposta({ estado: "falhou", etapa: null, proposta: null, erro: sumiu }));
+        await usuario.click(caixa("Cancelamento"));
+        await usuario.click(caixa("Estorno"));
+        vi.mocked(lerBusca).mockResolvedValueOnce(falhou(SEM_MEMORIA)).mockResolvedValueOnce(falhou(SEM_MEMORIA));
         await usuario.click(botao("Remover Divisão da chave"));
-        expect(await screen.findByRole("alert")).toHaveTextContent(sumiu);
-        await usuario.click(botao("Procurar de novo"));
-        expect(buscas()[2]).toEqual({ a: [1, 3], b: [2] });
+        await usuario.click(await screen.findByRole("button", { name: "Procurar de novo" }));
+        await usuario.click(await screen.findByRole("button", { name: "Procurar de novo" }));
+        expect(buscas()[3]).toEqual({ a: [1, 3], b: [2] });
         expect(await screen.findByRole("textbox", { name: "Nome da regra" })).toHaveValue("Razão × Livro 2");
         expect(campo("3ª coluna da chave, contábil")).toBeInTheDocument();
+        expect(caixa("Cancelamento")).not.toBeChecked();
+        expect(caixa("Estorno")).toBeChecked();
+        expect(screen.getByText(VOLTARAM)).toHaveAttribute("role", "status");
+        await usuario.click(caixa("Estorno"));
+        expect(screen.queryByText(VOLTARAM)).toBeNull();
+    });
+
+    it("falhar com outro pedido não conta como a segunda vez", async () => {
+        const { usuario } = await comProposta();
+        vi.mocked(lerBusca).mockResolvedValueOnce(falhou(SEM_MEMORIA)).mockResolvedValueOnce(falhou(SEM_MEMORIA));
+        await usuario.click(botao("Remover Divisão da chave"));
+        await screen.findByRole("alert");
+        await usuario.click(botao("Remover Período da chave"));
+        await usuario.click(await screen.findByRole("button", { name: "Procurar de novo" }));
+        expect(buscas()[3].chave).toEqual(CHAVE.slice(0, 1));
+    });
+
+    it("a coluna escolhida saiu da base: a tela lê as colunas de novo", async () => {
+        const { usuario } = await comProposta();
+        vi.mocked(lerBusca).mockResolvedValueOnce(falhou(SUMIU));
+        vi.mocked(getBaseColumns).mockImplementation(async (id) =>
+            resposta({ data: id === 1 ? DA_CONTABIL.filter((c) => c.sqlite_name !== "empresa") : DA_FISCAL }),
+        );
+        await escolher(usuario, "3ª coluna da chave, contábil", "Empresa");
+        expect(await screen.findByRole("alert")).toHaveTextContent(SUMIU);
+        await waitFor(() => expect(campo("3ª coluna da chave, contábil")).toHaveTextContent("Não está mais na base"));
+        expect(botao("Procurar de novo")).toBeInTheDocument();
     });
 });
 
@@ -593,6 +700,42 @@ describe("salvar", () => {
         await waitFor(() => expect(getBaseColumns).toHaveBeenCalledTimes(4)); // as colunas também podem ser outras
     });
 
+    it.each([
+        ["a base mudou", 409, "Uma das bases mudou depois da busca. Procure de novo."],
+        ["uma coluna saiu da base", 400, SUMIU],
+    ])("%s: só uma busca nova libera Salvar", async (_, status, dito) => {
+        vi.mocked(salvarSugestao).mockRejectedValueOnce(recusa(status, { error: dito }));
+        const { usuario } = await comProposta();
+        await usuario.click(salvar());
+        expect(await screen.findByRole("alert")).toHaveTextContent(dito);
+        await waitFor(() => expect(getBaseColumns).toHaveBeenCalledTimes(4));
+        await usuario.click(caixa("Cancelamento"));
+        expect(screen.getByRole("alert")).toHaveTextContent(dito);
+        expect(salvar()).toHaveAttribute("aria-disabled", "true");
+        await usuario.click(salvar());
+        expect(salvarSugestao).toHaveBeenCalledTimes(1);
+        await usuario.click(botao("Procurar de novo"));
+        await waitFor(() => expect(salvar()).not.toHaveAttribute("aria-disabled"));
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(caixa("Cancelamento")).not.toBeChecked();
+    });
+
+    it("o campo que se abre depois de um Salvar recusado ainda não tem erro", async () => {
+        respostas = [pronta(EM_DUVIDA)];
+        const { usuario } = await comProposta();
+        await usuario.click(salvar());
+        await usuario.click(botao("Acrescentar coluna"));
+        expect(campo("4ª coluna da chave, contábil")).not.toHaveAttribute("aria-invalid");
+        expect(screen.getByText("Escolha a coluna de valor.")).toBeInTheDocument();
+        await usuario.click(radio("Outra coluna"));
+        expect(campo("Valor na contábil")).not.toHaveAttribute("aria-invalid");
+        await usuario.click(salvar());
+        expect(campo("4ª coluna da chave, contábil")).toHaveAttribute("aria-invalid", "true");
+        await usuario.click(botao("Remover a coluna nova"));
+        await usuario.click(botao("Acrescentar coluna"));
+        expect(campo("4ª coluna da chave, contábil")).not.toHaveAttribute("aria-invalid");
+    });
+
     it("sem resposta: tentar de novo envia as mesmas escolhas", async () => {
         respostas = [pronta(EM_DUVIDA)];
         vi.mocked(salvarSugestao).mockRejectedValueOnce(new Error("rede"));
@@ -644,8 +787,9 @@ describe("os textos", () => {
     it("por que o valor não vem marcado", () => {
         const com = (clara: boolean, ...opcoes: OpcaoDeValor[]) => porQueEscolher(proposta({ valor: { clara, opcoes } }));
         expect(com(true, ST, CONV)).toBeNull();
-        expect(com(false, opcao("frete", "Frete", 10))).toBe("A que mais bate não chega à metade das notas. Escolha a certa.");
-        expect(com(false, ST, CONV, { ...FRETE, trocado: 8_000 })).toBe("Estas opções quase empatam. Escolha a certa.");
+        expect(com(false, opcao("frete", "Frete", 10))).toBe("A que mais bate não chega à metade das notas em comum. Escolha a certa.");
+        expect(com(false, ST, CONV, { ...FRETE, batem: 3 })).toBe("Mais de uma opção bate em muitas notas. Escolha a certa.");
+        expect(com(false, { ...ST, batem: 9_000 }, { ...CONV, batem: 4_500 })).toBe("Mais de uma opção bate em muitas notas. Escolha a certa.");
         expect(com(false, FRETE)).toBeNull();
     });
 });

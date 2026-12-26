@@ -44,8 +44,8 @@ export function lerProposta(proposta: Proposta, escolhas: Escolhas) {
     const { outra, cancelado } = escolhas;
     // Escolhidas as duas, os campos esperam a contagem delas chegar.
     const escolhendo = outra ? !achar(outra) : opcoes.length === 0;
-    const daPessoa = escolhas.valor && achar(escolhas.valor);
-    const valor = escolhendo ? null : (daPessoa ?? (clara ? opcoes[0] : null));
+    const doApp = clara ? opcoes[0] : null;
+    const valor = escolhendo ? null : ((escolhas.valor ? achar(escolhas.valor) : doApp) ?? null);
     const { sinal } = escolhas;
     const { cancelamento, estorno } = proposta;
     const valorDeCancelada = (cancelado && cancelamento?.valores.some((v) => v.valor === cancelado) ? cancelado : cancelamento?.cancelado) ?? "";
@@ -64,6 +64,9 @@ export function lerProposta(proposta: Proposta, escolhas: Escolhas) {
     };
 }
 export type Lida = ReturnType<typeof lerProposta>;
+
+/** O estorno proposto soma outra coluna: com este valor, a prova dele é outra. */
+export const mudaOEstorno = ({ estorno }: Proposta, valor: ParDeColunas) => !!estorno && estorno.soma !== valor.a;
 
 /** O que contar de novo. Se ela não mexeu nas colunas, a busca é do zero. */
 export function oQueProcurar(proposta: Proposta | null, escolhas: Escolhas): OQueProcurar {
@@ -88,6 +91,15 @@ export function paraSalvar({ bases, cancelamento, estorno }: Proposta, lida: Lid
 }
 
 // ---------------------------------------------------------------- textos
+
+/** Como o servidor começa a frase, na busca e ao salvar. Não há código para ela. */
+export const colunaSumiu = (texto: string) => texto.startsWith("Uma das colunas escolhidas não está mais na base");
+
+type ColunasDoLado = { planilha?: unknown[]; falha?: unknown };
+/** Para o campo de coluna, enquanto as opções não chegam. */
+export const convite = ({ planilha, falha }: ColunasDoLado) => (planilha ? "Escolha a coluna" : falha ? "Não carregou" : "Carregando");
+/** No lugar da escolhida que a proposta não intitula e a planilha não tem. */
+export const sumida = ({ planilha }: ColunasDoLado) => (planilha ? "Não está mais na base" : "Carregando");
 
 const comPeriodo = ({ nome, periodo }: BaseDaProposta) => (periodo && !nome.includes(periodo) ? `${nome} ${periodo}` : nome);
 export const tituloDaProposta = ({ bases }: Proposta) => `Regra proposta para ${comPeriodo(bases.a)} × ${comPeriodo(bases.b)}`;
@@ -128,10 +140,9 @@ export function porQueEscolher({ valor: { clara, opcoes }, contagem }: Proposta)
     if (opcoes.length === 0) return "Nenhuma coluna de valor bate. Escolha as duas.";
     const primeira = Math.max(...opcoes.map(maisBate));
     if (primeira === 0) return null; // só há a que a pessoa escolheu, e ela já diz que não bate
-    if (primeira * 2 < contagem.emComum) return "A que mais bate não chega à metade das notas. Escolha a certa.";
-    const empatam = opcoes.filter((o) => maisBate(o) * 2 >= primeira).length;
-    if (empatam < 2) return null;
-    return `${empatam === 2 ? "Duas opções" : "Estas opções"} quase empatam. Escolha a certa.`;
+    if (primeira * 2 < contagem.emComum) return "A que mais bate não chega à metade das notas em comum. Escolha a certa.";
+    const perto = opcoes.filter((o) => maisBate(o) * 2 >= primeira).length;
+    return perto > 1 ? "Mais de uma opção bate em muitas notas. Escolha a certa." : null;
 }
 
 export function provaDoCancelamento({ valores }: NonNullable<Proposta["cancelamento"]>, cancelado: string) {

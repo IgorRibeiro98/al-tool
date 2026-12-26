@@ -1,41 +1,36 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { BarraEmCurso } from "@/components/razonete/BarraEmCurso";
 import { Campo } from "@/components/razonete/Campo";
 import { CampoDeEscolha } from "@/components/razonete/CampoDeEscolha";
-import { Opcao, OpcaoUnica } from "@/components/razonete/Opcao";
+import { Opcao } from "@/components/razonete/Opcao";
 import { PainelLateral } from "@/components/razonete/PainelLateral";
 import { Button } from "@/components/ui/button";
-import { RadioGroup } from "@/components/ui/radio-group";
 import { basesQueryKey } from "@/hooks/useBases";
 import { explicarFalha, mensagemDoErro } from "@/hooks/useNotas";
-import { LADOS, NOME_DO_LADO, quantasLinhas, type Lado } from "@/lib/bases";
-import type { ParDeColunas, Proposta, RegraSalva } from "@/services/sugestaoDeRegraService";
-import { Acao } from "../../regras/CamposDaRegra";
+import { LADOS, quantasLinhas } from "@/lib/bases";
+import type { RegraSalva } from "@/services/sugestaoDeRegraService";
 import { useColunasDaPlanilha } from "../colunasDaPlanilha";
 import { Problema } from "../Problema";
+import { Chave } from "./Chave";
+import type { APropostaProps, Impede, Partes } from "./partes";
 import {
-    completo,
-    deMesmoConteudo,
+    colunaSumiu,
     lerProposta,
+    mudaOEstorno,
     NADA_MUDOU,
     oQueProcurar,
     paraSalvar,
-    porQueEscolher,
-    provaDaPrincipal,
-    provaDaProtecao,
     provaDoCancelamento,
     provaDoEstorno,
-    provaDoValor,
-    provaDasPerdidas,
-    provaDasProtecoes,
     tituloDaProposta,
     VAZIO,
     type Escolhas,
     type Lida,
 } from "./proposta";
 import { useSugestao, type BasesDaBusca } from "./useSugestao";
+import { Valor } from "./Valor";
 
 type PainelDaSugestaoProps = {
     aberto: boolean;
@@ -47,8 +42,12 @@ type PainelDaSugestaoProps = {
 };
 
 /** O que deu errado ao salvar, e o que a pessoa pode fazer. Sem `saida`, é corrigir e salvar de novo. */
-type FalhaAoSalvar = { texto: string; saida?: "Procurar de novo" | "Tentar de novo" };
-type Impede = { campo: string; texto: string };
+type FalhaAoSalvar = {
+    texto: string;
+    saida?: "Procurar de novo" | "Tentar de novo";
+    /** A base não é mais a da busca: até procurar de novo, salvar daria o mesmo erro. */
+    velha?: boolean;
+};
 
 function oQueFalta(lida: Lida, { nova, outra }: Escolhas): Impede[] {
     const falta = (sim: boolean, campo: string, texto: string) => (sim ? [{ campo, texto }] : []);
@@ -66,7 +65,10 @@ export function PainelDaSugestao({ aberto, bases, aoFechar, aoSalvar }: PainelDa
     const { proposta } = busca;
     const cache = useQueryClient();
     const [escolhas, setEscolhas] = useState(NADA_MUDOU);
-    const [tentou, setTentou] = useState(false);
+    /** Os campos que impediram o último Salvar. O que se abriu depois dele ainda não tem erro. */
+    const [cobrados, setCobrados] = useState<string[]>([]);
+    /** A chave e o valor da pessoa não puderam ser contados, e a busca recomeçou sem eles. */
+    const [voltou, setVoltou] = useState(false);
     const [falha, setFalha] = useState<FalhaAoSalvar | null>(null);
     const [salvando, setSalvando] = useState(false);
     // O estado só chega na próxima renderização, e o segundo clique de um duplo vem antes dela.
@@ -90,7 +92,8 @@ export function PainelDaSugestao({ aberto, bases, aoFechar, aoSalvar }: PainelDa
     useLayoutEffect(() => {
         if (!aberto) return;
         setEscolhas(NADA_MUDOU);
-        setTentou(false);
+        setCobrados([]);
+        setVoltou(false);
         setFalha(null);
         setSalva(null);
         void comecar();
@@ -101,17 +104,29 @@ export function PainelDaSugestao({ aberto, bases, aoFechar, aoSalvar }: PainelDa
     const impedem = lida ? oQueFalta(lida, escolhas) : [];
     const procurando = busca.estado === "procurando";
 
+    /** As colunas que a tela conhece podem ser as de antes. */
+    const lerColunas = useCallback(() => void cache.invalidateQueries({ queryKey: basesQueryKey }), [cache]);
+    const falhaDaBusca = busca.falha;
+    useEffect(() => {
+        if (falhaDaBusca && colunaSumiu(falhaDaBusca.texto)) lerColunas();
+    }, [falhaDaBusca, lerColunas]);
+
     const mudar = (partes: Partial<Escolhas>, procurar = false) => {
         const novas = { ...escolhas, ...partes };
         setEscolhas(novas);
-        setFalha(null);
+        setVoltou(false);
+        setFalha((f) => (f?.velha && !procurar ? f : null));
+        const abriu = partes.nova === VAZIO ? "chave-" : partes.outra === VAZIO ? "valor" : null;
+        if (abriu) setCobrados((campos) => campos.filter((c) => !c.startsWith(abriu)));
         if (procurar) void comecar(oQueProcurar(proposta, novas));
     };
     const procurarDeNovo = () => {
         focar("cancelar"); // o botão clicado vai sumir
         if (busca.falha?.definitiva) {
-            setTentou(false);
-            setEscolhas({ ...NADA_MUDOU, nome: escolhas.nome });
+            const { nome, cancelar: tirar, cancelado, estornar } = escolhas;
+            setCobrados([]);
+            setVoltou(voltou || !!escolhas.chave || !!escolhas.valor);
+            setEscolhas({ ...NADA_MUDOU, nome, cancelar: tirar, cancelado, estornar });
             setFalha(null);
             void comecar();
         } else mudar({}, true);
@@ -126,12 +141,12 @@ export function PainelDaSugestao({ aberto, bases, aoFechar, aoSalvar }: PainelDa
         try {
             return await enviar(paraSalvar(proposta!, lida!));
         } catch (erro) {
-            const resposta = (erro as { response?: { status?: number } })?.response;
-            if (resposta?.status === 409) {
-                // As colunas que a tela conhece podem ser as de antes.
-                void cache.invalidateQueries({ queryKey: basesQueryKey });
-                setFalha({ texto: mensagemDoErro(erro) ?? "Uma das bases mudou depois da busca.", saida: "Procurar de novo" });
-            } else if (resposta?.status === 400 && mensagemDoErro(erro)) setFalha({ texto: mensagemDoErro(erro)! });
+            const status = (erro as { response?: { status?: number } })?.response?.status;
+            const dito = mensagemDoErro(erro);
+            if (status === 409 || (dito && colunaSumiu(dito))) {
+                lerColunas();
+                setFalha({ texto: dito ?? "Uma das bases mudou depois da busca.", saida: "Procurar de novo", velha: true });
+            } else if (status === 400 && dito) setFalha({ texto: dito });
             else setFalha({ texto: explicarFalha("Não foi possível salvar a regra", erro), saida: "Tentar de novo" });
             return null;
         }
@@ -139,8 +154,8 @@ export function PainelDaSugestao({ aberto, bases, aoFechar, aoSalvar }: PainelDa
     const salvar = async () => {
         if (!aberto || ocupado.current) return;
         if (!salva) {
-            if (busca.estado !== "pronta") return;
-            setTentou(true);
+            if (busca.estado !== "pronta" || falha?.velha) return;
+            setCobrados(impedem.map((i) => i.campo));
             if (impedem.length > 0) return focar(impedem[0].campo);
         }
         ocupado.current = true;
@@ -175,8 +190,8 @@ export function PainelDaSugestao({ aberto, bases, aoFechar, aoSalvar }: PainelDa
             )}
         </div>
     );
-    const situacao = salvando ? "Salvando" : procurando && proposta ? busca.etapa : "";
-    const parado = salvando || busca.estado !== "pronta";
+    const situacao = salvando ? "Salvando" : procurando && proposta ? busca.etapa : voltou && proposta ? "A chave e o valor voltaram ao que o app propôs." : "";
+    const parado = salvando || busca.estado !== "pronta" || !!falha?.velha;
 
     return (
         <PainelLateral
@@ -217,7 +232,7 @@ export function PainelDaSugestao({ aberto, bases, aoFechar, aoSalvar }: PainelDa
                         {...{ proposta, escolhas, lida, mudar, refDe }}
                         focarDepois={(campo) => (depois.current = campo)}
                         contagem={procurando ? "chegando" : busca.estado === "pronta" ? "pronta" : "sem"}
-                        erros={tentou ? impedem : []}
+                        erros={impedem.filter((i) => cobrados.includes(i.campo))}
                     />
                 </fieldset>
             ) : (
@@ -235,25 +250,6 @@ export function PainelDaSugestao({ aberto, bases, aoFechar, aoSalvar }: PainelDa
     );
 }
 
-type APropostaProps = {
-    proposta: Proposta;
-    escolhas: Escolhas;
-    lida: Lida;
-    /** `procurar`: a mudança pede contagens novas. */
-    mudar: (partes: Partial<Escolhas>, procurar?: boolean) => void;
-    /** Se as contagens da proposta são as do que está na tela. */
-    contagem: "chegando" | "pronta" | "sem";
-    erros: Impede[];
-    refDe: (campo: string) => (elemento: HTMLElement | null) => void;
-    focarDepois: (campo: string) => void;
-};
-type Partes = APropostaProps & {
-    lados: Record<Lado, ReturnType<typeof useColunasDaPlanilha>>;
-    /** O texto, se a contagem é a do que está na tela. */
-    contado: (texto: string) => string;
-    erroDe: (campo: string) => string | undefined;
-};
-
 function AProposta(props: APropostaProps) {
     const { proposta, lida, escolhas, mudar, contagem, erros, refDe } = props;
     const partes: Partes = {
@@ -263,6 +259,7 @@ function AProposta(props: APropostaProps) {
         erroDe: (campo) => erros.find((e) => e.campo === campo)?.texto,
     };
     const { cancelamento, estorno } = proposta;
+    const outraSoma = !!lida.valor && mudaOEstorno(proposta, lida.valor);
     return (
         <>
             {proposta.aviso && <p className="mb-4 leading-5">{proposta.aviso}</p>}
@@ -309,9 +306,9 @@ function AProposta(props: APropostaProps) {
                                     <>
                                         <span className="block">
                                             {estorno.titulos.estornoC} e {estorno.titulos.documento}
-                                            {lida.valor && lida.valor.a !== estorno.soma && `, somando ${estorno.titulos.soma}`}
+                                            {!outraSoma && `, somando ${estorno.titulos.soma}`}
                                         </span>
-                                        <span className="block">{provaDoEstorno(estorno)}</span>
+                                        <span className="block">{outraSoma ? partes.contado(provaDoEstorno(estorno)) : provaDoEstorno(estorno)}</span>
                                     </>
                                 }
                                 marcada={lida.estornar}
@@ -344,223 +341,5 @@ function Parte({ titulo, children }: { titulo: string; children: ReactNode }) {
             </h3>
             {children}
         </section>
-    );
-}
-
-const Prova = ({ children }: { children: ReactNode }) => <p className="text-[13px] leading-5 [overflow-wrap:anywhere]">{children}</p>;
-
-/** Um par de colunas, a da contábil e a da fiscal. */
-const DOIS_LADOS = "grid grid-cols-[minmax(0,1fr)_1rem_minmax(0,1fr)] gap-x-2";
-
-function Chave({ proposta, escolhas, lida, mudar, lados, contagem, contado, erroDe, refDe, focarDepois }: Partes) {
-    const { nova } = escolhas;
-    const linhas = nova ? [...lida.chave, nova] : lida.chave;
-    const tituloDa = (l: Lado, coluna: string) => {
-        const daProposta = proposta.chave.find((c) => c[l] === coluna);
-        return lados[l].planilha?.find((o) => o.valor === coluna)?.texto ?? (l === "a" ? daProposta?.tituloA : daProposta?.tituloB) ?? coluna;
-    };
-    const titulos = lida.chave.map((par) => LADOS.map((l) => tituloDa(l, par[l])));
-
-    const evitam = provaDasProtecoes(titulos.slice(1));
-    const perdem = provaDasPerdidas(proposta.contagem.perdidas, lida.chave.length - 1);
-
-    const trocar = (i: number, l: Lado, coluna: string) => {
-        const linha = { ...linhas[i], [l]: coluna };
-        if (i < lida.chave.length) mudar({ chave: lida.chave.map((c, j) => (j === i ? linha : c)) }, true);
-        else if (completo(linha)) mudar({ chave: [...lida.chave, linha], nova: null }, true);
-        else mudar({ nova: linha });
-    };
-    const remover = (i: number) => {
-        focarDepois("acrescentar");
-        if (i < lida.chave.length) mudar({ chave: lida.chave.filter((_, j) => j !== i) }, true);
-        else mudar({ nova: null });
-    };
-
-    const acrescentar = () => {
-        if (nova) return;
-        focarDepois(`chave-${linhas.length}-a`);
-        mudar({ nova: VAZIO });
-    };
-
-    return (
-        <>
-            <div aria-hidden="true" className={`${DOIS_LADOS} mt-1 text-[13px] text-muted-foreground`}>
-                <span>Contábil</span>
-                <span />
-                <span>Fiscal</span>
-            </div>
-            {linhas.map((par, i) => {
-                const oQue = i === 0 ? "Coluna principal" : `${i + 1}ª coluna da chave`;
-                const daProposta = i < lida.chave.length;
-                const prova = i === 0 ? contado(provaDaPrincipal(proposta.contagem)) : daProposta ? provaDaProtecao(titulos[i]) : null;
-                return (
-                    <div key={i} className={i === 0 ? "mt-1" : "mt-3"}>
-                        <div className={DOIS_LADOS}>
-                            {LADOS.map((l) => {
-                                const emOutra = new Set(linhas.filter((_, j) => j !== i).map((c) => c[l]));
-                                return [
-                                    l === "b" && (
-                                        <span key="igual" aria-hidden="true" className="pt-2 text-center leading-5">
-                                            =
-                                        </span>
-                                    ),
-                                    <div key={l} className="min-w-0">
-                                        <CampoDeEscolha
-                                            refCampo={refDe(`chave-${i}-${l}`)}
-                                            rotuloNaEspinha
-                                            rotulo={`${oQue}, ${NOME_DO_LADO[l]}`}
-                                            valor={par[l]}
-                                            opcoes={(lados[l].planilha ?? []).filter((o) => !emOutra.has(o.valor))}
-                                            aoEscolher={(coluna) => trocar(i, l, coluna)}
-                                            convite={lados[l].planilha ? "Escolha a coluna" : lados[l].falha ? "Não carregou" : "Carregando"}
-                                            sumiu={par[l] && tituloDa(l, par[l])}
-                                            desabilitado={!lados[l].planilha}
-                                            // Uma vez só: é a mesma para todos os campos.
-                                            falha={i === 0 ? lados[l].falha : undefined}
-                                            erro={erroDe(`chave-${i}-${l}`)}
-                                        />
-                                    </div>,
-                                ];
-                            })}
-                        </div>
-                        <div className="mt-1 flex min-h-7 items-center justify-between gap-3">
-                            <div className="min-w-0">{prova && <Prova>{prova}</Prova>}</div>
-                            {i > 0 && (
-                                <Acao
-                                    aria-label={daProposta ? `Remover ${tituloDa("a", par.a)} da chave` : "Remover a coluna nova"}
-                                    className="shrink-0 text-[13px] font-normal text-muted-foreground hover:text-foreground"
-                                    onClick={() => remover(i)}
-                                >
-                                    Remover
-                                </Acao>
-                            )}
-                        </div>
-                    </div>
-                );
-            })}
-            {evitam && <Prova>{evitam}</Prova>}
-            {/* Velha, a frase guarda o lugar da que vem: sem ela, tudo embaixo subiria e desceria a cada contagem. */}
-            {perdem && (
-                <div className={contagem === "pronta" ? undefined : "invisible"}>
-                    <Prova>{perdem}</Prova>
-                </div>
-            )}
-            <Acao
-                ref={refDe("acrescentar")}
-                className="-mx-1 mt-1 aria-disabled:cursor-default aria-disabled:opacity-50"
-                // Uma de cada vez. Sem sumir: é para ela que o foco vai quando uma linha sai.
-                aria-disabled={!!nova || undefined}
-                onClick={acrescentar}
-            >
-                Acrescentar coluna
-            </Acao>
-        </>
-    );
-}
-
-const OUTRA = "outra";
-const daOpcao = (par: ParDeColunas) => `par ${par.a} ${par.b}`;
-
-function Valor({ proposta, escolhas, lida, mudar, lados, contagem, contado, erroDe, refDe }: Partes) {
-    const { opcoes, valor, escolhendo, inverter } = lida;
-    const id = useId();
-    const marcada = useRef<HTMLDivElement>(null);
-    const motivo = porQueEscolher(proposta);
-    const erro = erroDe("valor");
-    const outra = escolhas.outra ?? VAZIO;
-
-    // Contada a escolhida, os campos saem da tela, e um deles podia ter o foco.
-    const escolhia = useRef(escolhendo);
-    useLayoutEffect(() => {
-        if (escolhia.current && !escolhendo && document.activeElement === document.body)
-            marcada.current?.querySelector<HTMLElement>("[role=radio][aria-checked=true]")?.focus();
-        escolhia.current = escolhendo;
-    });
-
-    const escolher = (qual: string) => {
-        const opcao = opcoes.find((o) => daOpcao(o) === qual);
-        if (opcao) mudar({ valor: { a: opcao.a, b: opcao.b }, outra: null, sinal: null });
-        else mudar({ valor: null, outra: VAZIO, sinal: null });
-    };
-    const completar = (l: Lado, coluna: string) => {
-        const par = { ...outra, [l]: coluna };
-        if (!completo(par)) return mudar({ outra: par });
-        const jaContada = proposta.valor.opcoes.some((o) => o.a === par.a && o.b === par.b);
-        mudar({ outra: par, valor: par, sinal: null }, !jaContada);
-    };
-
-    return (
-        <>
-            {motivo && (
-                <p id={`${id}-motivo`} className="mt-1 leading-5">
-                    {motivo}
-                </p>
-            )}
-            {opcoes.length > 0 && (
-                <div ref={marcada}>
-                    <RadioGroup
-                        aria-label="Coluna de valor"
-                        aria-describedby={[motivo && `${id}-motivo`, erro && `${id}-erro`].filter(Boolean).join(" ") || undefined}
-                        aria-invalid={erro ? true : undefined}
-                        // A escolhida vai na busca em curso: outra, só depois dela.
-                        disabled={contagem === "chegando"}
-                        className="-mx-2.5 mt-1 gap-0.5"
-                        value={escolhendo ? OUTRA : valor ? daOpcao(valor) : ""}
-                        onValueChange={escolher}
-                    >
-                        {opcoes.map((o, i) => (
-                            <div key={daOpcao(o)} ref={i === 0 ? (elemento) => refDe("valor")(elemento?.querySelector("[role=radio]") ?? null) : undefined}>
-                                <OpcaoUnica
-                                    valor={daOpcao(o)}
-                                    nome={`${o.tituloA} = ${o.tituloB}`}
-                                    detalhe={
-                                        <>
-                                            <span className="block">{contado(provaDoValor(o, o === valor ? inverter : o.inverter))}</span>
-                                            {deMesmoConteudo(o) && <span className="block">{deMesmoConteudo(o)}</span>}
-                                        </>
-                                    }
-                                    marcada={o === valor}
-                                />
-                            </div>
-                        ))}
-                        <OpcaoUnica valor={OUTRA} nome="Outra coluna" detalhe="Escolha entre todas as das duas bases" marcada={escolhendo} />
-                    </RadioGroup>
-                </div>
-            )}
-            {erro && (
-                <p id={`${id}-erro`} className="mt-1 text-[13px] leading-5">
-                    {erro}
-                </p>
-            )}
-            {escolhendo && (
-                <div className={`${DOIS_LADOS} mt-2`}>
-                    {LADOS.map((l) => (
-                        <div key={l} className={l === "b" ? "col-start-3 min-w-0" : "min-w-0"}>
-                            <CampoDeEscolha
-                                refCampo={refDe(`valor-${l}`)}
-                                rotulo={l === "a" ? "Valor na contábil" : "Valor na fiscal"}
-                                className="mt-0"
-                                valor={outra[l]}
-                                opcoes={lados[l].planilha ?? []}
-                                aoEscolher={(coluna) => completar(l, coluna)}
-                                convite={lados[l].planilha ? "Escolha a coluna" : lados[l].falha ? "Não carregou" : "Carregando"}
-                                sumiu="Carregando"
-                                desabilitado={!lados[l].planilha}
-                                erro={completo(outra) ? undefined : erroDe(`valor-${l}`)}
-                            />
-                        </div>
-                    ))}
-                </div>
-            )}
-            {valor && (
-                <div className="-mx-2.5 mt-0.5">
-                    <Opcao
-                        nome="Inverter o sinal da fiscal"
-                        marcada={inverter}
-                        aoMudar={(sim) => mudar({ sinal: { a: valor.a, b: valor.b, inverter: sim } })}
-                    />
-                </div>
-            )}
-        </>
     );
 }

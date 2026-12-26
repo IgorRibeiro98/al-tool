@@ -17,7 +17,7 @@ export type BasesDaBusca = { a: Base[]; b: Base[] };
 export type OQueProcurar = Pick<PedidoDeBusca, "chave" | "valor">;
 export type FalhaDaBusca = {
     texto: string;
-    /** Procurar o mesmo de novo daria a mesma resposta: só do zero pode dar outra. */
+    /** O mesmo pedido já falhou duas vezes seguidas: só outro pode dar certo. */
     definitiva: boolean;
 };
 export type Busca = {
@@ -51,6 +51,8 @@ export function useSugestao(bases: BasesDaBusca) {
     const relogio = useRef<number>();
     /** O último pedido de começar. O próximo espera a resposta dele: fora de ordem, o velho cancelaria o novo. */
     const criando = useRef<Promise<unknown>>(Promise.resolve());
+    /** O último pedido que o servidor tentou e não conseguiu. */
+    const falhou = useRef<string | null>(null);
 
     const parar = useCallback(() => {
         window.clearTimeout(relogio.current);
@@ -81,9 +83,13 @@ export function useSugestao(bases: BasesDaBusca) {
                     if (!vale()) return;
                     if (data.estado === "pronta") {
                         emCurso.current = null;
+                        falhou.current = null;
                         setBusca({ ...INICIAL, estado: "pronta", proposta: data.proposta });
-                    } else if (data.estado === "falhou") falhar(data.erro, true);
-                    else if (data.estado === "cancelada") falhar(data.erro ?? PAROU);
+                    } else if (data.estado === "falhou") {
+                        const pedido = JSON.stringify(oQue);
+                        falhar(data.erro, falhou.current === pedido);
+                        falhou.current = pedido;
+                    } else if (data.estado === "cancelada") falhar(data.erro ?? PAROU);
                     else {
                         const { etapa } = data;
                         setBusca((b) => ({ ...b, etapa }));
