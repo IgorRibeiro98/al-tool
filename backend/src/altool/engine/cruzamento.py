@@ -5,15 +5,18 @@ As contagens são exatas e usam a chave do motor (`sql_chaves`). A amostra só d
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from math import log
 
 import duckdb
 
-from .sql_chaves import parte_sql
-from .sql_valores import valor_sql
+from ..domain.constants import EPSILON
+from ..domain.nomes_de_coluna import dobrar, nome_de_sem_titulo
+from ..domain.periodo import normalizar_periodo
+from .sql_chaves import chave_sql, parte_sql
+from .sql_valores import usa_ponto_milhar, valor_ou_zero_sql, valor_sql
 
 MIN_EM_COMUM = 100
 MIN_DO_MENOR = 0.5  # parte dos valores do lado menor que existe no outro
@@ -23,6 +26,19 @@ MIN_DE_VALORES = 3  # diferentes, para um valor achado só em parte das linhas n
 MIN_DE_LINHAS = 10  # com um valor incomum achado, para descartar a coluna
 MIN_DA_CONTIDA = 0.5  # valores diferentes da coluna contida, em relação aos da que a contém
 
+MAX_PROTECOES = 3
+MAX_VALORES = 200  # diferentes, numa coluna que protege a chave
+MIN_MANTIDO = 0.99  # das notas em comum e das linhas com par, com a proteção
+MAX_PERDA = 0.001  # das notas que batem
+NOTAS_NA_AMOSTRA = 2_000  # mais ou menos
+MIN_MANTIDO_NA_AMOSTRA = 0.95  # abaixo de `MIN_MANTIDO`: a amostra só descarta o que passa longe
+MIN_FORA_DO_COMUM = 0.5  # das notas com um valor que não é o mais comum, as que concordam
+MIN_CLARO = 0.5  # das notas em comum, as que batem
+MAX_DA_SEGUNDA = 0.5  # do que a primeira bate; a partir daí, é quase empate
+MAX_OPCOES = 5
+DIFERENCA = 1.00  # em reais, numa nota que bate
+
+_COLUNAS_POR_VEZ = 15  # com 60 valores numa consulta só, a leitura demora o triplo
 _SEPARADOR = r"[^\p{L}\p{N}]"
 _CURTO = r"regexp_replace(printf('%.2f', round(numero, 2)), '\.?0+$', '')"  # 1234.50 → 1234.5
 # Como a planilha escreveria um valor, sem o sinal: o texto dela; com duas casas; sem os zeros do
@@ -58,6 +74,46 @@ class Ligacao:
 class Descartadas:
     com_valor: frozenset[str]  # contêm o valor da linha: nunca servem
     juntam: frozenset[str]  # juntam outras colunas: só servem se nada mais servir
+
+
+@dataclass(frozen=True)
+class Contagem:
+    """Nota é um grupo da chave inteira: a que está em duas divisões conta duas vezes."""
+
+    notas_a: int
+    em_comum: int
+    linhas_a: int  # com par, como `linhas_b`
+    linhas_b: int
+
+
+@dataclass(frozen=True)
+class OpcaoDeValor:
+    a: str
+    b: str
+    iguais_a: tuple[str, ...]  # outras colunas com o mesmo valor em todas as linhas
+    iguais_b: tuple[str, ...]
+    batem: int  # notas em que a soma dos dois lados bate
+    trocado: int  # idem, com o sinal de B trocado
+
+
+@dataclass(frozen=True)
+class Valores:
+    opcoes: tuple[OpcaoDeValor, ...]  # a que mais bate antes
+    clara: bool  # a primeira pode vir preenchida
+
+
+@dataclass(frozen=True)
+class _Lidas:
+    partes: tuple[tuple[str, tuple[str, ...]], ...]  # (tabela, colunas): a coluna i está em `n{i}`
+    identicas: Mapping[str, int]  # coluna → grupo de conteúdo idêntico
+
+
+@dataclass(frozen=True)
+class Numeros:
+    """As colunas de valor dos dois lados já lidas; ver `numeros`."""
+
+    a: _Lidas
+    b: _Lidas
 
 
 def ligacoes(
@@ -265,6 +321,347 @@ def _sem_zeros_sql(delimitado: str) -> str:
     """Tira os zeros à esquerda dos pedaços só de dígitos, como a chave faz com a nota inteira."""
     return (rf"regexp_replace({delimitado}, chr(1) || '0+(\d+)' || chr(1), "
             r"chr(1) || '\1' || chr(1), 'g')")
+
+
+def contar(
+    con: duckdb.DuckDBPyConnection, a: Lado, b: Lado, chave: Sequence[Par]
+) -> Contagem:
+    """O que a `chave` liga, como a conciliação ligaria."""
+    with _temporarias(con, *_da_chave("chave")):
+        return _ligar(con, a, b, chave, "chave")
+
+
+def _da_chave(nome: str) -> tuple[str, ...]:
+    """As tabelas de `_ligar`: as linhas com par de cada lado (rid, g) e as que ela usa."""
+    return tuple(f"_cz_{nome}_{x}" for x in ("a", "b", "ka", "kb", "g"))
+
+
+def _ligar(
+    con: duckdb.DuckDBPyConnection, a: Lado, b: Lado, chave: Sequence[Par], nome: str
+) -> Contagem:
+    """Numera as notas em comum (`g`) e guarda as linhas delas."""
+    por_valor = [x in a.monetarias or y in b.monetarias for x, y in chave]
+    for lado, k, colunas in ((a, "ka", [x for x, _ in chave]), (b, "kb", [y for _, y in chave])):
+        milhar = [v and _usa_milhar(con, lado, c) for c, v in zip(colunas, por_valor, strict=True)]
+        con.execute(
+            f"CREATE OR REPLACE TEMP TABLE _cz_{nome}_{k} AS SELECT rowid AS rid, "
+            f'{chave_sql(colunas, valores=por_valor, milhar=milhar)} AS chave FROM "{lado.tabela}"')
+    con.execute(
+        f"CREATE OR REPLACE TEMP TABLE _cz_{nome}_g AS SELECT chave, row_number() OVER () AS g "
+        f"FROM (SELECT DISTINCT chave FROM temp._cz_{nome}_ka) "
+        f"SEMI JOIN temp._cz_{nome}_kb USING (chave)")
+    for x in "ab":
+        con.execute(f"CREATE OR REPLACE TEMP TABLE _cz_{nome}_{x} AS SELECT rid, g "
+                    f"FROM temp._cz_{nome}_k{x} JOIN temp._cz_{nome}_g USING (chave)")
+    notas_a = _um(con, f"SELECT count(DISTINCT chave) FROM temp._cz_{nome}_ka")
+    for x in "ab":
+        con.execute(f"DROP TABLE temp._cz_{nome}_k{x}")
+    return Contagem(notas_a, *(
+        _um(con, f"SELECT count(*) FROM temp._cz_{nome}_{x}") for x in "gab"))
+
+
+@contextmanager
+def numeros(
+    con: duckdb.DuckDBPyConnection, a: Lado, b: Lado, pedida: Par | None = None
+) -> Iterator[Numeros]:
+    """Lê as colunas de dinheiro, e a `pedida`, uma vez só para várias chamadas de `valores` e
+    `protecoes`: é a parte cara, e não depende da chave."""
+    lados = [(lado, x, [c for c in lado.colunas
+                        if c in lado.dinheiro or (pedida and c == pedida[i])])
+             for i, (lado, x) in enumerate(((a, "a"), (b, "b")))]
+    with _temporarias(con, *(t for _, x, colunas in lados for t, _ in _em_partes(x, colunas))):
+        yield Numeros(*(_ler(con, lado, _em_partes(x, colunas)) for lado, x, colunas in lados))
+
+
+def _em_partes(x: str, colunas: Sequence[str]) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    return tuple((f"_cz_n{x}{i}", tuple(colunas[i:i + _COLUNAS_POR_VEZ]))
+                 for i in range(0, len(colunas), _COLUNAS_POR_VEZ))
+
+
+def _ler(
+    con: duckdb.DuckDBPyConnection, lado: Lado, partes: tuple[tuple[str, tuple[str, ...]], ...]
+) -> _Lidas:
+    parecidas: dict[object, list[tuple[str, str, int]]] = {}
+    for tabela, colunas in partes:
+        ref = [(c, f'"{c}"') for c in colunas]
+        con.execute(f"CREATE OR REPLACE TEMP TABLE {tabela} AS SELECT rowid AS rid, " + ", ".join(
+            f"{valor_ou_zero_sql(r, ponto_milhar=_usa_milhar(con, lado, c))} AS n{i}"
+            for i, (c, r) in enumerate(ref)) + f' FROM "{lado.tabela}"')
+        somas = con.execute("SELECT " + ", ".join(
+            f"sum(hash(rid, n{i}))" for i in range(len(colunas)))
+            + f" FROM temp.{tabela}").fetchone()
+        for i, (c, soma) in enumerate(zip(colunas, somas or (), strict=True)):
+            parecidas.setdefault(soma, []).append((c, tabela, i))
+    # A soma igual só aponta; quem decide é a comparação linha a linha.
+    identicas: dict[str, int] = {}
+    for (c, tabela, i), *outras in parecidas.values():
+        identicas[c] = len(identicas)
+        for d, outra, j in outras:
+            iguais = con.execute(
+                f"SELECT bool_and(x.n{i} IS NOT DISTINCT FROM y.n{j}) "
+                f"FROM temp.{tabela} x JOIN temp.{outra} y USING (rid)").fetchone()
+            identicas[d] = identicas[c] if iguais and iguais[0] else len(identicas)
+    return _Lidas(partes, identicas)
+
+
+def _usa_milhar(con: duckdb.DuckDBPyConnection, lado: Lado, coluna: str) -> bool:
+    """`lado.milhar` só diz das de dinheiro; das outras, é preciso olhar."""
+    if coluna in lado.dinheiro:
+        return coluna in lado.milhar
+    return usa_ponto_milhar(con, lado.tabela, coluna)
+
+
+def valores(
+    con: duckdb.DuckDBPyConnection, a: Lado, b: Lado, chave: Sequence[Par],
+    pedida: Par | None = None, *, lidos: Numeros | None = None,
+) -> Valores:
+    """Os pares de colunas de valor em que mais notas batem, até `MAX_OPCOES`.
+
+    `pedida` é a que a pessoa escolheu: vem sempre, mesmo sem parecer dinheiro ou sem bater. Sem
+    parecer dinheiro, não conta para `clara`. `lidos` são os `numeros` das bases, para quem chama
+    mais de uma vez.
+    """
+    da_chave = {x for x, _ in chave}, {y for _, y in chave}
+    candidatas = [[c for c in lado.colunas if c in lado.dinheiro and c not in fora]
+                  for lado, fora in zip((a, b), da_chave)]
+    if not pedida and not all(candidatas):
+        return Valores((), False)
+    with _abertos(con, a, b, pedida, lidos) as n, _temporarias(con, *_da_chave("chave")):
+        em_comum = _ligar(con, a, b, chave, "chave").em_comum
+        # Uma coluna por conteúdo; a pedida fala pelas idênticas a ela.
+        grupos_a, grupos_b = (
+            _por_conteudo(lado, [*cols, *([pedida[i]] if pedida and pedida[i] not in cols else [])])
+            for i, (lado, cols) in enumerate(zip((n.a, n.b), candidatas)))
+        notas = _bater(con, n, "chave", [g[0] for g in grupos_a], [g[0] for g in grupos_b])
+    opcoes: list[OpcaoDeValor] = []
+    a_pedida: OpcaoDeValor | None = None
+    for ga in grupos_a:
+        for gb in grupos_b:
+            batem, trocado = notas[ga[0], gb[0]]
+            e_a_pedida = pedida is not None and pedida[0] in ga and pedida[1] in gb
+            x, y = pedida if pedida and e_a_pedida else (ga[0], gb[0])
+            opcao = OpcaoDeValor(x, y, tuple(c for c in ga if c != x),
+                                 tuple(c for c in gb if c != y), batem, trocado)
+            if e_a_pedida:
+                a_pedida = opcao
+            if max(batem, trocado) and ga[0] in candidatas[0] and gb[0] in candidatas[1]:
+                opcoes.append(opcao)
+    opcoes.sort(key=_que_batem, reverse=True)  # no empate, fica a ordem da planilha
+    primeira, segunda = (*map(_que_batem, opcoes[:2]), 0, 0)[:2]
+    clara = (primeira > 0 and _ao_menos(primeira, MIN_CLARO, em_comum)
+             and segunda < MAX_DA_SEGUNDA * primeira)
+    mostradas = opcoes[:MAX_OPCOES]
+    if a_pedida and a_pedida not in mostradas:
+        mostradas.append(a_pedida)
+    return Valores(tuple(mostradas), clara)
+
+
+def _que_batem(opcao: OpcaoDeValor) -> int:
+    return max(opcao.batem, opcao.trocado)
+
+
+def _ao_menos(n: int, parte: float, total: int) -> bool:
+    """`n` é ao menos essa `parte` do `total`, sem o erro da conta com decimais."""
+    return n >= parte * total - 1e-6
+
+
+def _por_conteudo(lidas: _Lidas, colunas: Sequence[str]) -> list[list[str]]:
+    grupos: dict[int, list[str]] = {}
+    for c in colunas:
+        grupos.setdefault(lidas.identicas[c], []).append(c)
+    return list(grupos.values())
+
+
+@contextmanager
+def _abertos(
+    con: duckdb.DuckDBPyConnection, a: Lado, b: Lado, pedida: Par | None, lidos: Numeros | None
+) -> Iterator[Numeros]:
+    """Os `lidos`, ou outros se não há ou se falta neles a `pedida`."""
+    serve = lidos and (not pedida or (
+        pedida[0] in lidos.a.identicas and pedida[1] in lidos.b.identicas))
+    with nullcontext(lidos) if lidos and serve else numeros(con, a, b, pedida) as n:
+        yield n
+
+
+def _bater(
+    con: duckdb.DuckDBPyConnection, lidos: Numeros, nome: str,
+    colunas_a: Sequence[str], colunas_b: Sequence[str],
+) -> dict[Par, tuple[int, int]]:
+    """Em quantas notas de `_ligar` cada par de colunas bate: com o mesmo sinal e com o trocado.
+
+    As somas e a diferença são as do motor. A nota que soma zero num dos lados não prova nada.
+    """
+    somas: list[str] = []
+    refs: list[dict[str, str]] = [{}, {}]
+    partes = [(x, i, tabela, [(j, c) for j, c in enumerate(cols) if c in pedidas])
+              for i, (x, lidas, pedidas) in enumerate((("a", lidos.a, colunas_a),
+                                                       ("b", lidos.b, colunas_b)))
+              for tabela, cols in lidas.partes]
+    with _temporarias(con, "_cz_somas", *(f"{t}_s" for _, _, t, _ in partes)):
+        for x, i, tabela, cols in partes:
+            if not cols:
+                continue
+            campos = []
+            for j, c in cols:
+                refs[i][c] = f"{x}{len(refs[i])}"
+                campos.append(f"round(sum(n{j}), 6) AS {refs[i][c]}")
+            con.execute(
+                f"CREATE OR REPLACE TEMP TABLE {tabela}_s AS SELECT g, {', '.join(campos)} "
+                f"FROM temp.{tabela} JOIN temp._cz_{nome}_{x} USING (rid) GROUP BY g")
+            somas.append(f"temp.{tabela}_s")
+        con.execute(
+            "CREATE OR REPLACE TEMP TABLE _cz_somas AS SELECT " + ", ".join(
+                f"CASE WHEN abs({r}) > {EPSILON!r} THEN {r} END AS {r}"
+                for do_lado in refs for r in do_lado.values())
+            + f" FROM {somas[0]}" + "".join(f" JOIN {t} USING (g)" for t in somas[1:]))
+        # O motor arredonda a diferença na sexta casa; a folga faz o mesmo, sem arredondar cada par.
+        limite = repr(DIFERENCA + EPSILON / 2)
+        achadas: dict[Par, tuple[int, int]] = {}
+        for ca in colunas_a:
+            ra = refs[0][ca]
+            linha = con.execute("SELECT " + ", ".join(
+                f"count(*) FILTER (abs({ra} - {refs[1][cb]}) <= {limite}), "
+                f"count(*) FILTER (abs({ra} + {refs[1][cb]}) <= {limite})" for cb in colunas_b)
+                + " FROM temp._cz_somas").fetchone() or ()
+            for k, cb in enumerate(colunas_b):
+                achadas[ca, cb] = (int(linha[2 * k]), int(linha[2 * k + 1]))
+    return achadas
+
+
+def protecoes(
+    con: duckdb.DuckDBPyConnection, a: Lado, b: Lado, principal: Par, *,
+    fora_a: Descartadas | None = None, fora_b: Descartadas | None = None,
+    lidos: Numeros | None = None, da_principal: Valores | None = None,
+) -> list[Par]:
+    """Os pares de poucos valores que entram na chave com a `principal`, por concordarem.
+
+    Cada um é testado com os já escolhidos. O de período vem primeiro, e por isso sempre cabe.
+
+    Já prontos, se quem chama os tem: as `descartadas`, os `numeros` e, em `da_principal`, os
+    `valores` da chave só com a principal.
+    """
+    fora_a, fora_b = fora_a or descartadas(con, a), fora_b or descartadas(con, b)
+    de_a = _de_poucos_valores(con, a, fora_a, principal[0])
+    de_b = _de_poucos_valores(con, b, fora_b, principal[1]) if de_a else {}
+    if not de_b:
+        return []
+    escolhidas: list[Par] = []
+    with (_abertos(con, a, b, None, lidos) as n,
+          _temporarias(con, *_da_chave("so"), *_da_chave("com"))):
+        so = _ligar(con, a, b, [principal], "so")
+        candidatas = _que_concordam(con, a, b, de_a, de_b) if so.em_comum else []
+        if not candidatas:
+            return []
+        v = da_principal or valores(con, a, b, [principal], lidos=n)
+        clara = v.opcoes[0] if v.clara else None
+
+        def serve(conjunto: list[Par]) -> bool:
+            com = _ligar(con, a, b, [principal, *conjunto], "com")
+            notas = _um(con, "SELECT count(DISTINCT s.g) FROM temp._cz_so_a s "
+                             "SEMI JOIN temp._cz_com_a USING (rid)")
+            if not (_ao_menos(notas, MIN_MANTIDO, so.em_comum)
+                    and _ao_menos(com.linhas_a, MIN_MANTIDO, so.linhas_a)
+                    and _ao_menos(com.linhas_b, MIN_MANTIDO, so.linhas_b)):
+                return False
+            if clara is None:
+                return True
+            depois = _bater(con, n, "com", [clara.a], [clara.b])[clara.a, clara.b]
+            sinal = int(clara.trocado > clara.batem)
+            return _ao_menos(depois[sinal], 1 - MAX_PERDA, _que_batem(clara))
+
+        for so_periodo in (True, False):
+            for par, periodo in candidatas:
+                if len(escolhidas) == (1 if so_periodo else MAX_PROTECOES):
+                    break
+                livre = not any(par[0] == x or par[1] == y for x, y in escolhidas)
+                if livre and (periodo or not so_periodo) and serve([*escolhidas, par]):
+                    escolhidas.append(par)
+    return escolhidas
+
+
+def _de_poucos_valores(
+    con: duckdb.DuckDBPyConnection, lado: Lado, fora: Descartadas, principal: str
+) -> dict[str, frozenset[str]]:
+    """As colunas que podem proteger a chave, com os valores de cada uma."""
+    colunas = [c for c in lado.colunas if c != principal and c not in lado.dinheiro
+               and c not in fora.com_valor and c not in fora.juntam]
+    if not colunas:
+        return {}
+    passo = max(1, -(-_um(con, f'SELECT count(*) FROM "{lado.tabela}"') // AMOSTRA))
+    muitos = {int(i) for i, in con.execute(
+        f"SELECT col FROM (SELECT DISTINCT col, {parte_sql('v')} AS valor FROM ("
+        f"{_celulas_sql(colunas)} FROM \"{lado.tabela}\" WHERE rowid % {passo} = 0)) "
+        f"GROUP BY col HAVING count(valor) > {MAX_VALORES}").fetchall()}
+    achadas = {}
+    for i, c in enumerate(colunas):
+        if i in muitos:
+            continue
+        linhas = con.execute(
+            f"SELECT DISTINCT {parte_sql('v')} AS valor FROM "
+            f'(SELECT DISTINCT "{c}" AS v FROM "{lado.tabela}") LIMIT {MAX_VALORES + 2}').fetchall()
+        vistos = frozenset(str(x) for x, in linhas if x is not None)
+        if 1 <= len(vistos) <= MAX_VALORES:
+            achadas[c] = vistos
+    return achadas
+
+
+def _celulas_sql(colunas: Sequence[str]) -> str:
+    """SELECT de uma linha por célula: `col`, a posição em `colunas`, e `v`."""
+    textos = ", ".join(f'CAST("{c}" AS VARCHAR)' for c in colunas)
+    return f"SELECT unnest({list(range(len(colunas)))}) AS col, unnest([{textos}]) AS v"
+
+
+def _que_concordam(
+    con: duckdb.DuckDBPyConnection, a: Lado, b: Lado,
+    de_a: Mapping[str, frozenset[str]], de_b: Mapping[str, frozenset[str]],
+) -> list[tuple[Par, bool]]:
+    """(par, é de período) dos que concordam numa amostra das notas em comum, o melhor antes.
+
+    Duas colunas quase sempre "0" concordam sem ter relação. Por isso, se os títulos são outros, o
+    par precisa concordar também nas notas em que o valor não é o mais comum. O de período não.
+    """
+    cols_a, cols_b = list(de_a), list(de_b)
+    with _temporarias(con, "_cz_ca", "_cz_cb"):
+        passo = max(1, _um(con, "SELECT count(*) FROM temp._cz_so_g") // NOTAS_NA_AMOSTRA)
+        for lado, x, colunas in ((a, "a", cols_a), (b, "b", cols_b)):
+            con.execute(
+                f"CREATE OR REPLACE TEMP TABLE _cz_c{x} AS SELECT g, col, "
+                f"{parte_sql('v')} AS valor, sum(n) AS linhas FROM (SELECT g, col, v, count(*) AS n FROM ("
+                f'{_celulas_sql(colunas)}, g FROM "{lado.tabela}" t JOIN temp._cz_so_{x} s '
+                "ON s.rid = t.rowid JOIN temp._cz_so_g USING (g) "
+                f"WHERE hash(_cz_so_g.chave) % {passo} = 0) GROUP BY ALL) GROUP BY ALL")
+        totais = [_um(con, f"SELECT coalesce(sum(linhas), 0) FROM temp._cz_c{x} WHERE col = 0")
+                  for x in "ab"]
+        amostra = _um(con, "SELECT count(DISTINCT g) FROM temp._cz_ca")
+        linhas = con.execute(
+            "WITH comuns AS (SELECT col, mode(valor) AS comum FROM temp._cz_ca GROUP BY col), "
+            "x AS (SELECT c.*, valor <> comum AS raro FROM temp._cz_ca c JOIN comuns USING (col)), "
+            "raros AS (SELECT col, count(DISTINCT g) AS total FROM x WHERE raro GROUP BY col), "
+            "pares AS (SELECT x.col AS i, y.col AS j, count(DISTINCT g) AS notas, "
+            "count(DISTINCT g) FILTER (raro) AS raras, sum(x.linhas) AS la, sum(y.linhas) AS lb "
+            "FROM x JOIN temp._cz_cb y USING (g, valor) GROUP BY ALL) "
+            "SELECT i, j, notas, raras, coalesce(total, 0), la, lb "
+            "FROM pares LEFT JOIN raros ON raros.col = i").fetchall()
+    achadas = []
+    for i, j, notas, raras, todas_raras, la, lb in linhas:
+        par = x, y = cols_a[i], cols_b[j]
+        periodo = _e_periodo(x, de_a[x]) and _e_periodo(y, de_b[y])
+        titulo = dobrar(x) == dobrar(y) and not nome_de_sem_titulo(x)
+        if not _ao_menos(notas, MIN_MANTIDO_NA_AMOSTRA, amostra):
+            continue
+        # Uma nota enorme pesa demais nas linhas da amostra: só decide sem outro indício.
+        if not (periodo or titulo) and not (
+                _ao_menos(la, MIN_MANTIDO_NA_AMOSTRA, totais[0])
+                and _ao_menos(lb, MIN_MANTIDO_NA_AMOSTRA, totais[1])
+                and raras and _ao_menos(raras, MIN_FORA_DO_COMUM, todas_raras)):
+            continue
+        achadas.append(((not titulo, -min(len(de_a[x]), len(de_b[y])), a.colunas.index(x),
+                         b.colunas.index(y)), par, periodo))
+    return [(par, periodo) for _, par, periodo in sorted(achadas)]
+
+
+def _e_periodo(coluna: str, vistos: frozenset[str]) -> bool:
+    return "periodo" in dobrar(coluna) or all(normalizar_periodo(x) for x in vistos)
 
 
 @contextmanager

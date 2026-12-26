@@ -8,7 +8,21 @@ import duckdb
 import pytest
 
 from altool.engine import cruzamento
-from altool.engine.cruzamento import Descartadas, Lado, Ligacao, descartadas, ligacoes
+from altool.engine.conciliacao import KeyDef, conciliar_multichave
+from altool.engine.cruzamento import (
+    Contagem,
+    Descartadas,
+    Lado,
+    Ligacao,
+    OpcaoDeValor,
+    Valores,
+    contar,
+    descartadas,
+    ligacoes,
+    numeros,
+    protecoes,
+    valores,
+)
 from altool.engine.data_store import DuckDBStore
 
 N = 120
@@ -375,6 +389,313 @@ def test_amostra_nao_muda_as_contagens(
     assert ligacoes(con, a, b) == [Ligacao(("nota", "nf"), 999, 1000, 1000)]
 
 
+NOTA = ("nota", "nf")
+
+
+def test_contar_e_exata(con: duckdb.DuckDBPyConnection) -> None:
+    a = _lado(con, "a", nota=["001", "1", "2", "3", ""], div=["X", "Y", "X", "", "X"])
+    b = _lado(con, "b", nf=["1", "2", "2", "3", "9", None], div=["x ", "X", "Z", "X", "X", "X"])
+    assert contar(con, a, b, [NOTA]) == Contagem(notas_a=3, em_comum=3, linhas_a=4, linhas_b=4)
+    # Uma parte vazia tira a linha da chave.
+    assert contar(con, a, b, [NOTA, ("div", "div")]) == Contagem(3, 2, 2, 2)
+
+
+def _marcada(lado: Lado, *colunas: str, milhar: Sequence[str] = ()) -> Lado:
+    return Lado(lado.tabela, lado.colunas, lado.dinheiro, frozenset(colunas), frozenset(milhar))
+
+
+def test_parte_de_dinheiro_compara_por_valor(con: duckdb.DuckDBPyConnection) -> None:
+    a = _marcada(_lado(con, "a", ["v"], v=["1.234", "10,50"]), "v", milhar=["v"])
+    # B não foi marcada, e nem parece dinheiro: basta um dos lados, e o ponto dela é o que mostra.
+    b = _lado(con, "b", w=["1234", "10,5"])
+    assert contar(con, a, b, [("v", "w")]) == Contagem(2, 2, 2, 2)
+
+
+def test_divisao_protege_a_nota_repetida(con: duckdb.DuckDBPyConnection) -> None:
+    a = _lado(con, "a", nota=_notas(), divisao=_divisoes())
+    # A nota 1000 também existe em outra divisão, que não é a de A.
+    b = _lado(con, "b", nf=[*_notas(), "1000"], filial=[*_divisoes(), "99SP"])
+    assert protecoes(con, a, b, NOTA) == [("divisao", "filial")]
+
+
+def test_periodo_constante_entra(con: duckdb.DuckDBPyConnection) -> None:
+    mes = ["2025-12"] * N
+    a = _lado(con, "a", nota=_notas(), periodo=mes, moeda=["1"] * N)
+    b = _lado(con, "b", nf=_notas(), competencia=mes, situacao=["1"] * N)
+    # `moeda` e `situacao` só têm o mesmo valor por acaso.
+    assert protecoes(con, a, b, NOTA) == [("periodo", "competencia")]
+
+
+def test_quase_constantes_sem_relacao_ficam_de_fora(con: duckdb.DuckDBPyConnection) -> None:
+    n = 1000
+    a = _lado(con, "a", nota=_notas(n), x=["1" if i < 5 else "0" for i in range(n)],
+              regiao=["N" if i < 5 else "S" for i in range(n)])
+    b = _lado(con, "b", nf=_notas(n), y=["1" if i > 994 else "0" for i in range(n)],
+              area=["N" if i < 5 else "S" for i in range(n)])
+    assert protecoes(con, a, b, NOTA) == [("regiao", "area")]
+
+
+def test_no_maximo_tres(con: duckdb.DuckDBPyConnection) -> None:
+    def de(k: int) -> list[str]:
+        return [f"{k}-{i % k}" for i in range(N)]
+
+    iguais = {"periodo": ["2025-12"] * N, "uf": de(4), "setor": de(6)}
+    a = _lado(con, "a", nota=_notas(), empresa=["1"] * N, rota=de(9), **iguais)
+    b = _lado(con, "b", nf=_notas(), empresa=["1"] * N, caminho=de(9), **iguais)
+    # A de período sempre; das outras, a de mesmo título antes, e nela a de mais valores.
+    assert protecoes(con, a, b, NOTA) == [
+        ("periodo", "periodo"), ("setor", "setor"), ("uf", "uf")]
+
+
+def test_cada_coluna_entra_uma_vez(con: duckdb.DuckDBPyConnection) -> None:
+    a = _lado(con, "a", nota=_notas(), divisao=_divisoes())
+    b = _lado(con, "b", nf=_notas(), divisao=_divisoes(), divisao_2=_divisoes())
+    assert protecoes(con, a, b, NOTA) == [("divisao", "divisao")]
+
+
+@pytest.mark.parametrize("outras,entra", [(2, True), (3, False), (4, False)])
+def test_protecao_que_discorda_fica_de_fora(
+    con: duckdb.DuckDBPyConnection, outras: int, entra: bool
+) -> None:
+    a = _lado(con, "a", nota=_notas(200), divisao=_divisoes(200))
+    b = _lado(con, "b", nf=_notas(200), divisao=["99SP"] * outras + _divisoes(200)[outras:])
+    assert protecoes(con, a, b, NOTA) == ([("divisao", "divisao")] if entra else [])
+
+
+@pytest.mark.parametrize("vazias,entra", [(4, True), (8, False)])
+def test_parte_vazia_derruba_a_protecao(
+    con: duckdb.DuckDBPyConnection, vazias: int, entra: bool
+) -> None:
+    a = _lado(con, "a", nota=_notas(200), divisao=_divisoes(200))
+    # Cada nota tem duas linhas em B, e só uma fica sem divisão: todas continuam em comum.
+    b = _lado(con, "b", nf=_notas(200) * 2, divisao=[*_divisoes(200), *[""] * vazias,
+                                                    *_divisoes(200)[vazias:]])
+    assert protecoes(con, a, b, NOTA) == ([("divisao", "divisao")] if entra else [])
+
+
+def test_as_condicoes_valem_para_o_conjunto(con: duckdb.DuckDBPyConnection) -> None:
+    n = 1000
+    a = _lado(con, "a", nota=_notas(n), divisao=_divisoes(n), uf=["SP", "RJ"] * 500)
+    # Cada uma discorda em 0,8% das notas, e nunca nas mesmas: juntas, 1,6%.
+    b = _lado(con, "b", nf=_notas(n), divisao=["99SP"] * 8 + _divisoes(n)[8:],
+              uf=["SP", "RJ"] * 496 + ["XX"] * 8)
+    assert protecoes(con, a, b, NOTA) == [("divisao", "divisao")]
+
+
+@pytest.mark.parametrize("perdidas,entra", [(1, True), (2, False)])
+@pytest.mark.parametrize("sinal", ["", "-"])
+def test_protecao_que_tira_valor_fica_de_fora(
+    con: duckdb.DuckDBPyConnection, perdidas: int, entra: bool, sinal: str
+) -> None:
+    n = 1000
+    valor = [f"{100 + 7 * i}.{i % 90 + 10}" for i in range(n)]
+    a = _lado(con, "a", ["valor"], nota=_notas(n), divisao=_divisoes(n), valor=valor)
+    # A nota continua em comum, mas parte do valor dela está em outra divisão.
+    b = _lado(con, "b", ["total"], nf=[*_notas(n), *_notas(perdidas)],
+              divisao=[*_divisoes(n), *["99SP"] * perdidas],
+              total=[*(f"{sinal}{float(x) - (50 if i < perdidas else 0):.2f}"
+                       for i, x in enumerate(valor)), *[f"{sinal}50"] * perdidas])
+    v = valores(con, a, b, [NOTA])
+    assert v.clara and max(v.opcoes[0].batem, v.opcoes[0].trocado) == n
+    assert protecoes(con, a, b, NOTA) == ([("divisao", "divisao")] if entra else [])
+
+
+def test_protecao_nao_e_dinheiro_nem_chave_pronta(con: duckdb.DuckDBPyConnection) -> None:
+    n = 400
+    lote, divisao = [str(500 + i % 20) for i in range(n)], _divisoes(n)
+    colunas = {"divisao": divisao, "lote": lote, "junta": _juntas(divisao, lote),
+               "taxa": [f"{i % 5}.50" for i in range(n)]}
+    a = _lado(con, "a", ["taxa"], nota=_notas(n), **colunas)
+    b = _lado(con, "b", ["taxa"], nf=_notas(n), **colunas)
+    assert protecoes(con, a, b, NOTA) == [("lote", "lote"), ("divisao", "divisao")]
+
+
+@pytest.mark.parametrize("quantos,entra", [(200, True), (201, False)])
+def test_ate_200_valores(con: duckdb.DuckDBPyConnection, quantos: int, entra: bool) -> None:
+    cliente = [f"C{i % quantos}" for i in range(600)]
+    a = _lado(con, "a", nota=_notas(600), cliente=cliente)
+    b = _lado(con, "b", nf=_notas(600), cliente=cliente)
+    assert protecoes(con, a, b, NOTA) == ([("cliente", "cliente")] if entra else [])
+
+
+def test_coluna_sem_titulo_nao_tem_o_mesmo_titulo(con: duckdb.DuckDBPyConnection) -> None:
+    a = _lado(con, "a", nota=_notas(), col_2=["1"] * N)
+    b = _lado(con, "b", nf=_notas(), col_2=["1"] * N)
+    assert protecoes(con, a, b, NOTA) == []
+
+
+def test_amostra_de_notas_nao_muda_as_protecoes(
+    con: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    n = 1000
+    a = _lado(con, "a", nota=_notas(n), divisao=_divisoes(n), lote=[f"L{i % 7}" for i in range(n)])
+    b = _lado(con, "b", nf=_notas(n), filial=_divisoes(n), carga=[f"L{i % 5}" for i in range(n)])
+    monkeypatch.setattr(cruzamento, "NOTAS_NA_AMOSTRA", 100)
+    monkeypatch.setattr(cruzamento, "AMOSTRA", 50)
+    assert protecoes(con, a, b, NOTA) == [("divisao", "filial")]
+
+
+def _que_bate_em(partes: Sequence[int], n: int = 200) -> dict[str, list[str]]:
+    """Uma coluna para cada parte, em %, das notas em que ela é igual a `_valores`."""
+    return {f"v{k}": [x if 100 * i < p * n else f"{90000 + 10 * k + 7 * i}.00"
+                      for i, x in enumerate(_valores(n))] for k, p in enumerate(partes)}
+
+
+@pytest.mark.parametrize("partes,clara", [
+    ((2, 90), True), ((73, 72), False), ((50,), True), ((49,), False), ((80, 40), False),
+    ((80, 39), True)])
+def test_valor_claro(con: duckdb.DuckDBPyConnection, partes: Sequence[int], clara: bool) -> None:
+    colunas = _que_bate_em(partes)
+    a = _lado(con, "a", ["valor"], nota=_notas(200), valor=_valores(200))
+    b = _lado(con, "b", list(colunas), nf=_notas(200), **colunas)
+    v = valores(con, a, b, [NOTA])
+    assert v.clara == clara
+    assert [(x.batem, x.trocado) for x in v.opcoes] == [
+        (2 * p, 0) for p in sorted(partes, reverse=True)]
+    assert v.opcoes[0].b == f"v{partes.index(max(partes))}"
+
+
+def test_identicas_viram_uma_opcao(con: duckdb.DuckDBPyConnection) -> None:
+    valor = [*_valores(), "7", "0", None]
+    nota = [*_notas(), "1", "2", "3"]
+    a = _lado(con, "a", ["valor", "copia"], nota=nota, valor=valor,
+              copia=[x and x.replace(".", ",") for x in valor[:-2]] + ["", "-"])
+    trocados = [*valor[:-3], "8", "0", "0"]  # igual em todas as notas em comum, mas não na outra
+    b = _lado(con, "b", ["total", "quase", "igual"], nf=[*nota[:-3], "7", "8", "9"], total=valor,
+              quase=trocados, igual=valor)
+    v = valores(con, a, b, [NOTA])
+    assert v.opcoes == (OpcaoDeValor("valor", "total", ("copia",), ("igual",), N, 0),
+                        OpcaoDeValor("valor", "quase", ("copia",), (), N, 0))
+    assert not v.clara
+
+
+def test_mesma_soma_nao_e_o_mesmo_conteudo(con: duckdb.DuckDBPyConnection) -> None:
+    a = _lado(con, "a", ["valor"], nota=_notas(), valor=["30.5"] * N)
+    b = _lado(con, "b", ["x", "y"], nf=[n for n in _notas() for _ in "12"],
+              x=["10.5", "20"] * N, y=["20", "10.5"] * N)
+    assert valores(con, a, b, [NOTA]).opcoes == (
+        OpcaoDeValor("valor", "x", (), (), N, 0), OpcaoDeValor("valor", "y", (), (), N, 0))
+
+
+def test_ilegivel_nao_e_igual_a_vazio(con: duckdb.DuckDBPyConnection) -> None:
+    valor = _valores()
+    a = _lado(con, "a", ["valor"], nota=[*_notas(), "1"], valor=[*valor, "5"])
+    b = _lado(con, "b", ["x", "y"], nf=[*_notas(), "9"], x=[*valor, ""], y=[*valor, "abc"])
+    assert [x.b for x in valores(con, a, b, [NOTA]).opcoes] == ["x", "y"]
+
+
+def test_sinal_trocado(con: duckdb.DuckDBPyConnection) -> None:
+    a = _lado(con, "a", ["valor"], nota=_notas(), valor=[f"-{x}" for x in _valores()])
+    b = _lado(con, "b", ["total"], nf=_notas(), total=_valores())
+    assert valores(con, a, b, [NOTA]) == Valores(
+        (OpcaoDeValor("valor", "total", (), (), batem=0, trocado=N),), True)
+
+
+@pytest.mark.parametrize("total,bate", [("101.00", True), ("101.01", False), ("99.00", True)])
+def test_bate_ate_um_real(con: duckdb.DuckDBPyConnection, total: str, bate: bool) -> None:
+    a = _lado(con, "a", ["valor"], nota=_notas(), valor=["100"] * N)
+    b = _lado(con, "b", ["total"], nf=_notas(), total=[total] * N)
+    assert bool(valores(con, a, b, [NOTA]).opcoes) == bate
+
+
+def test_a_pedida_vem_nas_opcoes_mesmo_fora_das_5(con: duckdb.DuckDBPyConnection) -> None:
+    colunas = _que_bate_em([90, 80, 70, 60, 50, 40, 0])
+    a = _lado(con, "a", ["valor"], nota=_notas(200), valor=_valores(200), obs=["x"] * 200)
+    b = _lado(con, "b", list(colunas), nf=_notas(200), qtd=["1"] * 200, **colunas)
+    v = valores(con, a, b, [NOTA])
+    assert [x.b for x in v.opcoes] == ["v0", "v1", "v2", "v3", "v4"]
+    for pedida, batem in ((("valor", "v5"), 80), (("valor", "v6"), 0), (("obs", "qtd"), 0)):
+        com = valores(con, a, b, [NOTA], pedida)
+        assert com.opcoes == (*v.opcoes, OpcaoDeValor(*pedida, (), (), batem, 0))
+        with numeros(con, a, b) as lidos:
+            assert valores(con, a, b, [NOTA], pedida, lidos=lidos) == com
+    assert valores(con, a, b, [NOTA], ("valor", "v2")) == v
+
+
+def test_a_pedida_fala_pelas_identicas(con: duckdb.DuckDBPyConnection) -> None:
+    a = _lado(con, "a", ["valor"], nota=_notas(), valor=_valores())
+    b = _lado(con, "b", ["x", "y"], nf=_notas(), x=_valores(), y=_valores())
+    assert valores(con, a, b, [NOTA], ("valor", "y")) == Valores(
+        (OpcaoDeValor("valor", "y", (), ("x",), N, 0),), True)
+
+
+def test_a_pedida_que_nao_parece_dinheiro_nao_tira_a_clareza(
+    con: duckdb.DuckDBPyConnection
+) -> None:
+    a = _lado(con, "a", ["valor"], nota=_notas(), valor=_valores())
+    b = _lado(con, "b", ["total"], nf=_notas(), total=_valores(),
+              texto=[*_valores(N - 1), "?"])
+    v = valores(con, a, b, [NOTA], ("valor", "texto"))
+    assert v.clara and [(x.b, x.batem) for x in v.opcoes] == [("total", N), ("texto", N - 1)]
+
+
+def test_sem_dinheiro_num_lado_nao_ha_opcao(con: duckdb.DuckDBPyConnection) -> None:
+    a = _lado(con, "a", nota=_notas(), valor=_valores())
+    b = _lado(con, "b", ["total"], nf=_notas(), total=_valores())
+    assert valores(con, a, b, [NOTA]) == Valores((), False)
+
+
+def test_coluna_da_chave_nao_e_valor(con: duckdb.DuckDBPyConnection) -> None:
+    a = _lado(con, "a", ["nota", "valor"], nota=_notas(), valor=_valores())
+    b = _lado(con, "b", ["nf", "total"], nf=_notas(), total=_valores())
+    assert [(x.a, x.b) for x in valores(con, a, b, [NOTA]).opcoes] == [("valor", "total")]
+
+
+def test_nota_de_soma_zero_nao_e_prova(con: duckdb.DuckDBPyConnection) -> None:
+    # As linhas da nota se anulam em A, e B é zero ou quase.
+    a = _lado(con, "a", ["valor"], nota=_notas() * 2, valor=["10.10"] * N + ["-10.10"] * N)
+    b = _lado(con, "b", ["zero", "quase"], nf=_notas(), zero=["0"] * N, quase=["0.50"] * N)
+    assert valores(con, a, b, [NOTA]) == Valores((), False)
+
+
+def test_valor_brasileiro_em_texto(con: duckdb.DuckDBPyConnection) -> None:
+    a = _lado(con, "a", ["valor"], nota=_notas(), valor=[f"1.{100 + i},56" for i in range(N)])
+    b = _lado(con, "b", ["total"], nf=_notas(), total=[f"{1100 + i}.56" for i in range(N)])
+    v = valores(con, a, b, [NOTA])
+    assert v.clara and v.opcoes[0].batem == N
+
+
+def test_mais_colunas_do_que_uma_leitura(con: duckdb.DuckDBPyConnection) -> None:
+    colunas = {**{f"v{k}": [f"{90000 + 10 * k + 7 * i}.00" for i in range(N)] for k in range(39)},
+               "total": _valores(), "igual": _valores()}
+    colunas = {"igual_2": _valores(), **colunas}
+    a = _lado(con, "a", ["valor"], nota=_notas(), valor=_valores())
+    b = _lado(con, "b", list(colunas), nf=_notas(), **colunas)
+    assert valores(con, a, b, [NOTA]).opcoes == (
+        OpcaoDeValor("valor", "igual_2", (), ("total", "igual"), N, 0),)
+
+
+@pytest.mark.parametrize("inverter", [False, True])
+@pytest.mark.parametrize("chave", [[NOTA], [NOTA, ("div", "div")]])
+def test_as_contagens_sao_as_da_conciliacao(
+    con: duckdb.DuckDBPyConnection, chave: list[tuple[str, str]], inverter: bool
+) -> None:
+    n = 300
+    a = _lado(con, "a", ["valor"], nota=[f"00{x}" for x in _notas(n)] + _notas(40),
+              div=[["x", "Y ", "z", ""][i % 4] for i in range(n + 40)],
+              valor=[["10.10", "1.234,56", "abc", "", "-3", "7"][i % 6] for i in range(n + 40)])
+    b = _lado(con, "b", ["total"], nf=_notas(n, 1020) * 2,
+              div=[["X", "Y", "z", "w"][i % 4] for i in range(2 * n)],
+              total=[["5.05", "617,28", "-7", "x", "(1,50)", "3.6",
+                      "-5.05", "617.28-", "-7", "", "1,5", "R$ -3,6"][(i % n + 20) % 12]
+                     for i in range(2 * n)])
+    v = valores(con, a, b, chave, ("valor", "total")).opcoes[0]
+    conciliar_multichave(con, [KeyDef("C", [x for x, _ in chave], [y for _, y in chave])],
+                         value_col_a="valor", value_col_b="total", inverter=inverter, limite=1.0,
+                         table_a="a", table_b="b")
+    batem = con.execute(
+        "SELECT count(DISTINCT chave_valor) FROM conciliacao_result WHERE key_id = 'C' "
+        "AND abs(difference) <= 1 AND value_a <> 0 AND value_b <> 0").fetchone()
+    assert batem == (v.trocado if inverter else v.batem,)
+    assert batem != (0,)
+    conciliar_multichave(con, [KeyDef("C", [x for x, _ in chave], [y for _, y in chave])],
+                         value_col_a=None, value_col_b=None, table_a="a", table_b="b")
+    assert con.execute(
+        "SELECT count(DISTINCT chave_valor), count(*) FILTER (origem = 'A'), "
+        "count(*) FILTER (origem = 'B') FROM conciliacao_result WHERE key_id = 'C'"
+    ).fetchone() == (lambda c: (c.em_comum, c.linhas_a, c.linhas_b))(contar(con, a, b, chave))
+
+
 class _Falha:
     """Conexão que falha na consulta `n`, como numa busca cancelada."""
 
@@ -392,24 +713,37 @@ def test_nada_fica_no_cursor_de_leitura_nem_com_erro() -> None:
     data = DuckDBStore()
     with data.use() as con:
         chave = _juntas(_divisoes(), _notas())
-        a = _lado(con, "a", divisao=_divisoes(), nota=_notas(), chave=chave)
-        b = _lado(con, "b", nf=_notas(), chave=chave)
+        a = _lado(con, "a", ["valor"], divisao=_divisoes(), nota=_notas(), chave=chave,
+                  valor=_valores())
+        b = _lado(con, "b", ["total"], nf=_notas(), chave=chave, divisao=_divisoes(),
+                  total=_valores())
 
     def temporarias(con: duckdb.DuckDBPyConnection) -> object:
         return con.execute("SELECT count(*) FROM duckdb_tables() WHERE temporary").fetchone()
 
+    def ligar(con: duckdb.DuckDBPyConnection) -> None:
+        assert _pares(ligacoes(con, a, b)) == [NOTA]
+
+    def montar(con: duckdb.DuckDBPyConnection) -> None:
+        with numeros(con, a, b) as lidos:
+            achadas = protecoes(con, a, b, NOTA, lidos=lidos)
+            assert achadas == [("divisao", "divisao")]
+            assert contar(con, a, b, [NOTA, *achadas]).em_comum == N
+            assert valores(con, a, b, [NOTA, *achadas], lidos=lidos).clara
+
     with data.ler() as con:
-        assert _pares(ligacoes(con, a, b)) == [("nota", "nf")]
-        assert temporarias(con) == (0,)
-        paradas = 0
-        for n in range(1, 100):
-            try:
-                ligacoes(_Falha(con, n), a, b)  # type: ignore[arg-type]
-                break
-            except duckdb.InterruptException:
-                paradas += 1
-                assert temporarias(con) == (0,)
-        assert paradas > 5
+        for buscar in (ligar, montar):
+            buscar(con)
+            assert temporarias(con) == (0,)
+            paradas = 0
+            for n in range(1, 200):
+                try:
+                    buscar(_Falha(con, n))  # type: ignore[arg-type]
+                    break
+                except duckdb.InterruptException:
+                    paradas += 1
+                    assert temporarias(con) == (0,)
+            assert 5 < paradas < 199
     # Um erro do próprio DuckDB aborta a transação: o que sobe é ele, não o da limpeza.
     with data.ler() as con, pytest.raises(duckdb.CatalogException, match="nao_existe"):
         ligacoes(con, a, Lado("nao_existe", ("x",), frozenset(), frozenset(), frozenset()))

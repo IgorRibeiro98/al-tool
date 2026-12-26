@@ -7,7 +7,13 @@ import pytest
 from cenario import Cenario
 
 from altool.domain.valores import esta_vazio, ler_valor
-from altool.engine.sql_valores import ilegivel_sql, usa_ponto_milhar, valor_sql, vazio_sql
+from altool.engine.sql_valores import (
+    ilegivel_sql,
+    usa_ponto_milhar,
+    valor_ou_zero_sql,
+    valor_sql,
+    vazio_sql,
+)
 
 NBSP = "\u00a0"
 CASOS = [
@@ -47,6 +53,16 @@ def test_vazio_nao_e_ilegivel(texto: str | None) -> None:
 def test_ponto_milhar(texto: str, esperado: float) -> None:
     assert ler_valor(texto, ponto_milhar=True) == esperado
     assert _sql(valor_sql("x", ponto_milhar=True), texto) == esperado
+
+
+@pytest.mark.parametrize("texto", [
+    *(t for t, _ in CASOS), *VAZIOS, "-1.234", "1.234,5", "-1.234.567,8", "1234.567", "12.34", "-5.",
+    "1234.567,8", "1.23,4", "1_000", "nan", "inf", "1e400", "-0", "- 5", "5-", "\u0661"])
+@pytest.mark.parametrize("milhar", [False, True])
+def test_valor_ou_zero_e_o_mesmo_valor(texto: str | None, milhar: bool) -> None:
+    lido = _sql(valor_sql("x", ponto_milhar=milhar), texto)
+    esperado = 0.0 if lido is None and esta_vazio(texto) else lido
+    assert _sql(valor_ou_zero_sql("x", ponto_milhar=milhar), texto) == esperado
 
 
 @pytest.mark.parametrize("coluna,esperado", [

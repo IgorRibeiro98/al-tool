@@ -38,6 +38,24 @@ def ilegivel_sql(ref: str, *, ponto_milhar: bool = False) -> str:
     return f"(NOT {vazio_sql(ref)} AND {valor_sql(ref, ponto_milhar=ponto_milhar)} IS NULL)"
 
 
+def valor_ou_zero_sql(ref: str, *, ponto_milhar: bool = False) -> str:
+    """`valor_sql`, com o vazio valendo zero, como na soma da conciliação. NULL só se ilegível.
+
+    Lê antes as escritas mais comuns, com menos expressões: numa base larga, é o que mais demora.
+    """
+    decimais = r"\.\d{0,2}" if ponto_milhar else r"\.\d*"  # com três, pode ser milhar
+    return (
+        f"COALESCE(CASE WHEN {ref} IS NULL OR CAST({ref} AS VARCHAR) IN ('', '-') THEN 0.0 "
+        f"WHEN regexp_full_match(CAST({ref} AS VARCHAR), '-?\\d+({decimais})?') "
+        f"THEN TRY_CAST({ref} AS DOUBLE) "
+        f"WHEN regexp_full_match(CAST({ref} AS VARCHAR), "
+        r"'-?(\d{1,3}(\.\d{3})+|\d+),\d+') "
+        f"THEN TRY_CAST(replace(replace(CAST({ref} AS VARCHAR), '.', ''), ',', '.') AS DOUBLE) "
+        f"END, {valor_sql(ref, ponto_milhar=ponto_milhar)}, "
+        f"CASE WHEN {vazio_sql(ref)} THEN 0.0 END)"
+    )
+
+
 def usa_ponto_milhar(con: duckdb.DuckDBPyConnection, tabela: str, coluna: str) -> bool:
     """Na coluna, "1.234" é 1234?
 
