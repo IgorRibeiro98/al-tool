@@ -207,6 +207,45 @@ def test_nota_data_e_periodo_ficam(con: duckdb.DuckDBPyConnection) -> None:
     assert descartadas(con, a) == Descartadas(frozenset(), frozenset())
 
 
+def test_poucas_linhas_nao_descartam_a_nota_de_vez(con: duckdb.DuckDBPyConnection) -> None:
+    n = 6000
+    nota = [f"{10000 + i}-{i % 3 + 1}" for i in range(n)]
+    imp: list[object] = [None] * n
+    # A amostra pega uma linha a cada duas: vê o 1 e o 2, que batem com o final, e não o 7.5.
+    imp[0], imp[4], imp[5] = "1", "2", "7.5"
+    a = _lado(con, "a", ["imp"], nota=nota, imp=imp)
+    b = _lado(con, "b", nf=nota)
+    assert descartadas(con, a) == Descartadas(frozenset(), frozenset({"nota"}))
+    assert _pares(ligacoes(con, a, b)) == [("nota", "nf")]
+
+
+def test_um_valor_colado_nao_descarta_a_nota_de_vez(con: duckdb.DuckDBPyConnection) -> None:
+    n = 1000
+    nota = [f"NF{10001 + i}.{i % 9 + 1}" for i in range(n)]
+    nota[500] = "NF10501.2"
+    a = _lado(con, "a", ["imp"], nota=nota, imp=["1.2" if i == 500 else "0" for i in range(n)])
+    b = _lado(con, "b", nf=nota)
+    assert _pares(ligacoes(con, a, b)) == [("nota", "nf")]
+
+
+def test_data_com_aliquota_igual_ao_dia_ou_ao_mes(con: duckdb.DuckDBPyConnection) -> None:
+    data = ["2025-12-05", "2025-12-18"] * 60
+    aliquota: list[object] = [None] * N
+    aliquota[:4] = ["12", "18", "12", "18"]
+    a = _lado(con, "a", ["aliquota"], data=data, aliquota=aliquota)
+    assert descartadas(con, a).com_valor == set()
+
+
+@pytest.mark.parametrize("linhas,de_vez", [(9, False), (10, True)])
+def test_dez_linhas_bastam_para_descartar_de_vez(
+    con: duckdb.DuckDBPyConnection, linhas: int, de_vez: bool
+) -> None:
+    st = [f"{i}.37" if i < linhas else "0" for i in range(N)]
+    a = _lado(con, "a", ["st"], chave=_juntas([f"N{x}" for x in _notas()], st), st=st)
+    fora = descartadas(con, a)
+    assert (fora.com_valor, fora.juntam) == (({"chave"}, set()) if de_vez else (set(), {"chave"}))
+
+
 def test_copias_da_nota_nao_se_excluem(con: duckdb.DuckDBPyConnection) -> None:
     nota = [f"NF-{x}" for x in _notas()]
     a = _lado(con, "a", nota=nota, copia=nota, numero=_notas(), numero_2=_notas())
