@@ -63,19 +63,35 @@ def coluna_de_referencia(
     return (col_b, col_a) if n_b < n_a else (col_a, col_b)
 
 
-def linhas_de_estorno(
-    con: duckdb.DuckDBPyConnection, cfg: EstornoConfig, tabela: str
-) -> list[LinhaEstorno]:
-    """Só as envolvidas: citam alguém ou são citadas. Valor ilegível fica fora da soma."""
+def _com_estorno_sql(con: duckdb.DuckDBPyConnection, cfg: EstornoConfig, tabela: str) -> str:
+    """`WITH t`: id, ref, doc e centavos de cada linha. Valor ilegível fica fora da soma."""
     ref, doc = coluna_de_referencia(con, tabela, cfg.col_a, cfg.col_b)
     q = f'"{cfg.col_soma}"'
     pm = usa_ponto_milhar(con, tabela, cfg.col_soma)
-    return [LinhaEstorno(*r) for r in con.execute(
+    return (
         f"""WITH t AS (SELECT rowid AS id, {_documento_sql(f'"{ref}"')} AS ref, """
         f"""{_documento_sql(f'"{doc}"')} AS doc, """
         f"CAST(round(COALESCE({valor_sql(q, ponto_milhar=pm)}, 0) * 100) AS BIGINT) AS centavos "
-        f'FROM "{tabela}" WHERE NOT {ilegivel_sql(q, ponto_milhar=pm)}) '
-        "SELECT id, ref, doc, centavos FROM t "
+        f'FROM "{tabela}" WHERE NOT {ilegivel_sql(q, ponto_milhar=pm)}) ')
+
+
+def documentos_citados(
+    con: duckdb.DuckDBPyConnection, cfg: EstornoConfig, tabela: str
+) -> tuple[int, bool]:
+    """Quantos documentos são citados, e se algum deles está na base. Não traz as linhas."""
+    quantos, algum = con.execute(
+        _com_estorno_sql(con, cfg, tabela)
+        + "SELECT count(DISTINCT ref), count(*) FILTER (ref IN (SELECT doc FROM t)) > 0 FROM t"
+    ).fetchone() or (0, False)
+    return int(quantos), bool(algum)
+
+
+def linhas_de_estorno(
+    con: duckdb.DuckDBPyConnection, cfg: EstornoConfig, tabela: str
+) -> list[LinhaEstorno]:
+    """Só as envolvidas: citam alguém ou são citadas."""
+    return [LinhaEstorno(*r) for r in con.execute(
+        _com_estorno_sql(con, cfg, tabela) + "SELECT id, ref, doc, centavos FROM t "
         "WHERE ref IS NOT NULL OR doc IN (SELECT ref FROM t WHERE ref IS NOT NULL) ORDER BY id"
     ).fetchall()]
 

@@ -24,7 +24,7 @@ from ..domain.periodo import normalizar_periodo, sem_o_periodo
 from ..engine.cruzamento import descartadas, escolher_principal, ligacoes, protecoes, tem_o_valor
 from ..engine.data_store import DuckDBStore
 from ..engine.notas_da_chave import Lado, Par, contar, perdidas
-from ..engine.pipeline import EstornoConfig, indicador_sql, linhas_de_estorno
+from ..engine.pipeline import EstornoConfig, documentos_citados, indicador_sql, linhas_de_estorno
 from ..engine.sql_chaves import parte_sql
 from ..engine.sql_valores import usam_ponto_milhar
 from ..engine.valores_da_regra import OpcaoDeValor, Valores, numeros, valores
@@ -419,9 +419,11 @@ def _citados(
 
     A linha de valor zero não prova nada: ela se anula com qualquer outra assim.
     """
+    quantos, algum_na_base = documentos_citados(con, cfg, tabela)
+    if not algum_na_base:  # não há o que anular, e trazer as linhas demora
+        return quantos, 0
     linhas = linhas_de_estorno(con, cfg, tabela)
     marcas = marcar_estornos(linhas)
     anuladas = [x for x in linhas if x.centavos and marcas.get(x.id) == ESTORNADO]
-    citados = {x.estorno_com for x in linhas if x.estorno_com}
-    return len(citados), len({x.estorno_com for x in anuladas} & {x.documento for x in anuladas}
-                             & citados)
+    return quantos, len({x.estorno_com for x in anuladas if x.estorno_com}
+                        & {x.documento for x in anuladas})

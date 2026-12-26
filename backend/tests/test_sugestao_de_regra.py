@@ -224,6 +224,34 @@ def test_estorno_escolhe_o_documento_citado(c: Cenario) -> None:
     assert achado and achado["titulos"]["documento"] == "Nº doc."
 
 
+def test_so_le_as_linhas_do_par_com_documento_citado_na_base(
+    c: Cenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dos outros pares basta a consulta, e o resultado é o mesmo."""
+    lidos: list[tuple[str, str]] = []
+    ler = sugestao_de_regra.linhas_de_estorno
+
+    def anotando(con: Any, cfg: Any, tabela: str) -> Any:
+        lidos.append((cfg.col_a, cfg.col_b))
+        return ler(con, cfg, tabela)
+
+    monkeypatch.setattr(sugestao_de_regra, "linhas_de_estorno", anotando)
+    outras = {"Motivo estorno": ["X1", "X2"] * (N // 2), "Tipo doc.": ["AB"] * N}
+    com_prova = _com_estorno(c, "50007", "999999", **outras)
+    assert _prova(com_prova) == (2, 1, True)
+    assert lidos == [("estorno_c_", "n__doc_")]
+    lidos.clear()
+    sem_prova = _com_estorno(c, "999999", "888888", "0888888", **outras)
+    assert _prova(sem_prova) == (2, 0, False) and not lidos
+
+    citados = sugestao_de_regra.documentos_citados
+    monkeypatch.setattr(sugestao_de_regra, "documentos_citados",
+                        lambda *x: (citados(*x)[0], True))
+    assert _com_estorno(c, "50007", "999999", **outras) == com_prova
+    assert _com_estorno(c, "999999", "888888", "0888888", **outras) == sem_prova
+    assert len(lidos) == 8
+
+
 def test_estorno_precisa_das_tres_colunas(c: Cenario) -> None:
     a, b = _simples(c, de_a={"Estorno do doc.": [None] * N})
     assert _montar(c, a, b)["estorno"] is None
