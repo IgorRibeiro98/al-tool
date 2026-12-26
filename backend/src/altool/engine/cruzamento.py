@@ -30,10 +30,11 @@ from .valores_da_regra import (
 MIN_EM_COMUM = 100
 MIN_DO_MENOR = 0.5  # parte dos valores do lado menor que existe no outro
 MAX_PRINCIPAIS = 5  # ligações em que se conta o valor, para escolher a principal
-# Uma ligação se prova se batem ao menos tantas notas, e esta parte das que têm valor nos dois
-# lados. A primeira que se prova fica; se não, outra que se prove ganha dela batendo, nas mesmas
-# colunas de valor, em mais do que tantas vezes as notas dela.
+# Uma ligação se prova se batem ao menos tantas notas, e uma parte das que têm valor nos dois
+# lados. À primeira basta uma parte menor para ficar. Sem ela, outra que se prove ganha dela
+# batendo, nas mesmas colunas de valor, em mais do que tantas vezes as notas dela.
 MIN_BATIDAS = 10
+MIN_DA_PRIMEIRA = 0.2
 MIN_DA_PROVA = 0.5
 VEZES_A_PRIMEIRA = 2
 AMOSTRA = 3_000  # linhas, no máximo
@@ -128,21 +129,21 @@ def escolher_principal(
         return next((que_batem(x) for x in opcoes if (x.a, x.b) == coluna), 0)
 
     primeira = melhor = contar_valores(achadas[0])
-    if _prova(primeira[1]):
+    if _prova(primeira[1], MIN_DA_PRIMEIRA):
         return primeira
     na_melhor = 0
     for x in achadas[1:MAX_PRINCIPAIS]:
         outra = contar_valores(x)
-        prova = _prova(outra[1])
+        prova = _prova(outra[1], MIN_DA_PROVA)
         if prova and que_batem(prova) > max(na_melhor, VEZES_A_PRIMEIRA * na_primeira(prova)):
             melhor, na_melhor = outra, que_batem(prova)
     return melhor
 
 
-def _prova(achados: Valores) -> OpcaoDeValor | None:
+def _prova(achados: Valores, parte: float) -> OpcaoDeValor | None:
     """A opção que mais bate entre as que não são acaso. Um acaso que bate mais não importa."""
     return max((x for x in achados.opcoes if que_batem(x) >= MIN_BATIDAS
-                and ao_menos(que_batem(x), MIN_DA_PROVA, x.com_valor)),
+                and ao_menos(que_batem(x), parte, x.com_valor)),
                key=que_batem, default=None)
 
 

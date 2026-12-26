@@ -16,9 +16,11 @@ MIN_CLARO = 0.5  # das notas em comum, as que batem
 MAX_DA_SEGUNDA = 0.5  # do que a primeira bate; a partir daí, é quase empate
 MAX_OPCOES = 5
 DIFERENCA = 1.00  # em reais, numa nota que bate
-# Com até tantos valores diferentes, e ao menos tantas linhas para cada um, é alíquota.
+# Com até tantos valores diferentes, ao menos tantas linhas para cada um e nenhum acima do que uma
+# porcentagem chega, é alíquota. Preços fixos também se repetem, mas passam disso.
 MAX_ALIQUOTAS = 20
 MIN_LINHAS_POR_ALIQUOTA = 10
+MAIOR_ALIQUOTA = 100
 
 # O motor arredonda a diferença na sexta casa; a folga faz o mesmo, sem arredondar cada par.
 _LIMITE = repr(DIFERENCA + EPSILON / 2)
@@ -101,7 +103,8 @@ def _ler(
         somas = con.execute("SELECT " + ", ".join(
             f"sum(hash(rid, n{i})), coalesce(max(abs(n{i})), 0)" for i in range(len(colunas)))
             + f" FROM temp.{tabela}").fetchone() or ()
-        aliquotas = _aliquotas(con, tabela, len(colunas))
+        aliquotas = _aliquotas(
+            con, tabela, [i for i, maior in enumerate(somas[1::2]) if maior <= MAIOR_ALIQUOTA])
         for i, (c, soma, maior) in enumerate(
                 zip(colunas, somas[::2], somas[1::2], strict=True)):
             # A soma igual só aponta; quem decide é a comparação linha a linha.
@@ -111,15 +114,19 @@ def _ler(
     return lidas
 
 
-def _aliquotas(con: duckdb.DuckDBPyConnection, tabela: str, colunas: int) -> set[int]:
-    """As de poucos valores que se repetem muito, como 17,5 e 12. Zero não conta."""
-    def diferentes(posicoes: Sequence[int], de: str) -> list[int]:
-        campos = ", ".join(f"count(DISTINCT n{i}) FILTER (n{i} <> 0)" for i in posicoes)
+def _aliquotas(
+    con: duckdb.DuckDBPyConnection, tabela: str, posicoes: Sequence[int]
+) -> set[int]:
+    """Das `posicoes`, as de poucos valores que se repetem muito, como 17,5 e 12. Zero não conta."""
+    def diferentes(quais: Sequence[int], de: str) -> list[int]:
+        campos = ", ".join(f"count(DISTINCT n{i}) FILTER (n{i} <> 0)" for i in quais)
         return [int(x) for x in con.execute(f"SELECT {campos} FROM {de}").fetchone() or ()]
 
+    if not posicoes:
+        return set()
     # Contar os diferentes de todas as linhas demora: só das que a amostra não descarta.
-    amostra = diferentes(range(colunas), f"(SELECT * FROM temp.{tabela} LIMIT {_AMOSTRA})")
-    poucos = [i for i, n in enumerate(amostra) if n <= MAX_ALIQUOTAS]
+    amostra = diferentes(posicoes, f"(SELECT * FROM temp.{tabela} LIMIT {_AMOSTRA})")
+    poucos = [i for i, n in zip(posicoes, amostra, strict=True) if n <= MAX_ALIQUOTAS]
     if not poucos:
         return set()
     preenchidas = con.execute("SELECT " + ", ".join(
@@ -143,7 +150,7 @@ def valores(
     """Os pares de colunas de valor em que mais notas batem, até `MAX_OPCOES`.
 
     Alíquota fica de fora, porque bateria em qualquer linha: é a coluna em que nada passa de
-    `DIFERENCA`, ou a de poucos valores que se repetem muito.
+    `DIFERENCA`, ou a de poucos valores, até 100, que se repetem muito.
 
     `pedida` é a que a pessoa escolheu: vem sempre, mesmo sem parecer dinheiro ou sem bater. Se não
     seria candidata, não conta para `clara`. `lidos` são os `numeros` das bases, para quem chama
