@@ -46,6 +46,8 @@ Sem IA, lendo as duas bases de dois meses reais (39 mil × 429 mil linhas e 22 m
 | Notas em que o valor bate, na melhor coluna | 19.956 | 7.010 |
 | Na segunda melhor | 530 | 6.925 |
 
+Esta tabela usa só a nota na chave e deixa de fora as notas de até R$ 1,00. A busca pronta conta essas também, com a chave inteira: 20.640 e 1.030 no mês 1, em colunas diferentes da fiscal, e 7.624 e 7.484 no mês 2.
+
 - **A chave aparece com clareza** nos dois meses.
 - **O valor, nem sempre.** No mês 2, a coluna do contador ficou em segundo, por 85 notas. Com a mesma chave, só de nota, usar a primeira daria 741 linhas diferentes das dele, em 199.609; com a certa, 25. Destas, 3 já estavam explicadas, e as outras 22 são o próximo ponto.
 - **Só a nota não basta para a chave.** Sem período e divisão, 22 linhas da fiscal, todas de valor zero, casam com a mesma nota de outra divisão. Contar quantas notas batem não revela isso: o número não muda.
@@ -76,6 +78,8 @@ As comparações usam a mesma normalização e a mesma leitura de valor da conci
 4. **Fica de fora a coluna que contém o valor da linha**, como uma chave pronta `período_divisão_nota_valor`.
 5. **Fica de fora também a coluna que junta outras**, como `período_divisão_nota`: numa amostra, o texto dela contém os valores de duas ou mais colunas da mesma linha. As partes entram separadas. Só vale se não sobrar nenhum outro candidato.
 6. Em empate, vem a primeira na planilha.
+7. **O número da linha liga por acaso**, porque vai de 1 em diante nos dois lados. Por isso, se os valores da primeira ligação não a provam, entre as 5 primeiras ganha a que se prova: batem ao menos 10 notas e metade das que têm valor nos dois lados, e mais que o dobro da primeira, em notas e em parte.
+8. **Prova fraca não descarta:** um valor incomum achado em menos de 10 linhas da amostra não tira a coluna, a não ser que ela contenha também outra coluna que varia.
 
 ### 5.2 Colunas que protegem a chave
 
@@ -85,11 +89,15 @@ Entra também o par de colunas com poucos valores, como período, empresa e divi
 - ao menos 99% das linhas com par, de cada lado, continuam com par (uma parte vazia tira a linha da chave);
 - as notas em que o valor bate não diminuem mais de 0,1%, quando a coluna de valor é clara.
 
+**Data com dia não protege a chave**, em nenhum dos lados e com qualquer título: cada base pode lançar o mesmo documento em outro dia, e as duas só parecem concordar. No mês 2, uma data assim criava 22 divergências. O período fica quando é mês e ano, ou uma data só em todas as linhas.
+
+Colunas de títulos diferentes precisam concordar também nas notas em que o valor não é o mais comum: duas quase sempre "0" concordam sem ter relação. O período não precisa.
+
 A prova diz quantas notas deixam de ter par. No mês 1, período e divisão tiram 26 de 22.811, e as que batem aumentam. Isso evita casar a mesma nota de outra divisão ou de outro mês. No máximo três, das de mais valores para as de menos; a de período entra sempre que concorda, mesmo com um valor só.
 
 ### 5.3 Colunas de valor e sinal
 
-1. As candidatas são as que o critério de hoje chama de dinheiro.
+1. As candidatas são as que o critério de hoje chama de dinheiro, menos as que parecem alíquota: nada passa de R$ 1,00, ou são no máximo 20 valores diferentes, com 10 linhas ou mais para cada um e nenhum acima de 100. A pessoa ainda pode escolher uma dessas.
 2. Para cada par, conta-se em quantas notas a soma dos dois lados bate até R$ 1,00, sem contar as de valor zero.
 3. **Clara:** bate em ao menos metade das notas em comum, e a segunda bate em menos da metade do que a primeira. Vem preenchida.
 4. **Em dúvida:** qualquer outro caso. O campo vem vazio, com até 5 opções e a contagem de cada uma, e é preciso escolher para salvar. Colunas de conteúdo idêntico viram uma opção só, com os outros títulos ao lado.
@@ -99,7 +107,7 @@ A prova diz quantas notas deixam de ter par. No mês 1, período e divisão tira
 ### 5.4 Cancelamento e estorno
 
 - **Cancelamento:** coluna da fiscal com "canc" no título e 2 ou 3 valores. O valor de cancelada é `S` ou `Sim`, se houver; senão, a pessoa escolhe. A prova diz quantas linhas ficariam de fora.
-- **Estorno:** pelo título ("estorno" e "doc"), e com prova só se algum documento citado existe na base. Sem prova, vem **desmarcado**, com a frase "Não há estornos nestas bases para confirmar".
+- **Estorno:** pelo título ("estorno" e "doc"), e com prova só se algum documento citado existe na base e a etapa de estorno anularia mesmo as duas linhas. Sem prova, vem **desmarcado**, com a frase "Não há estornos nestas bases para confirmar".
 
 ## 6. O que a pessoa vê
 
@@ -149,8 +157,8 @@ Nome da regra  [ Razão × Livro ]              [ Salvar e usar ]  [ Cancelar ]
 - O motor de conciliação não muda, e a regra salva é uma regra comum, que se edita em Regras.
 - Nenhuma tabela nova: a proposta só existe na tela até ser salva.
 - O app roda sem internet, e nada sai do computador.
-- **Tempo:** a meta é 30 s para 39 mil × 429 mil linhas, na máquina de desenvolvimento e com 4 núcleos. Uma amostra pode servir para descartar candidatos, mas toda contagem mostrada é exata.
-- **Memória:** cabe no limite de 1 GB que o app já usa.
+- **Tempo:** a meta é 30 s para 39 mil × 429 mil linhas, na máquina de desenvolvimento e com 4 núcleos. Uma amostra pode servir para descartar candidatos, mas toda contagem mostrada é exata. Medido: 5,4 s nesse tamanho, e 10,3 s no mês 2, que tem menos linhas e mais colunas. Refazer as contas leva 2,7 s e 6,0 s.
+- **Memória:** cabe no limite de 1 GB que o app já usa. Medido: pico de 0,9 GB no processo inteiro.
 - **Um trabalho pesado por vez:** com uma leitura ou conciliação em andamento, a busca espera e diz isso. Uma conciliação criada durante a busca a cancela.
 - A CI roda `ruff`, `pytest`, `eslint` e o build, no Linux e no Windows.
 
@@ -167,17 +175,18 @@ Entra no app, em outro desenho, só se acertar mais do que as regras desta entre
 ## 10. Critérios de aceite
 
 1. Mês do gabarito: a proposta traz nota, período e divisão na chave; o valor vem em dúvida, com a coluna do contador entre as opções; escolhida ela, o resultado tem as mesmas 3 divergências.
-2. O outro mês: a chave traz a nota e a coluna de valor vem preenchida.
+2. O outro mês: a chave traz a nota, e o valor vem em dúvida entre a coluna com sinal, a primeira da lista, e a de valor absoluto que a própria planilha tem. As duas dão resultados diferentes em dezenas de notas.
 3. Com dados inventados: a chave que contém o valor nunca é proposta; bases sem ligação não geram proposta; sinal trocado é percebido.
 4. Salvar com um erro no meio não deixa chave nem regra sobrando.
 5. Durante a busca, as outras telas respondem, e cancelar para o trabalho.
-6. O tempo e a memória da seção 8, medidos.
+6. O tempo e a memória da seção 8, medidos: 5,4 s e 0,9 GB.
 
 ## 11. Decisões minhas, para conferir
 
 - A busca só começa com um clique, porque leva vários segundos.
 - A coluna de valor em dúvida nunca vem marcada, nem com a mais provável.
 - Os limites (100 valores, 50%, 99%, três colunas de proteção) vêm de dois meses e podem mudar na implementação, se os critérios da seção 10 pedirem.
+- Limites acrescentados na implementação: a prova pelo valor (5.1), a data e os títulos diferentes (5.2) e a alíquota (5.3), porque sem eles entravam colunas que só concordam ou batem por acaso.
 - Coluna que junta outras fica de fora da chave, mesmo sendo do contador: as partes separadas são mais fáceis de conferir e de reconhecer no mês seguinte.
 - A memória da 1.1.0 tem preferência sobre montar uma regra nova.
 - Estorno ou cancelamento desmarcado na proposta também fica desmarcado em Nova conciliação.
