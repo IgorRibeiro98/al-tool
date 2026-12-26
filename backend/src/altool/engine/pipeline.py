@@ -48,7 +48,7 @@ class ConciliacaoResult:
 
 # ------------------------------------------------------------------ estorno
 
-def _documento_sql(ref: str) -> str:
+def documento_sql(ref: str) -> str:
     return f"NULLIF({parte_sql(ref)}, '0')"
 
 
@@ -57,7 +57,7 @@ def coluna_de_referencia(
 ) -> tuple[str, str]:
     """(referência, documento). "Estorno c/" é a menos preenchida; empate mantém `col_a`."""
     n_a, n_b = con.execute(
-        f"""SELECT count({_documento_sql(f'"{col_a}"')}), count({_documento_sql(f'"{col_b}"')}) """
+        f"""SELECT count({documento_sql(f'"{col_a}"')}), count({documento_sql(f'"{col_b}"')}) """
         f'FROM "{tabela}"'
     ).fetchone() or (0, 0)
     return (col_b, col_a) if n_b < n_a else (col_a, col_b)
@@ -71,8 +71,8 @@ def marcas_de_estorno(
     pm = usa_ponto_milhar(con, tabela, cfg.col_soma)
     # Só as linhas envolvidas: citam alguém ou são citadas. Valor ilegível fica fora da soma.
     linhas = [LinhaEstorno(*r) for r in con.execute(
-        f"""WITH t AS (SELECT rowid AS id, {_documento_sql(f'"{ref}"')} AS ref, """
-        f"""{_documento_sql(f'"{doc}"')} AS doc, """
+        f"""WITH t AS (SELECT rowid AS id, {documento_sql(f'"{ref}"')} AS ref, """
+        f"""{documento_sql(f'"{doc}"')} AS doc, """
         f"CAST(round(COALESCE({valor_sql(q, ponto_milhar=pm)}, 0) * 100) AS BIGINT) AS centavos "
         f'FROM "{tabela}" WHERE NOT {ilegivel_sql(q, ponto_milhar=pm)}) '
         "SELECT id, ref, doc, centavos FROM t "

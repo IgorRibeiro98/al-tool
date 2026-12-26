@@ -60,7 +60,7 @@ def perdidas(
 def mantidas(con: duckdb.DuckDBPyConnection) -> int:
     """Das notas em comum em "so", as que ainda têm par em "com"."""
     return um(con, "SELECT count(DISTINCT s.g) FROM temp._cz_so_a s "
-                    "SEMI JOIN temp._cz_com_a USING (rid)")
+                   "SEMI JOIN temp._cz_com_a USING (rid)")
 
 
 def da_chave(nome: str) -> tuple[str, ...]:

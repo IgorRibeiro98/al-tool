@@ -233,9 +233,9 @@ def notas_que_batem(
 
     diferenca = "va + vb" if valor.trocado > valor.batem else "va - vb"
     return um(con, "SELECT count(*) FROM (SELECT g FROM ("
-                    "SELECT g, coalesce(a.soma, 0) AS va, coalesce(b.soma, 0) AS vb "
-                    f"FROM {somas('a', lidos.a[valor.a])} a "
-                    f"FULL JOIN {somas('b', lidos.b[valor.b])} b USING (g, chave)) "
-                    f"WHERE abs(va) > {EPSILON!r} OR abs(vb) > {EPSILON!r} GROUP BY g "
-                    f"HAVING bool_and(abs(va) > {EPSILON!r} AND abs(vb) > {EPSILON!r} "
-                    f"AND abs({diferenca}) <= {_LIMITE}))")
+                   "SELECT g, coalesce(a.soma, 0) AS va, coalesce(b.soma, 0) AS vb "
+                   f"FROM {somas('a', lidos.a[valor.a])} a "
+                   f"FULL JOIN {somas('b', lidos.b[valor.b])} b USING (g, chave)) "
+                   f"WHERE abs(va) > {EPSILON!r} OR abs(vb) > {EPSILON!r} GROUP BY g "
+                   f"HAVING bool_and(abs(va) > {EPSILON!r} AND abs(vb) > {EPSILON!r} "
+                   f"AND abs({diferenca}) <= {_LIMITE}))")
