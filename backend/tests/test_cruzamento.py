@@ -436,30 +436,30 @@ def test_nota_e_chave_de_acesso_ficam_na_ordem_da_planilha(
 def test_so_perde_para_mais_do_dobro(
     con: duckdb.DuckDBPyConnection, notas: int, ganha: str
 ) -> None:
-    # Cada nota de `notas` tem um lote. As outras 80 têm dois, que se anulam só na B.
-    anuladas, n = 80, notas + 160
-    lote = _notas(n, 5000)
-    nota = [*_notas(notas), *(x for x in _notas(anuladas, 3000) for _ in "12")]
-    valor = _valores(n)
-    # Pelo lote, só batem 50, menos de 20% dos que têm valor: ele não se prova.
-    a = _lado(con, "a", ["valor"], lote=lote, nota=nota, valor=valor)
-    b = _lado(con, "b", ["total"], lote=[*lote[:50], *lote[51:], lote[50]], nota=nota,
-              total=[*valor[:notas], *(f"{s}{90000 + 10 * i}.10"
-                                       for i in range(anuladas) for s in ("", "-"))])
-    assert _batem(con, a, b) == {("lote", "lote"): 50, ("nota", "nota"): notas}
+    lote = _notas(notas, 5000)
+    a = _lado(con, "a", ["valor"], lote=lote, nota=_notas(notas), valor=_valores(notas))
+    # Pelo lote, só as 50 primeiras batem.
+    b = _lado(con, "b", ["total"], lote=[*lote[:50], *lote[51:], lote[50]], nota=_notas(notas),
+              total=_valores(notas))
     assert _principal(con, a, b) == (ganha, ganha)
 
 
-@pytest.mark.parametrize("batem,ganha", [(100, "seq"), (99, "nota")])
-def test_primeira_com_20_por_cento_fica(
-    con: duckdb.DuckDBPyConnection, batem: int, ganha: str
+@pytest.mark.parametrize("precos", [
+    ["150.00", "350.00", "420.50", "615.75", "890.00"],
+    ["12.50", "99.90", "350.00", "420.50", "1250.00"], ["350.00", "420.50", "615.75"]])
+def test_numero_da_linha_nao_vence_com_poucos_precos(
+    con: duckdb.DuckDBPyConnection, precos: list[str]
 ) -> None:
-    n = 500
-    a = _lado(con, "a", ["valor"], seq=_notas(n, 1), nota=_notas(n, 90000), valor=_valores(n))
-    ordem = [*range(batem), *range(batem + 1, n), batem]
-    b = _lado(con, "b", ["total"], seq=_notas(n, 1), nota=[_notas(n, 90000)[i] for i in ordem],
-              total=[_valores(n)[i] for i in ordem])
-    assert _principal(con, a, b) == (ganha, ganha)
+    # Pela linha, um preço em cada cinco, ou em cada três, é igual por acaso.
+    n = 1000
+    valor = random.Random(5).choices(precos, k=n)
+    a = _lado(con, "a", ["valor"], linha=_notas(n, 1), nota=_notas(n, 90000), valor=valor)
+    b = _lado(con, "b", ["total"], linha=_notas(n, 1), nf=_embaralhar(_notas(n, 90000)),
+              total=_embaralhar(valor))
+    batem = _batem(con, a, b)
+    assert next(iter(batem)) == ("linha", "linha")
+    assert batem["linha", "linha"] > 0.2 * n
+    assert _principal(con, a, b) == ("nota", "nf")
 
 
 def test_acaso_em_valores_pequenos_nao_tira_a_nota(con: duckdb.DuckDBPyConnection) -> None:
@@ -663,7 +663,7 @@ def test_valor_passa_de_um_real(
 
 
 @pytest.mark.parametrize("batem,contadas", [
-    (N, 1), (24, 1), (23, 5), (0, 5)])  # para ficar, bastam à primeira 20% das 120
+    (N, 1), (60, 1), (59, 5), (0, 5)])  # a primeira se prova com metade das 120
 def test_so_conta_as_outras_se_a_primeira_nao_se_prova(
     con: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch, batem: int, contadas: int
 ) -> None:
