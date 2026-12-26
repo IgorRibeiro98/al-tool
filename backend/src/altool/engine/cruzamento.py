@@ -20,7 +20,7 @@ MIN_DO_MENOR = 0.5  # parte dos valores do lado menor que existe no outro
 AMOSTRA = 3_000  # linhas, no máximo
 MIN_DA_AMOSTRA = 0.95  # das linhas preenchidas, as que contêm o valor ou juntam outras colunas
 MIN_DE_VALORES = 3  # diferentes, para um valor achado só em parte das linhas não ser acaso
-MIN_DE_LINHAS = 10  # com um valor incomum achado, para descartar a coluna de vez
+MIN_DE_LINHAS = 10  # com um valor incomum achado, para descartar a coluna
 
 _SEPARADOR = r"[^\p{L}\p{N}]"
 _CURTO = r"regexp_replace(printf('%.2f', round(numero, 2)), '\.?0+$', '')"  # 1234.50 → 1234.5
@@ -56,9 +56,7 @@ class Ligacao:
 @dataclass(frozen=True)
 class Descartadas:
     com_valor: frozenset[str]  # contêm o valor da linha: nunca servem
-    # Juntam outras colunas, ou contêm o valor em linhas de menos para ter certeza: só servem se
-    # nada mais servir.
-    juntam: frozenset[str]
+    juntam: frozenset[str]  # juntam outras colunas: só servem se nada mais servir
 
 
 def ligacoes(
@@ -129,20 +127,17 @@ def descartadas(con: duckdb.DuckDBPyConnection, lado: Lado) -> Descartadas:
                       "_cz_valores"):
         _amostrar(con, lado)
         com_valor, juntam = _com_valor(con), _que_juntam(con)
-    certas = {i for i, certa in com_valor.items() if certa}
-    return Descartadas(
-        com_valor=frozenset(lado.colunas[i] for i in certas),
-        juntam=frozenset(lado.colunas[i] for i in {*juntam, *com_valor} - certas))
+    return Descartadas(com_valor=frozenset(lado.colunas[i] for i in com_valor),
+                       juntam=frozenset(lado.colunas[i] for i in juntam))
 
 
-def _com_valor(con: duckdb.DuckDBPyConnection) -> dict[int, bool]:
+def _com_valor(con: duckdb.DuckDBPyConnection) -> list[int]:
     """As que contêm o valor de alguma coluna de dinheiro, nas linhas em que ela tem valor.
 
     O valor mais comum e o zero estão numa nota por acaso ("123-1" e a quantidade 1): a coluna
     precisa conter também os outros. E, se só contém os outros (débito e crédito em colunas
     separadas, imposto quase sempre zero), eles precisam ser variados.
-
-    Devolve {coluna: certa}. Não é certa a que passa com menos de `MIN_DE_LINHAS` desses outros.
+    Achados em menos de `MIN_DE_LINHAS` linhas, não provam nada.
     """
     linhas = con.execute(
         "WITH achados AS (SELECT DISTINCT x.col, x.rid, v.col AS parte, v.valor, v.comum, v.colado "
@@ -155,12 +150,10 @@ def _com_valor(con: duckdb.DuckDBPyConnection) -> dict[int, bool]:
         "count(*) FILTER (NOT v.comum) AS raras FROM temp._cz_textos x JOIN "
         "(SELECT DISTINCT rid, col, comum, colado FROM temp._cz_valores) v ON v.rid = x.rid "
         "GROUP BY ALL) "
-        f"SELECT a.col, max(a.raras) >= {MIN_DE_LINHAS} "
-        "FROM achou a JOIN total t USING (col, parte, colado) "
-        f"WHERE a.raras > 0 AND a.raras >= {MIN_DA_AMOSTRA} * t.raras "
-        f"AND (a.variadas >= {MIN_DE_VALORES} OR a.todas >= {MIN_DA_AMOSTRA} * t.todas) "
-        "GROUP BY a.col").fetchall()
-    return {int(i): bool(certa) for i, certa in linhas}
+        "SELECT DISTINCT a.col FROM achou a JOIN total t USING (col, parte, colado) "
+        f"WHERE a.raras >= {MIN_DE_LINHAS} AND a.raras >= {MIN_DA_AMOSTRA} * t.raras "
+        f"AND (a.variadas >= {MIN_DE_VALORES} OR a.todas >= {MIN_DA_AMOSTRA} * t.todas)").fetchall()
+    return [int(i) for i, in linhas]
 
 
 def _que_juntam(con: duckdb.DuckDBPyConnection) -> list[int]:
