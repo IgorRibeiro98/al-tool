@@ -23,7 +23,7 @@ from ..engine.data_store import DuckDBStore
 from ..engine.notas_da_chave import Lado, Par, contar, perdidas
 from ..engine.pipeline import EstornoConfig, linhas_de_estorno
 from ..engine.sql_chaves import parte_sql
-from ..engine.sql_valores import usa_ponto_milhar
+from ..engine.sql_valores import usam_ponto_milhar
 from ..engine.valores_da_regra import OpcaoDeValor, Valores, numeros, valores
 from ..metadata.store import MetadataStore
 from .colunas_valor import parecem_dinheiro
@@ -213,7 +213,7 @@ def _ler_base(con: duckdb.DuckDBPyConnection, x: _Cadastro) -> _Base:
         con, x.tabela, [c for c in colunas if c not in monetarias]))
     return _Base(x.resumo, x.planilha, x.titulos, Lado(
         x.tabela, colunas, dinheiro, monetarias,
-        frozenset(c for c in dinheiro if usa_ponto_milhar(con, x.tabela, c)),
+        frozenset(usam_ponto_milhar(con, x.tabela, [c for c in colunas if c in dinheiro])),
         {c.nome: c.titulo for c in x.planilha}))
 
 

@@ -482,18 +482,20 @@ def test_valores_pequenos_sem_relacao_nao_trocam_a_nota(con: duckdb.DuckDBPyConn
     assert _principal(con, a, b) == ("nota", "nf")
 
 
+@pytest.mark.parametrize("notas,ganha", [
+    (30, ("nota", "nf")), (10, ("nota", "nf")), (9, ("seq", "linha"))])
 def test_imposto_quase_sempre_zero_ganha_do_numero_da_linha(
-    con: duckdb.DuckDBPyConnection
+    con: duckdb.DuckDBPyConnection, notas: int, ganha: tuple[str, str]
 ) -> None:
-    n = 1000
-    imposto = [f"{40 + 3 * i}.10" if i % 34 == 0 else "0" for i in range(n)]
+    n = 1000  # com menos de 10 notas batendo, pode ser acaso
+    imposto = [f"{40 + 3 * i}.10" if i % 34 == 0 and i < 34 * notas else "0" for i in range(n)]
     seq = _notas(n, 1)
     a = _lado(con, "a", ["valor"], seq=seq, nota=_notas(n, 90000), valor=imposto)
     b = _lado(con, "b", ["total"], linha=seq, nf=_embaralhar(_notas(n, 90000)),
               total=_embaralhar(imposto))
-    assert _batem(con, a, b)["nota", "nf"] == 30
+    assert _batem(con, a, b)["nota", "nf"] == notas
     assert ligacoes(con, a, b)[0].par == ("seq", "linha")
-    assert _principal(con, a, b) == ("nota", "nf")
+    assert _principal(con, a, b) == ganha
 
 
 def test_duas_sequencias_antes_da_nota(con: duckdb.DuckDBPyConnection) -> None:
@@ -536,8 +538,10 @@ def test_valor_passa_de_um_real(
     assert bool(valores(con, a, b, [NOTA]).opcoes) == e_valor
 
 
-def test_so_os_primeiros_sao_contados_e_uma_vez(
-    con: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("batem,contadas", [
+    (N, 1), (60, 1), (59, 5), (0, 5)])  # a primeira se prova com metade das 120
+def test_so_conta_as_outras_se_a_primeira_nao_se_prova(
+    con: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch, batem: int, contadas: int
 ) -> None:
     contados: list[object] = []
 
@@ -547,15 +551,30 @@ def test_so_os_primeiros_sao_contados_e_uma_vez(
 
     monkeypatch.setattr(cruzamento, "valores", contando)
     a = _lado(con, "a", ["v"], x=_notas(), y=_notas(), k=_notas(), v=_valores())
-    b = _lado(con, "b", ["v"], z=_notas(), w=_notas(), v=_valores())
+    b = _lado(con, "b", ["v"], z=_notas(), w=_notas(),
+              v=[x if i < batem else f"{50000 + 7 * i}.00" for i, x in enumerate(_valores())])
     achadas = ligacoes(con, a, b)
     assert len(achadas) == 6
     with numeros(con, a, b) as lidos:
         escolher_principal(con, a, b, achadas, lidos)
-        assert contados == [[x.par] for x in achadas[:5]]
+        assert contados == [[x.par] for x in achadas[:contadas]]
         contados.clear()
         escolher_principal(con, a, b, achadas[:1], lidos)
         assert contados == [[achadas[0].par]]
+
+
+def test_primeira_com_poucas_batidas_nao_encerra(con: duckdb.DuckDBPyConnection) -> None:
+    # Pela linha, a única nota com valor nos dois lados bate por acaso: 1 de 1 não é prova.
+    n = 1000
+    imposto = [f"{40 + 3 * i}.10" if i % 34 == 0 and i < 400 else "0" for i in range(n)]
+    contrario = imposto[::-1]
+    imposto[500] = contrario[500] = "77.10"
+    seq = _notas(n, 1)
+    a = _lado(con, "a", ["valor"], seq=seq, nota=_notas(n, 90000), valor=imposto)
+    b = _lado(con, "b", ["total"], linha=seq, nf=_notas(n, 90000)[::-1], total=contrario)
+    [pela_linha] = valores(con, a, b, [("seq", "linha")]).opcoes
+    assert (pela_linha.batem, pela_linha.com_valor) == (1, 1)
+    assert _principal(con, a, b) == ("nota", "nf")
 
 
 NOTA = ("nota", "nf")

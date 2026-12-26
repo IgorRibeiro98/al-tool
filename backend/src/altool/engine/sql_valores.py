@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import duckdb
 
 from ..domain import valores as v
@@ -72,3 +74,19 @@ def usa_ponto_milhar(con: duckdb.DuckDBPyConnection, tabela: str, coluna: str) -
         f'FROM "{tabela}"'
     ).fetchone()
     return bool(row and row[0])
+
+
+def usam_ponto_milhar(
+    con: duckdb.DuckDBPyConnection, tabela: str, colunas: Sequence[str]
+) -> list[str]:
+    """As `colunas` em que `usa_ponto_milhar`, sem ler por inteiro as que não têm vírgula.
+
+    Sem vírgula a resposta é sempre não, e procurar uma, em todas de uma vez, é bem mais rápido.
+    """
+    if not colunas:
+        return []
+    com_virgula = con.execute("SELECT " + ", ".join(
+        f"bool_or(contains(CAST(\"{c}\" AS VARCHAR), ','))" for c in colunas)
+        + f' FROM "{tabela}"').fetchone() or ()
+    return [c for c, tem in zip(colunas, com_virgula, strict=True)
+            if tem and usa_ponto_milhar(con, tabela, c)]

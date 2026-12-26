@@ -28,10 +28,12 @@ from .valores_da_regra import (
 MIN_EM_COMUM = 100
 MIN_DO_MENOR = 0.5  # parte dos valores do lado menor que existe no outro
 MAX_PRINCIPAIS = 5  # ligações em que se conta o valor, para escolher a principal
-# Outra ligação só ganha da primeira se bate em mais do que tantas vezes as notas dela, e em ao
-# menos esta parte das notas em que os dois lados têm valor.
-VEZES_A_PRIMEIRA = 2
+# Uma ligação se prova se batem ao menos tantas notas, e esta parte das que têm valor nos dois
+# lados. A primeira que se prova fica; se não, outra que se prove ganha dela batendo em mais do que
+# tantas vezes as notas dela.
+MIN_BATIDAS = 10
 MIN_DA_PROVA = 0.5
+VEZES_A_PRIMEIRA = 2
 AMOSTRA = 3_000  # linhas, no máximo
 MIN_DA_AMOSTRA = 0.95  # das linhas preenchidas, as que contêm o valor ou juntam outras colunas
 MIN_DE_VALORES = 3  # diferentes, para um valor achado só em parte das linhas não ser acaso
@@ -108,18 +110,33 @@ def escolher_principal(
 ) -> tuple[Par, Valores]:
     """Das `ligacoes`, a coluna principal da chave, e os `valores` só com ela.
 
-    É a primeira, a não ser que com outra batam bem mais notas: o número da linha, de 1 em diante
-    nos dois lados, liga mais do que a nota, mas junta linhas que não têm relação. Poucas batidas
-    entre muitas notas com valor são acaso, e não trocam nada.
+    É a primeira, a não ser que ela não se prove e com outra batam bem mais notas: o número da
+    linha, de 1 em diante nos dois lados, liga mais do que a nota, mas junta linhas que não têm
+    relação. Poucas batidas são acaso, e não trocam nada.
     """
-    contadas = [(x.par, valores(con, a, b, [x.par], pedida, lidos=lidos))
-                for x in achadas[:MAX_PRINCIPAIS]]
-    melhores = [max(v.opcoes, key=que_batem, default=None) for _, v in contadas]
-    batem = [que_batem(x) if x else 0 for x in melhores]
-    provadas = [i for i, x in enumerate(melhores)
-                if x and batem[i] > VEZES_A_PRIMEIRA * batem[0]
-                and ao_menos(batem[i], MIN_DA_PROVA, x.com_valor)]
-    return contadas[max(provadas, key=lambda i: batem[i], default=0)]
+    def contar_valores(x: Ligacao) -> tuple[Par, Valores]:
+        return x.par, valores(con, a, b, [x.par], pedida, lidos=lidos)
+
+    primeira = contar_valores(achadas[0])
+    na_primeira, provada = _batidas(primeira[1])
+    if provada:
+        return primeira
+    melhor, na_melhor = primeira, VEZES_A_PRIMEIRA * na_primeira
+    for x in achadas[1:MAX_PRINCIPAIS]:
+        outra = contar_valores(x)
+        batem, provada = _batidas(outra[1])
+        if provada and batem > na_melhor:
+            melhor, na_melhor = outra, batem
+    return melhor
+
+
+def _batidas(achados: Valores) -> tuple[int, bool]:
+    """Em quantas notas a melhor opção bate, e se isso prova a ligação."""
+    if not achados.opcoes:
+        return 0, False
+    opcao = max(achados.opcoes, key=que_batem)
+    batem = que_batem(opcao)
+    return batem, batem >= MIN_BATIDAS and ao_menos(batem, MIN_DA_PROVA, opcao.com_valor)
 
 
 def _distintos(
