@@ -2897,6 +2897,45 @@ describe("montar a regra pelos dados", () => {
             expect(convite(OUTRA)).toBeInTheDocument();
         });
 
+        describe("sem resposta nova, o destaque de antes não vale", () => {
+            const emDestaque = async () => {
+                vi.mocked(conferirNomes).mockResolvedValue(
+                    resposta({ bases: [nomesDe(RAZAO_11, [faltando("nota")]), nomesDe(LIVRO_11, ["n_nota", "periodo", "vl_icms_st"].map(faltando))], impedimentos: [] }),
+                );
+                const tela = await abrir("?a=2&b=5");
+                await waitFor(() => expect(convite(MONTAR)).toBeInTheDocument());
+                return tela;
+            };
+
+            it("a conferência das outras bases falha", async () => {
+                const { usuario } = await emDestaque();
+                vi.mocked(conferirNomes).mockRejectedValue(recusa(400, { error: "Não deu." }));
+                await usuario.click(opcao(fiscal(), /^10\/2025/));
+                await usuario.click(opcao(fiscal(), /^11\/2025/));
+                await waitFor(() => expect(convite(OUTRA)).toBeInTheDocument());
+            });
+
+            it("falta escolher outra regra, e nada é conferido", async () => {
+                servidor.estorno = [regra(20, "Por documento", 1), regra(21, "Por valor", 1)];
+                const { usuario } = await emDestaque();
+                await usuario.click(etapa("Marcar estornos"));
+                for (const lado of [contabil(), fiscal()]) {
+                    await usuario.click(opcao(lado, /^10\/2025/));
+                    await usuario.click(opcao(lado, /^11\/2025/));
+                }
+                expect(rodape()).toBe("Falta escolher a regra de estorno.");
+                expect(convite(OUTRA)).toBeInTheDocument();
+            });
+
+            it("a regra é corrigida em outra janela, e a conferência dela falha", async () => {
+                const { cache } = await emDestaque();
+                vi.mocked(conferirNomes).mockRejectedValue(recusa(400, { error: "Não deu." }));
+                servidor.conciliacao = [{ ...regra(10, "Razão x Livro"), ...chaves, coluna_conciliacao_fiscal: "valor_do_icms_st" }];
+                await recarregar(cache, "configsConciliacao");
+                await waitFor(() => expect(convite(OUTRA)).toBeInTheDocument());
+            });
+        });
+
         it("só um nome a confirmar: o elo, e o painel dos nomes continua", async () => {
             vi.mocked(conferirNomes).mockResolvedValue(resposta(NOMES));
             await abrir("?a=2&b=5");

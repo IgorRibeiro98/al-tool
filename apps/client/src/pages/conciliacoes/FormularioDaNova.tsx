@@ -329,13 +329,14 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
 
     const lida = (b: Base) => !!b.tabela_sqlite && !lendo(b);
     const semRegra = ativas(regras, "conciliacao").length === 0;
-    // Até a conferência de agora chegar, vale a anterior da mesma regra: o convite não vai e volta.
+    // Até a conferência de agora chegar, vale a anterior da mesma regra: o convite não vai e volta. Se
+    // nenhuma vai chegar, `nomes` fica vazio, e não vale nenhuma.
     if (nomes && !deAntes && etapas.includes("conciliacao")) {
         const agora = { regra: escolha.conciliacao, naoE: naoEDestasBases(nomes, regras.conciliacao.find((r) => r.id === escolha.conciliacao)) };
         if (agora.regra !== conferida?.regra || agora.naoE !== conferida?.naoE) setConferida(agora);
     }
     const convite = LADOS.every((l) => marcadas[l].some(lida)) && {
-        destaque: semRegra || (!!conferida?.naoE && conferida.regra === escolha.conciliacao),
+        destaque: semRegra || (!!nomes && !!conferida?.naoE && conferida.regra === escolha.conciliacao),
         travado: gravandoNomes || copiandoFormato || enviada,
         aoAceitar: () => setMontando(true),
     };
