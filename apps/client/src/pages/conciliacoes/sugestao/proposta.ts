@@ -1,6 +1,7 @@
-import { quantasLinhas } from "@/lib/bases";
+import { quantasLinhas, type Lado } from "@/lib/bases";
 import { inteiro } from "@/lib/formato";
 import { contem } from "@/lib/texto";
+import type { ConferenciaDeNomes } from "@/services/nomesService";
 import type { BaseDaProposta, OpcaoDeValor, ParDeColunas, Proposta, RegraParaSalvar } from "@/services/sugestaoDeRegraService";
 import type { OQueProcurar } from "./useSugestao";
 
@@ -88,6 +89,23 @@ export function paraSalvar({ bases, cancelamento, estorno }: Proposta, lida: Lid
         ...(lida.estornar && { estorno: { estornoC: estorno!.estornoC, documento: estorno!.documento, soma: estorno!.soma } }),
         ...(lida.cancelar && { cancelamento: { coluna: cancelamento!.coluna, cancelado: lida.cancelado } }),
     };
+}
+
+/** A regra escolhida não acha mais da metade das colunas dela nestas bases. */
+export function naoEDestasBases(nomes: ConferenciaDeNomes | undefined, regra: ConfigConciliacao | undefined): boolean {
+    if (!nomes || !regra) return false;
+    const doLado = (chaves: ConfigConciliacao["chaves_contabil"], valor: string | null) => new Set([...Object.values(chaves ?? {}).flat(), ...(valor ? [valor] : [])]);
+    const dela: Record<Lado, Set<string>> = {
+        a: doLado(regra.chaves_contabil, regra.coluna_conciliacao_contabil),
+        b: doLado(regra.chaves_fiscal, regra.coluna_conciliacao_fiscal),
+    };
+    const faltam = nomes.bases.flatMap(({ lado, colunas }) =>
+        colunas
+            .filter((c) => c.situacao === "escolher" && c.regras.includes("conciliacao") && dela[lado].has(c.coluna))
+            .map((c) => `${lado} ${c.coluna}`),
+    );
+    // A que falta em duas bases do mesmo lado é uma só.
+    return new Set(faltam).size * 2 > dela.a.size + dela.b.size;
 }
 
 // ---------------------------------------------------------------- textos
