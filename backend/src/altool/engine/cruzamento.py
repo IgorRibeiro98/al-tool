@@ -21,6 +21,7 @@ AMOSTRA = 3_000  # linhas, no máximo
 MIN_DA_AMOSTRA = 0.95  # das linhas preenchidas, as que contêm o valor ou juntam outras colunas
 MIN_DE_VALORES = 3  # diferentes, para um valor achado só em parte das linhas não ser acaso
 MIN_DE_LINHAS = 10  # com um valor incomum achado, para descartar a coluna
+MIN_DA_CONTIDA = 0.5  # valores diferentes da coluna contida, em relação aos da que a contém
 
 _SEPARADOR = r"[^\p{L}\p{N}]"
 _CURTO = r"regexp_replace(printf('%.2f', round(numero, 2)), '\.?0+$', '')"  # 1234.50 → 1234.5
@@ -184,10 +185,12 @@ def _que_contem_outra(con: duckdb.DuckDBPyConnection) -> set[int]:
     """As que têm sempre o valor de uma outra coluna, que varia e não é de dinheiro.
 
     Com a prova fraca de `_com_valor`, é a chave "1000_", de um imposto quase sempre vazio.
+    A série, de poucos valores, não conta: "1000-1" é uma nota.
     """
     linhas = con.execute(
         f"WITH contidas AS (SELECT x.col, count(DISTINCT x.rid) AS n FROM {_PARTES} "
-        "AND c.varia AND NOT c.dinheiro GROUP BY x.col, p.col) "
+        "AND c.varia AND NOT c.dinheiro GROUP BY x.col, p.col "
+        f"HAVING count(DISTINCT p.valor) >= {MIN_DA_CONTIDA} * count(DISTINCT x.texto)) "
         "SELECT DISTINCT j.col FROM contidas j JOIN temp._cz_colunas c ON c.col = j.col "
         f"WHERE j.n >= {MIN_DA_AMOSTRA} * c.preenchidas").fetchall()
     return {int(i) for i, in linhas}

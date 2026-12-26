@@ -286,6 +286,17 @@ def test_nota_com_evidencia_fraca_vem_antes_do_cliente(con: duckdb.DuckDBPyConne
     assert _pares(ligacoes(con, a, b)) == [("nota", "nf"), ("cliente", "cliente")]
 
 
+def test_serie_numa_coluna_nao_rebaixa_a_nota(con: duckdb.DuckDBPyConnection) -> None:
+    n = 1000
+    serie = [str(i % 3 + 1) for i in range(n)]
+    nota = [f"{x}-{s}" for x, s in zip(_notas(n), serie, strict=True)]
+    imp = [x if i < 5 else None for i, x in enumerate(serie)]
+    a = _lado(con, "a", ["imp"], cliente=[str(70000 + i % 200) for i in range(n)],
+              nota=nota, serie=serie, imp=imp)
+    b = _lado(con, "b", cliente=[str(70080 + i % 200) for i in range(n)], nf=nota)
+    assert _pares(ligacoes(con, a, b)) == [("nota", "nf"), ("cliente", "cliente")]
+
+
 def test_copias_da_nota_nao_se_excluem(con: duckdb.DuckDBPyConnection) -> None:
     nota = [f"NF-{x}" for x in _notas()]
     a = _lado(con, "a", nota=nota, copia=nota, numero=_notas(), numero_2=_notas())
