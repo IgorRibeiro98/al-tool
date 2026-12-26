@@ -17,6 +17,7 @@ export type BasesDaBusca = { a: Base[]; b: Base[] };
 export type OQueProcurar = Pick<PedidoDeBusca, "chave" | "valor">;
 export type FalhaDaBusca = {
     texto: string;
+    codigo: string | null;
     /** O mesmo pedido já falhou duas vezes seguidas: só outro pode dar certo. */
     definitiva: boolean;
 };
@@ -71,9 +72,9 @@ export function useSugestao(bases: BasesDaBusca) {
         async (oQue: OQueProcurar = {}) => {
             const { minha } = parar(); // a anterior, o servidor cancela ao receber esta
             const vale = () => vez.current === minha;
-            const falhar = (texto: string, definitiva = false) => {
+            const falhar = (texto: string, codigo: string | null = null, definitiva = false) => {
                 emCurso.current = null;
-                setBusca((b) => ({ ...b, estado: "falhou", falha: { texto, definitiva } }));
+                setBusca((b) => ({ ...b, estado: "falhou", falha: { texto, codigo, definitiva } }));
             };
             setBusca((b) => ({ estado: "procurando", etapa: PREPARANDO, proposta: oQue.chave ? b.proposta : null, falha: null }));
 
@@ -87,7 +88,7 @@ export function useSugestao(bases: BasesDaBusca) {
                         setBusca({ ...INICIAL, estado: "pronta", proposta: data.proposta });
                     } else if (data.estado === "falhou") {
                         const pedido = JSON.stringify(oQue);
-                        falhar(data.erro, falhou.current === pedido);
+                        falhar(data.erro, data.codigo, falhou.current === pedido);
                         falhou.current = pedido;
                     } else if (data.estado === "cancelada") falhar(data.erro ?? PAROU);
                     else {

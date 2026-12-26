@@ -4,6 +4,7 @@ import { Opcao, OpcaoUnica } from "@/components/razonete/Opcao";
 import { RadioGroup } from "@/components/ui/radio-group";
 import { LADOS, type Lado } from "@/lib/bases";
 import type { ParDeColunas } from "@/services/sugestaoDeRegraService";
+import { Problema } from "../Problema";
 import { DOIS_LADOS, type Partes } from "./partes";
 import { completo, convite, deMesmoConteudo, mesmoPar, mudaOEstorno, porQueEscolher, provaDoValor, sumida, VAZIO } from "./proposta";
 
@@ -88,9 +89,9 @@ export function Valor({ proposta, escolhas, lida, mudar, lados, contagem, contad
                 </div>
             )}
             {erro && (
-                <p id={`${id}-erro`} className="mt-1 text-[13px] leading-5">
+                <Problema id={`${id}-erro`} className="mt-1">
                     {erro}
-                </p>
+                </Problema>
             )}
             {escolhendo && (
                 <div className={`${DOIS_LADOS} mt-2`}>

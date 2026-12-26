@@ -10,13 +10,12 @@ import { Button } from "@/components/ui/button";
 import { basesQueryKey } from "@/hooks/useBases";
 import { explicarFalha, mensagemDoErro } from "@/hooks/useNotas";
 import { LADOS, quantasLinhas } from "@/lib/bases";
-import type { RegraSalva } from "@/services/sugestaoDeRegraService";
+import { COLUNA_SUMIU, type RegraSalva } from "@/services/sugestaoDeRegraService";
 import { useColunasDaPlanilha } from "../colunasDaPlanilha";
 import { Problema } from "../Problema";
 import { Chave } from "./Chave";
 import type { APropostaProps, Impede, Partes } from "./partes";
 import {
-    colunaSumiu,
     lerProposta,
     mudaOEstorno,
     NADA_MUDOU,
@@ -111,7 +110,7 @@ export function PainelDaSugestao({ aberto, bases, aoFechar, aoSalvar }: PainelDa
     const lerColunas = useCallback(() => void cache.invalidateQueries({ queryKey: basesQueryKey }), [cache]);
     const falhaDaBusca = busca.falha;
     useEffect(() => {
-        if (falhaDaBusca && colunaSumiu(falhaDaBusca.texto)) lerColunas();
+        if (falhaDaBusca?.codigo === COLUNA_SUMIU) lerColunas();
     }, [falhaDaBusca, lerColunas]);
 
     const mudar = (partes: Partial<Escolhas>, procurar = false) => {
@@ -154,9 +153,9 @@ export function PainelDaSugestao({ aberto, bases, aoFechar, aoSalvar }: PainelDa
                 ...(cancelamento && { cancelamento: criada.cancelamento }),
             };
         } catch (erro) {
-            const status = (erro as { response?: { status?: number } })?.response?.status;
+            const { status, data } = (erro as { response?: { status?: number; data?: { codigo?: string } } })?.response ?? {};
             const dito = mensagemDoErro(erro);
-            if (status === 409 || (dito && colunaSumiu(dito))) {
+            if (status === 409 || data?.codigo === COLUNA_SUMIU) {
                 lerColunas();
                 setFalha({ texto: dito ?? "Uma das bases mudou depois da busca.", saida: "Procurar de novo", velha: true });
             } else if (status === 400 && dito) setFalha({ texto: dito });

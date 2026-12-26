@@ -42,11 +42,14 @@ export type Proposta = {
 type ParNoPedido = [a: string, b: string];
 /** Sem `chave`, o app a procura. A que vem com `valor` é contada mesmo que não bata. */
 export type PedidoDeBusca = { a: number[]; b: number[]; chave?: ParNoPedido[]; valor?: ParNoPedido };
-export type EstadoDaBusca =
+export type EstadoDaBusca = { codigo: string | null } & (
     | { estado: "esperando" | "procurando"; etapa: string; proposta: null; erro: null }
     | { estado: "pronta"; etapa: null; proposta: Proposta; erro: null }
     | { estado: "falhou"; etapa: null; proposta: null; erro: string }
-    | { estado: "cancelada"; etapa: null; proposta: null; erro: string | null };
+    | { estado: "cancelada"; etapa: null; proposta: null; erro: string | null }
+);
+/** O `codigo` de quando uma coluna escolhida não está mais na base, na busca e ao salvar. */
+export const COLUNA_SUMIU = "COLUNA_SUMIU";
 
 export type RegraParaSalvar = {
     nome: string;

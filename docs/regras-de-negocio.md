@@ -1073,7 +1073,8 @@ A proposta diz quantas notas em comum pela principal ficam sem par com a chave i
 - Chave com as mesmas colunas, na mesma ordem, e o mesmo tipo e subtipo é reaproveitada, assim como o
   par dessas chaves. As regras são sempre novas, comuns, editáveis em Regras.
 - Se uma base foi excluída ou lida de novo depois da busca, ou está sendo lida, nada é criado (409,
-  `BASE_MUDOU`), e a tela pede para procurar de novo.
+  `BASE_MUDOU`), e a tela pede para procurar de novo. O mesmo se uma coluna escolhida não está mais na
+  base (400, `COLUNA_SUMIU`).
 - Em Nova conciliação, a etapa marcada no painel fica marcada com a regra nova; a desmarcada fica
   desmarcada; a que a proposta não traz fica como estava.
 

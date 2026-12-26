@@ -46,7 +46,8 @@ class _Busca:
         self._trava = threading.Lock()
         self._con: duckdb.DuckDBPyConnection | None = None
         self._estado: dict[str, Any] = {
-            "estado": "esperando", "etapa": "Preparando a busca", "proposta": None, "erro": None}
+            "estado": "esperando", "etapa": "Preparando a busca", "proposta": None, "erro": None,
+            "codigo": None}
         self._acabou = False
 
     def ver(self) -> dict[str, Any]:
@@ -60,10 +61,11 @@ class _Busca:
             self._estado.update(estado=estado, etapa=etapa)
 
     def terminar(
-        self, estado: str, *, proposta: dict[str, Any] | None = None, erro: str | None = None
+        self, estado: str, *, proposta: dict[str, Any] | None = None, erro: str | None = None,
+        codigo: str | None = None,
     ) -> None:
         with self._trava:
-            self._terminar(estado, proposta, erro)
+            self._terminar(estado, proposta, erro, codigo)
 
     def cancelar(self, erro: str | None = None) -> None:
         with self._trava:
@@ -88,10 +90,12 @@ class _Busca:
             with self._trava:
                 self._con = None
 
-    def _terminar(self, estado: str, proposta: dict[str, Any] | None, erro: str | None) -> None:
+    def _terminar(self, estado: str, proposta: dict[str, Any] | None, erro: str | None,
+                  codigo: str | None = None) -> None:
         if not self._acabou:
             self._acabou = True
-            self._estado = {"estado": estado, "etapa": None, "proposta": proposta, "erro": erro}
+            self._estado = {"estado": estado, "etapa": None, "proposta": proposta, "erro": erro,
+                            "codigo": codigo}
 
     def _interromper(self) -> None:
         if self._con is not None:
@@ -153,7 +157,7 @@ class Buscas:
         except _Cancelada:
             pass
         except SemProposta as e:
-            busca.terminar("falhou", erro=str(e))
+            busca.terminar("falhou", erro=str(e), codigo=e.codigo)
         except Exception as e:
             if busca.cancelada.is_set():  # a consulta interrompida falha
                 return

@@ -40,11 +40,22 @@ _CANCELADA = ("s", "sim")
 _VALORES_DE_CANCELAMENTO = (2, 3)
 _DIFERENCA_ACEITA = 1.0
 _TIPOS = {"a": "CONTABIL", "b": "FISCAL"}
-_COLUNA_SUMIU = "Uma das colunas escolhidas não está mais na base. Procure de novo."
 
 
 class SemProposta(ValueError):
     """Não há regra a propor. A mensagem vai para a tela."""
+
+    codigo: str | None = None  # para a tela reconhecer, sem depender da frase
+
+
+class ColunaSumiu(SemProposta):
+    """Uma coluna escolhida pela pessoa não está na base. A mensagem vai para a tela."""
+
+    codigo = "COLUNA_SUMIU"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Uma das colunas escolhidas não está mais na base. Procure de novo.")
 
 
 class BaseMudou(ValueError):
@@ -317,7 +328,7 @@ class SugestaoDeRegra:
 
 def _exigir_na_planilha(store: MetadataStore, base_id: int, usadas: Sequence[str]) -> None:
     if set(usadas) - {c.nome for c in colunas_da_planilha(store, base_id)}:
-        raise ValueError(_COLUNA_SUMIU)
+        raise ColunaSumiu()
 
 
 def _nome(base: sqlite3.Row) -> str:
@@ -361,7 +372,7 @@ def _exigir_colunas(a: Lado, b: Lado, chave: Sequence[Par] | None, valor: Par | 
         raise SemProposta("Escolha ao menos uma coluna para a chave.")
     if any(x not in a.colunas or y not in b.colunas
            for x, y in [*(chave or ()), *([valor] if valor else ())]):
-        raise SemProposta(_COLUNA_SUMIU)
+        raise ColunaSumiu()
 
 
 def _opcao(a: _Base, b: _Base, x: OpcaoDeValor) -> dict[str, Any]:

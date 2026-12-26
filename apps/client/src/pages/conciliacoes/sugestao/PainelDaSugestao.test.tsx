@@ -86,8 +86,8 @@ const proposta = (campos: Partial<Proposta> = {}): Proposta => ({
 const EM_DUVIDA = proposta({ valor: { clara: false, naChave: false, opcoes: [ST, AJUSTADO] } });
 
 const resposta = (data: unknown) => ({ data }) as never;
-const pronta = (p: Proposta): EstadoDaBusca => ({ estado: "pronta", etapa: null, proposta: p, erro: null });
-const fazendo = (etapa: string): EstadoDaBusca => ({ estado: "procurando", etapa, proposta: null, erro: null });
+const pronta = (p: Proposta): EstadoDaBusca => ({ estado: "pronta", etapa: null, proposta: p, erro: null, codigo: null });
+const fazendo = (etapa: string): EstadoDaBusca => ({ estado: "procurando", etapa, proposta: null, erro: null, codigo: null });
 const recusa = (status: number, data: unknown) => Object.assign(new Error("recusado"), { response: { status, data } });
 const adiada = () => {
     let responder!: (valor: unknown) => void;
@@ -173,7 +173,8 @@ const escolher = async (usuario: Usuario, qual: string, opcaoNova: string) => {
 };
 const buscas = () => vi.mocked(comecarBusca).mock.calls.map(([p]) => p);
 const enviados = () => vi.mocked(salvarSugestao).mock.calls.map(([p]) => p);
-const SUMIU = "Uma das colunas escolhidas não está mais na base. Procure de novo.";
+/** A tela reconhece o código; a frase pode mudar. */
+const SUMIU = { error: "A coluna saiu da base. Procure de novo.", codigo: "COLUNA_SUMIU" };
 const CHAVE = [["nota_fiscal", "n__da_nota"], ["per_odo", "per_odo"], ["divis_o", "divis_o"]];
 
 describe("a busca", () => {
@@ -315,7 +316,11 @@ describe("a proposta", () => {
         expect(screen.getByText("Mais de uma opção bate em muitas notas. Escolha a certa.")).toBeInTheDocument();
         for (const opcaoDeValor of screen.getAllByRole("radio")) expect(opcaoDeValor).not.toBeChecked();
         await usuario.click(salvar());
-        expect(screen.getByText("Escolha a coluna de valor.")).toBeInTheDocument();
+        // Com o sinal de erro, como o resto da tela.
+        expect(screen.getByText("Escolha a coluna de valor.").previousElementSibling).toHaveClass("text-marca-erro");
+        expect(screen.getByRole("radiogroup", { name: "Coluna de valor" })).toHaveAccessibleDescription(
+            "Mais de uma opção bate em muitas notas. Escolha a certa. Escolha a coluna de valor.",
+        );
         expect(radio("Montante = ICMS ST")).toHaveFocus();
         expect(salvarSugestao).not.toHaveBeenCalled();
 
@@ -586,7 +591,7 @@ describe("mexer na chave", () => {
         await waitFor(() => expect(salvar()).not.toHaveAttribute("aria-disabled"));
     });
 
-    const falhou = (erro: string) => resposta({ estado: "falhou", etapa: null, proposta: null, erro });
+    const falhou = (erro: string, codigo: string | null = null) => resposta({ estado: "falhou", etapa: null, proposta: null, erro, codigo });
     const SEM_MEMORIA = "Faltou memória para procurar.";
     const VOLTARAM = "A chave e o valor voltaram ao que o app propôs.";
 
@@ -648,12 +653,12 @@ describe("mexer na chave", () => {
 
     it("a coluna escolhida saiu da base: a tela lê as colunas de novo", async () => {
         const { usuario } = await comProposta();
-        vi.mocked(lerBusca).mockResolvedValueOnce(falhou(SUMIU));
+        vi.mocked(lerBusca).mockResolvedValueOnce(falhou(SUMIU.error, SUMIU.codigo));
         vi.mocked(getBaseColumns).mockImplementation(async (id) =>
             resposta({ data: id === 1 ? DA_CONTABIL.filter((c) => c.sqlite_name !== "empresa") : DA_FISCAL }),
         );
         await escolher(usuario, "3ª coluna da chave, contábil", "Empresa");
-        expect(await screen.findByRole("alert")).toHaveTextContent(SUMIU);
+        expect(await screen.findByRole("alert")).toHaveTextContent(SUMIU.error);
         await waitFor(() => expect(campo("3ª coluna da chave, contábil")).toHaveTextContent("Não está mais na base"));
         expect(botao("Procurar de novo")).toBeInTheDocument();
     });
@@ -738,10 +743,11 @@ describe("salvar", () => {
     });
 
     it.each([
-        ["a base mudou", 409, "Uma das bases mudou depois da busca. Procure de novo."],
+        ["a base mudou", 409, { error: "Uma das bases mudou depois da busca. Procure de novo.", codigo: "BASE_MUDOU" }],
         ["uma coluna saiu da base", 400, SUMIU],
-    ])("%s: só uma busca nova libera Salvar", async (_, status, dito) => {
-        vi.mocked(salvarSugestao).mockRejectedValueOnce(recusa(status, { error: dito }));
+    ])("%s: só uma busca nova libera Salvar", async (_, status, dados) => {
+        const dito = dados.error;
+        vi.mocked(salvarSugestao).mockRejectedValueOnce(recusa(status, dados));
         const { usuario } = await comProposta();
         await usuario.click(salvar());
         expect(await screen.findByRole("alert")).toHaveTextContent(dito);

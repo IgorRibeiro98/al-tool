@@ -71,8 +71,9 @@ def test_com_a_chave_e_o_valor_escolhidos(api: TestClient, bases: tuple[int, int
     fim = _fim(api, api.post(ROTA, json=com_valor).json()["id"])
     assert fim["proposta"]["valor"] == {"clara": False, "naChave": True, "opcoes": []}
     fim = _fim(api, api.post(ROTA, json={**pedido, "chave": [["x", "nota"]]}).json()["id"])
-    assert (fim["estado"], fim["erro"]) == (
-        "falhou", "Uma das colunas escolhidas não está mais na base. Procure de novo.")
+    assert (fim["estado"], fim["erro"], fim["codigo"]) == (
+        "falhou", "Uma das colunas escolhidas não está mais na base. Procure de novo.",
+        "COLUNA_SUMIU")
 
 
 def test_sem_base_lida_num_lado(c: Cenario, api: TestClient, bases: tuple[int, int]) -> None:
@@ -114,7 +115,7 @@ def test_cancelar(c: Cenario, api: TestClient, bases: tuple[int, int]) -> None:
         r = api.delete(f"{ROTA}/{alvo}")
         assert (r.status_code, r.content) == (204, b"")
     assert api.get(f"{ROTA}/{busca}").json() == {
-        "estado": "cancelada", "etapa": None, "proposta": None, "erro": None}
+        "estado": "cancelada", "etapa": None, "proposta": None, "erro": None, "codigo": None}
 
 
 def _regra(a: int, b: int) -> dict[str, Any]:
@@ -137,7 +138,8 @@ def test_salvar_base_mudada_ou_coluna_que_nao_ha(
     corpo = _regra(*bases)
     r = api.post(f"{ROTA}/salvar", json={**corpo, "chave": [["x", "nota"]]})
     assert (r.status_code, r.json()) == (400, {
-        "error": "Uma das colunas escolhidas não está mais na base. Procure de novo."})
+        "error": "Uma das colunas escolhidas não está mais na base. Procure de novo.",
+        "codigo": "COLUNA_SUMIU"})
     corpo["bases"]["a"]["leituras"] = 0
     r = api.post(f"{ROTA}/salvar", json=corpo)
     assert (r.status_code, r.json()) == (409, {

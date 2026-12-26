@@ -19,7 +19,12 @@ from altool.api.app import create_app
 from altool.services.buscas import Buscas
 from altool.services.jobs import FILAS, SEM_MEMORIA
 from altool.services.keys import KeysService
-from altool.services.sugestao_de_regra import Escolhidas, SemProposta, SugestaoDeRegra
+from altool.services.sugestao_de_regra import (
+    ColunaSumiu,
+    Escolhidas,
+    SemProposta,
+    SugestaoDeRegra,
+)
 
 SEM_FIM = "SELECT sum(x.range * y.range) FROM range(10000000) x, range(1000000) y"
 PROPOSTA = {"nome": "Razão × Livro"}
@@ -96,7 +101,8 @@ def _sem_fim(con: duckdb.DuckDBPyConnection) -> None:
 
 
 def _cancelada(erro: str | None = None) -> dict[str, Any]:
-    return {"estado": "cancelada", "etapa": None, "proposta": None, "erro": erro}
+    return {"estado": "cancelada", "etapa": None, "proposta": None, "erro": erro,
+            "codigo": None}
 
 
 def _por_na_fila(c: Cenario, fila: str, status: str = "RUNNING") -> None:
@@ -130,7 +136,7 @@ def test_leva_o_pedido_e_o_aviso(buscas: Any) -> None:
     s.escolhidas = Escolhidas(3, 4, "A busca usou as bases de 01/2030.")
     svc = buscas(s)
     assert _fim(svc, svc.comecar([1, 3], [4], [("x", "y")], ("v", "w"))) == {
-        "estado": "pronta", "etapa": None, "proposta": PROPOSTA, "erro": None}
+        "estado": "pronta", "etapa": None, "proposta": PROPOSTA, "erro": None, "codigo": None}
     assert s.pedidos == [(3, 4, {"chave": [("x", "y")], "valor": ("v", "w"),
                                  "aviso": "A busca usou as bases de 01/2030."})]
 
@@ -142,7 +148,7 @@ def test_diz_a_etapa(buscas: Any) -> None:
     busca = svc.comecar([1], [2])
     assert s.montando.wait(PRAZO)
     assert svc.ver(busca) == {"estado": "procurando", "etapa": "Comparando os valores",
-                              "proposta": None, "erro": None}
+                              "proposta": None, "erro": None, "codigo": None}
     solta.set()
 
 
@@ -410,21 +416,25 @@ def test_falha_nao_leva_dado_para_o_log(
     with caplog.at_level(logging.DEBUG):
         fim = _fim(svc, svc.comecar([1], [2]))
         svc.parar()
-    assert fim == {"estado": "falhou", "etapa": None, "proposta": None, "erro": FALHA}
+    assert fim == {"estado": "falhou", "etapa": None, "proposta": None, "erro": FALHA,
+                   "codigo": None}
     assert "ConversionException" in caplog.text and "Inventado" not in caplog.text
 
 
-@pytest.mark.parametrize("erro,texto", [
-    (duckdb.OutOfMemoryException("x"), SEM_MEMORIA),
-    (duckdb.IOException("Could not write file"), SEM_MEMORIA),
-    (SemProposta("Nenhuma coluna liga estas duas bases."), "Nenhuma coluna liga estas duas bases."),
+@pytest.mark.parametrize("erro,texto,codigo", [
+    (duckdb.OutOfMemoryException("x"), SEM_MEMORIA, None),
+    (duckdb.IOException("Could not write file"), SEM_MEMORIA, None),
+    (SemProposta("Nenhuma coluna liga estas duas bases."),
+     "Nenhuma coluna liga estas duas bases.", None),
+    (ColunaSumiu(), str(ColunaSumiu()), "COLUNA_SUMIU"),
 ])
 def test_falha_com_motivo_conhecido(
-    buscas: Any, caplog: pytest.LogCaptureFixture, erro: Exception, texto: str
+    buscas: Any, caplog: pytest.LogCaptureFixture, erro: Exception, texto: str,
+    codigo: str | None,
 ) -> None:
     svc = buscas(_Sugestao(_falhar(erro)))
     fim = _fim(svc, svc.comecar([1], [2]))
-    assert (fim["estado"], fim["erro"]) == ("falhou", texto)
+    assert (fim["estado"], fim["erro"], fim["codigo"]) == ("falhou", texto, codigo)
     assert not caplog.records
 
 

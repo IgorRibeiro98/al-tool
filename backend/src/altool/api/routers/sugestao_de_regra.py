@@ -10,7 +10,7 @@ from pydantic import (AfterValidator, BaseModel, Field, StrictBool, StrictInt, S
                       ValidationError)
 
 from ...services.buscas import Buscas
-from ...services.sugestao_de_regra import BaseMudou, SemProposta, SugestaoDeRegra
+from ...services.sugestao_de_regra import BaseMudou, ColunaSumiu, SemProposta, SugestaoDeRegra
 
 router = APIRouter(prefix="/sugestao-de-regra", tags=["sugestao-de-regra"])
 
@@ -100,6 +100,8 @@ def salvar(request: Request, body: Any = Body(default=None)):  # type: ignore[no
         criadas = servico.salvar(regra.model_dump())
     except BaseMudou as e:
         return JSONResponse(status_code=409, content={"error": str(e), "codigo": "BASE_MUDOU"})
+    except ColunaSumiu as e:
+        return JSONResponse(status_code=400, content={"error": str(e), "codigo": e.codigo})
     except ValueError as e:
         return JSONResponse(status_code=400, content={"error": str(e)})
     return JSONResponse(status_code=201, content=criadas)

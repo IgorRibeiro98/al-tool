@@ -112,9 +112,6 @@ export function naoEDestasBases(nomes: ConferenciaDeNomes | undefined, regra: Co
 
 // ---------------------------------------------------------------- textos
 
-/** Como o servidor começa a frase, na busca e ao salvar. Não há código para ela. */
-export const colunaSumiu = (texto: string) => texto.startsWith("Uma das colunas escolhidas não está mais na base");
-
 type ColunasDoLado = { planilha?: unknown[]; falha?: unknown };
 /** Para o campo de coluna, enquanto as opções não chegam. */
 export const convite = ({ planilha, falha }: ColunasDoLado) => (planilha ? "Escolha a coluna" : falha ? "Não carregou" : "Carregando");
