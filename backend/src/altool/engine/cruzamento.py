@@ -126,18 +126,24 @@ def descartadas(con: duckdb.DuckDBPyConnection, lado: Lado) -> Descartadas:
     with _temporarias(con, "_cz_cruas", "_cz_celulas", "_cz_colunas", "_cz_textos", "_cz_partes",
                       "_cz_valores"):
         _amostrar(con, lado)
-        com_valor, juntam = _com_valor(con), _que_juntam(con)
+        achadas = _com_valor(con)
+        com_valor = [i for i, certa in achadas.items() if certa]
+        juntam = _que_juntam(con)
+        if fracas := achadas.keys() - set(com_valor):
+            juntam |= fracas & _que_contem_outra(con)
     return Descartadas(com_valor=frozenset(lado.colunas[i] for i in com_valor),
                        juntam=frozenset(lado.colunas[i] for i in juntam))
 
 
-def _com_valor(con: duckdb.DuckDBPyConnection) -> list[int]:
+def _com_valor(con: duckdb.DuckDBPyConnection) -> dict[int, bool]:
     """As que contêm o valor de alguma coluna de dinheiro, nas linhas em que ela tem valor.
 
     O valor mais comum e o zero estão numa nota por acaso ("123-1" e a quantidade 1): a coluna
     precisa conter também os outros. E, se só contém os outros (débito e crédito em colunas
     separadas, imposto quase sempre zero), eles precisam ser variados.
-    Achados em menos de `MIN_DE_LINHAS` linhas, não provam nada.
+
+    Devolve {coluna: certa}. Sem isso, ou com os outros em menos de `MIN_DE_LINHAS` linhas, a prova
+    é fraca: sozinha, não descarta a coluna.
     """
     linhas = con.execute(
         "WITH achados AS (SELECT DISTINCT x.col, x.rid, v.col AS parte, v.valor, v.comum, v.colado "
@@ -150,23 +156,41 @@ def _com_valor(con: duckdb.DuckDBPyConnection) -> list[int]:
         "count(*) FILTER (NOT v.comum) AS raras FROM temp._cz_textos x JOIN "
         "(SELECT DISTINCT rid, col, comum, colado FROM temp._cz_valores) v ON v.rid = x.rid "
         "GROUP BY ALL) "
-        "SELECT DISTINCT a.col FROM achou a JOIN total t USING (col, parte, colado) "
-        f"WHERE a.raras >= {MIN_DE_LINHAS} AND a.raras >= {MIN_DA_AMOSTRA} * t.raras "
-        f"AND (a.variadas >= {MIN_DE_VALORES} OR a.todas >= {MIN_DA_AMOSTRA} * t.todas)").fetchall()
-    return [int(i) for i, in linhas]
+        f"SELECT a.col, bool_or(a.raras >= {MIN_DE_LINHAS} "
+        f"AND (a.variadas >= {MIN_DE_VALORES} OR a.todas >= {MIN_DA_AMOSTRA} * t.todas)) "
+        "FROM achou a JOIN total t USING (col, parte, colado) "
+        f"WHERE a.raras > 0 AND a.raras >= {MIN_DA_AMOSTRA} * t.raras GROUP BY a.col").fetchall()
+    return {int(i): bool(certa) for i, certa in linhas}
 
 
-def _que_juntam(con: duckdb.DuckDBPyConnection) -> list[int]:
+_PARTES = (
+    "temp._cz_textos x JOIN temp._cz_partes p ON p.rid = x.rid AND p.col <> x.col "
+    "AND contains(x.sem_zeros, p.forma) AND x.sem_zeros <> p.forma "
+    "JOIN temp._cz_colunas c ON c.col = p.col WHERE x.separada")
+
+
+def _que_juntam(con: duckdb.DuckDBPyConnection) -> set[int]:
+    """As que têm, na mesma linha, valores diferentes de duas ou mais colunas."""
     linhas = con.execute(
-        "WITH juntas AS (SELECT x.col, x.rid FROM temp._cz_textos x "
-        "JOIN temp._cz_partes p ON p.rid = x.rid AND p.col <> x.col "
-        "AND contains(x.sem_zeros, p.forma) AND x.sem_zeros <> p.forma "
-        "JOIN temp._cz_colunas c ON c.col = p.col WHERE x.separada "
+        f"WITH juntas AS (SELECT x.col, x.rid FROM {_PARTES} "
         "GROUP BY ALL HAVING min(p.valor) <> max(p.valor) AND bool_or(c.varia)) "
         "SELECT j.col FROM juntas j JOIN temp._cz_colunas c ON c.col = j.col "
         f"GROUP BY j.col HAVING count(*) >= {MIN_DA_AMOSTRA} * any_value(c.preenchidas)"
     ).fetchall()
-    return [int(i) for i, in linhas]
+    return {int(i) for i, in linhas}
+
+
+def _que_contem_outra(con: duckdb.DuckDBPyConnection) -> set[int]:
+    """As que têm sempre o valor de uma outra coluna, que varia e não é de dinheiro.
+
+    Com a prova fraca de `_com_valor`, é a chave "1000_", de um imposto quase sempre vazio.
+    """
+    linhas = con.execute(
+        f"WITH contidas AS (SELECT x.col, count(DISTINCT x.rid) AS n FROM {_PARTES} "
+        "AND c.varia AND NOT c.dinheiro GROUP BY x.col, p.col) "
+        "SELECT DISTINCT j.col FROM contidas j JOIN temp._cz_colunas c ON c.col = j.col "
+        f"WHERE j.n >= {MIN_DA_AMOSTRA} * c.preenchidas").fetchall()
+    return {int(i) for i, in linhas}
 
 
 def _amostrar(con: duckdb.DuckDBPyConnection, lado: Lado) -> None:
@@ -194,6 +218,7 @@ def _amostrar(con: duckdb.DuckDBPyConnection, lado: Lado) -> None:
     con.execute(
         "CREATE OR REPLACE TEMP TABLE _cz_colunas AS SELECT col, count(*) AS preenchidas, "
         "min(valor) <> max(valor) AS varia, mode(valor) AS comum, "
+        "any_value(dinheiro) AS dinheiro, "
         f"count(*) FILTER (regexp_matches(texto, '{_SEPARADOR}')) >= {MIN_DA_AMOSTRA} * count(*) "
         "AS separada FROM temp._cz_celulas GROUP BY col")
     # Sem separador não há partes, mas o texto ainda pode ser o próprio valor.
@@ -201,7 +226,7 @@ def _amostrar(con: duckdb.DuckDBPyConnection, lado: Lado) -> None:
         "CREATE OR REPLACE TEMP TABLE _cz_textos AS SELECT *, "
         f"{_sem_zeros_sql('texto')} AS sem_zeros FROM (SELECT rid, col, c.separada, "
         f"{_delimitado_sql('texto')} AS texto FROM temp._cz_celulas JOIN temp._cz_colunas c "
-        "USING (col) WHERE NOT dinheiro AND c.varia)")
+        "USING (col) WHERE NOT c.dinheiro AND c.varia)")
     # Só um traço, que é célula vazia, não é parte.
     con.execute(
         "CREATE OR REPLACE TEMP TABLE _cz_partes AS SELECT rid, col, valor, "

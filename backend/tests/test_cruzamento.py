@@ -258,6 +258,24 @@ def test_chave_com_imposto_raro_ainda_junta_outras(
     assert _pares(ligacoes(con, a, b)) == [("nota", "nf")]
 
 
+@pytest.mark.parametrize("zeros", ["", "000"])
+@pytest.mark.parametrize("sem_imposto,cada,imposto", [
+    (None, 200, "{}.37"), (None, 500, "{}.37"), ("0", 200, "{}.37"), ("0", 500, "{}.37"),
+    ("0", 50, "10.00")])
+def test_chave_com_imposto_raro_e_vazio_junta_outras(
+    con: duckdb.DuckDBPyConnection, zeros: str, sem_imposto: str | None, cada: int, imposto: str
+) -> None:
+    n = 1000
+    # `=A2&"_"&B2`, com a célula do imposto vazia em quase todas: "1000_".
+    st = [imposto.format(i + 5) if i % cada == 0 else "" for i in range(n)]
+    chave = _juntas([zeros + x for x in _notas(n)], st)
+    coluna = [x or sem_imposto for x in st]
+    a = _lado(con, "a", ["st"], chave=chave, nota=_notas(n), st=coluna)
+    b = _lado(con, "b", ["st"], chave=chave, nf=_notas(n), st=coluna)
+    assert descartadas(con, a) == Descartadas(frozenset(), frozenset({"chave"}))
+    assert _pares(ligacoes(con, a, b)) == [("nota", "nf")]
+
+
 def test_nota_com_evidencia_fraca_vem_antes_do_cliente(con: duckdb.DuckDBPyConnection) -> None:
     n = 1000
     nota = [f"{x}-{i % 3 + 1}" for i, x in enumerate(_notas(n))]
