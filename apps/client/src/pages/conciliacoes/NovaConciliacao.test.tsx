@@ -2777,6 +2777,28 @@ describe("montar a regra pelos dados", () => {
             expect(criarRegra()).toBeInTheDocument();
         });
 
+        it.each([
+            { so: "estorno", outra: "Marcar estornos", vazio: fiscal, cheio: contabil, busca: "?a=2", manda: { basesContabeis: [2], basesFiscais: [] }, linhas: "marcar estornos em 1.034 linhas contábeis", naoUsa: "Só marcar estornos não usa a base fiscal." },
+            { so: "cancelamento", outra: "Separar notas canceladas", vazio: contabil, cheio: fiscal, busca: "?b=5", manda: { basesContabeis: [], basesFiscais: [5] }, linhas: "separar notas canceladas em 1.024 linhas fiscais", naoUsa: "Só separar notas canceladas não usa a base contábil." },
+        ])("sem regra de conciliação e só com a de $so, dá para marcar o outro lado, que não vai no pedido", async ({ so, outra, vazio, cheio, busca, manda, linhas, naoUsa }) => {
+            servidor.conciliacao = [];
+            servidor[so === "estorno" ? "cancelamento" : "estorno"] = [];
+            const { usuario } = await abrir(busca);
+            expect(etapa(outra)).toBeChecked();
+            expect(opcao(cheio(), /^11\/2025/)).toBeChecked();
+            semConvite();
+            expect(within(vazio()).getByRole("button", { name: /Importar base/ })).toBeEnabled();
+            await usuario.click(opcao(vazio(), /^11\/2025/));
+            await usuario.click(opcao(vazio(), /^10\/2025/));
+            expect(convite(MONTAR)).toBeInTheDocument();
+            // A tela não diz que elas entram.
+            expect(screen.getByText(naoUsa)).toBeInTheDocument();
+            expect(screen.queryByText(/entram juntas/)).not.toBeInTheDocument();
+            expect(rodape()).toBe(`Vai ${linhas}.`);
+            await usuario.click(botao());
+            expect(pedido()).toMatchObject({ etapas: [so], ...manda });
+        });
+
         it.each<[string, Partial<Base>]>([
             ["sendo lida pela primeira vez", { tabela_sqlite: null, ingest_in_progress: true, ingest_status: "RUNNING" }],
             ["sendo lida de novo", { ingest_in_progress: true, ingest_status: "RUNNING" }],
@@ -2906,6 +2928,76 @@ describe("montar a regra pelos dados", () => {
             comoFicou();
             await sairEVoltar(usuario, () => usuario.click(within(contabil()).getByRole("button", { name: "Importar base contábil" })));
             comoFicou();
+        });
+
+        describe("a etapa que a proposta não traz", () => {
+            const semCancelamento = () => {
+                vi.mocked(lerBusca).mockResolvedValue(resposta({ estado: "pronta", etapa: null, proposta: { ...PROPOSTA, cancelamento: null }, erro: null }));
+                vi.mocked(salvarSugestao).mockImplementation(async () => {
+                    servidor.conciliacao = [...servidor.conciliacao, { ...regra(77, "Regra montada"), ...chaves }];
+                    return resposta({ conciliacao: 77, estorno: null, cancelamento: null });
+                });
+            };
+            const montar = async (usuario: ReturnType<typeof userEvent.setup>) => {
+                await usuario.click(convite(OUTRA)!);
+                await salvarEUsar(usuario);
+                await fechou();
+            };
+
+            it("marcada, continua marcada e com a regra de antes; a que veio desmarcada desmarca", async () => {
+                semCancelamento();
+                const { usuario } = await abrir("?a=2&b=5");
+                await montar(usuario);
+                expect(etapa("Separar notas canceladas")).toBeChecked();
+                expect(etapa("Marcar estornos")).not.toBeChecked();
+                await usuario.click(botao());
+                expect(pedido()).toMatchObject({
+                    etapas: ["cancelamento", "conciliacao"],
+                    configConciliacaoId: 77,
+                    configEstornoId: null,
+                    configCancelamentoId: 30,
+                });
+            });
+
+            it("desmarcada, continua desmarcada", async () => {
+                semCancelamento();
+                const { usuario } = await abrir("?a=2&b=5");
+                await usuario.click(etapa("Separar notas canceladas"));
+                await montar(usuario);
+                expect(etapa("Separar notas canceladas")).not.toBeChecked();
+                expect(escolhaDe("Regra de cancelamento")).toHaveTextContent("Notas canceladas");
+            });
+
+            it("continua seguindo as bases", async () => {
+                semCancelamento();
+                servidor.cancelamento = [regra(30, "Notas canceladas", 1), regra(31, "Canceladas da filial", 1)];
+                servidor.rodadas = [rodada({ etapas: ["cancelamento", "conciliacao"], config_cancelamento_id: 30 })];
+                vi.mocked(fetchRegrasQueServem).mockImplementation(async (_, b) => resposta({ ...NENHUMA_SERVE, cancelamento: b.includes(4) ? [31] : [30] }));
+                const { usuario } = await abrir("?a=2&b=5");
+                await montar(usuario);
+                expect(escolhaDe("Regra de cancelamento")).toHaveTextContent("Notas canceladas");
+                await usuario.click(opcao(fiscal(), /^10\/2025/));
+                await waitFor(() => expect(escolhaDe("Regra de cancelamento")).toHaveTextContent("Canceladas da filial"));
+                expect(escolhaDe("Regra de conciliação")).toHaveTextContent("Regra montada");
+            });
+
+            it("o nome já escolhido para a regra dela não se perde", async () => {
+                semCancelamento();
+                const situacao: ColunaComOutroNome = { ...VALOR, coluna: "situacao", titulo: "Situação", papel: "cancelamento", regras: ["cancelamento"], dinheiro: false };
+                vi.mocked(conferirNomes).mockResolvedValue(resposta({ ...NOMES, bases: [nomesDe(LIVRO_11, [VALOR, situacao])] }));
+                vi.mocked(getBaseColumns).mockResolvedValue(
+                    resposta({ data: [{ col_index: 1, letra: "B", excel_name: "Valor do ICMS ST", sqlite_name: "valor_do_icms_st" }, { col_index: 2, letra: "C", excel_name: "Status", sqlite_name: "status" }] }),
+                );
+                const { usuario } = await abrir("?a=2&b=5");
+                const antes = await painelDosNomes();
+                await escolherColuna(usuario, antes, "VL_ICMS_ST", "Valor do ICMS ST");
+                await escolherColuna(usuario, antes, "Situação", "Status");
+                await montar(usuario);
+                await waitFor(() => expect(vi.mocked(conferirNomes).mock.lastCall![0].configConciliacaoId).toBe(77));
+                const depois = await painelDosNomes();
+                expect(campoDe(depois, "Situação")).toHaveTextContent("Status");
+                expect(campoDe(depois, "VL_ICMS_ST")).toHaveTextContent("Escolha a coluna de valor");
+            });
         });
 
         it("uma resposta atrasada de que regras servem não troca a regra salva", async () => {

@@ -9,7 +9,6 @@ import { ETAPAS } from "@/lib/etapas";
 import { naoCriou, novoIdentificador } from "@/lib/envio";
 import { createConciliacao, type FaltaDeColuna, type PedidoDeConciliacao } from "@/services/conciliacaoService";
 import type { NomeConfirmado, QueServem } from "@/services/nomesService";
-import type { RegraSalva } from "@/services/sugestaoDeRegraService";
 import { COPIAS_DE_FORMATO } from "../bases/formato";
 import { oTipo } from "../regras/tipos";
 import { useReler } from "../regras/useRegras";
@@ -39,7 +38,7 @@ import { agrupar, jaValem, naLinha, noPainel, ondeFica, porConferir, type GrupoD
 import { montarPedido, oQueMudaOResultado } from "./pedido";
 import { RegrasDaNova } from "./RegrasDaNova";
 import { RodapeDaNova, type Recusa } from "./RodapeDaNova";
-import { PainelDaSugestao } from "./sugestao/PainelDaSugestao";
+import { PainelDaSugestao, type RegraParaUsar } from "./sugestao/PainelDaSugestao";
 import { naoEDestasBases } from "./sugestao/proposta";
 import { DO_LADO, motivoDoLado, oQueVaiAcontecer, PASSOS, problemasDe } from "./textosDaNova";
 import { useNomes, useQueServem } from "./useNomes";
@@ -175,24 +174,25 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
 
     const reler = useReler();
     // O painel chama a de quando a pessoa clicou, e a tela pode ter mudado até a resposta chegar.
-    const escolherASalva = useRef<(salva: RegraSalva) => void>(() => {});
+    const escolherASalva = useRef<(salva: RegraParaUsar) => void>(() => {});
     useEffect(() => {
         escolherASalva.current = (salva) => {
+            const decidiu = (etapa: EtapaConciliacao) => salva[etapa] !== undefined;
+            const todas = ETAPAS.map((e) => e.id);
             mudar({
-                conciliacao: salva.conciliacao,
-                // Sem uma nova, a de antes fica no campo, com a etapa desmarcada.
-                estorno: salva.estorno ?? escolha.estorno,
-                cancelamento: salva.cancelamento ?? escolha.cancelamento,
-                etapas: ETAPAS.map((e) => e.id).filter((etapa) => salva[etapa] != null),
+                // Da desmarcada, a regra de antes fica no campo.
+                ...Object.fromEntries(todas.filter(decidiu).map((etapa) => [etapa, salva[etapa] ?? escolha[etapa]])),
+                etapas: todas.filter((etapa) => (decidiu(etapa) ? salva[etapa] != null : etapas.includes(etapa))),
             });
-            // Eram respostas às perguntas da regra de antes.
-            setNomesEscolhidos({});
+            // As respostas às perguntas das regras de antes não servem. Ficam as das etapas em que nada mudou.
+            const ficam = nomes?.bases.flatMap((b) => b.colunas.filter((c) => !c.regras.some(decidiu)).map((c) => ondeFica(b.baseId, c.coluna))) ?? [];
+            setNomesEscolhidos((antes) => Object.fromEntries(Object.entries(antes).filter(([onde]) => ficam.includes(onde))));
             setCobradas([]);
             setMontada(salva.conciliacao);
         };
     });
     /** Rejeita se a tela não puder usar a regra. */
-    const usarASalva = async (salva: RegraSalva) => {
+    const usarASalva = async (salva: RegraParaUsar) => {
         // `vigente` descarta a que não está na lista.
         const valem = await Promise.all(
             PASSOS.map(async ({ id: etapa }) => {
@@ -358,6 +358,8 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
             marcadas={marcadas[qual]}
             aoMarcar={(i, sim) => mudar({ [qual]: sim ? [...escolhida[qual], i] : escolhida[qual].filter((outra) => outra !== i) })}
             semUso={motivoDoLado(etapas, qual)}
+            // Sem regra de conciliação, as bases dos dois lados servem para montar uma.
+            apagaSemUso={ativas(regras, "conciliacao").length > 0}
             problema={visiveis[qual]}
             impedimento={impedimento(qual)}
             faltas={dasRegras(faltas, escolha).filter((f) => f.lado === qual)}

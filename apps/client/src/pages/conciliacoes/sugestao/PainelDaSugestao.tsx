@@ -32,13 +32,16 @@ import {
 import { useSugestao, type BasesDaBusca } from "./useSugestao";
 import { Valor } from "./Valor";
 
+/** `null`: a etapa que a pessoa deixou desmarcada. A que a proposta não traz falta: ninguém decidiu nada sobre ela. */
+export type RegraParaUsar = Pick<RegraSalva, "conciliacao"> & Partial<Omit<RegraSalva, "conciliacao">>;
+
 type PainelDaSugestaoProps = {
     aberto: boolean;
     /** As marcadas de cada lado. A busca usa as do momento em que começa. */
     bases: BasesDaBusca;
     aoFechar: () => void;
     /** A regra já existe. O painel espera a promessa, e só então fecha. */
-    aoSalvar: (salva: RegraSalva) => Promise<void>;
+    aoSalvar: (salva: RegraParaUsar) => Promise<void>;
 };
 
 /** O que deu errado ao salvar, e o que a pessoa pode fazer. Sem `saida`, é corrigir e salvar de novo. */
@@ -74,7 +77,7 @@ export function PainelDaSugestao({ aberto, bases, aoFechar, aoSalvar }: PainelDa
     // O estado só chega na próxima renderização, e o segundo clique de um duplo vem antes dela.
     const ocupado = useRef(false);
     /** Criada, mas quem chama ainda não a usou: tentar de novo não pode criar outra. */
-    const [salva, setSalva] = useState<RegraSalva | null>(null);
+    const [salva, setSalva] = useState<RegraParaUsar | null>(null);
 
     const campos = useRef<Record<string, HTMLElement | null>>({});
     const refDe = (campo: string) => (elemento: HTMLElement | null) => {
@@ -129,7 +132,11 @@ export function PainelDaSugestao({ aberto, bases, aoFechar, aoSalvar }: PainelDa
             setEscolhas({ ...NADA_MUDOU, nome, cancelar: tirar, cancelado, estornar });
             setFalha(null);
             void comecar();
-        } else mudar({}, true);
+        } else {
+            // Nada mudou desde então: o que voltou à proposta continua valendo.
+            setFalha(null);
+            void comecar(oQueProcurar(proposta, escolhas));
+        }
     };
     const fechar = () => {
         if (ocupado.current) return;
@@ -137,9 +144,15 @@ export function PainelDaSugestao({ aberto, bases, aoFechar, aoSalvar }: PainelDa
         aoFechar();
     };
 
-    const criar = async () => {
+    const criar = async (): Promise<RegraParaUsar | null> => {
+        const { cancelamento, estorno } = proposta!;
         try {
-            return await enviar(paraSalvar(proposta!, lida!));
+            const criada = await enviar(paraSalvar(proposta!, lida!));
+            return {
+                conciliacao: criada.conciliacao,
+                ...(estorno && { estorno: criada.estorno }),
+                ...(cancelamento && { cancelamento: criada.cancelamento }),
+            };
         } catch (erro) {
             const status = (erro as { response?: { status?: number } })?.response?.status;
             const dito = mensagemDoErro(erro);

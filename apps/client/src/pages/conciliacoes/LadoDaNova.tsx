@@ -30,6 +30,8 @@ type LadoDaNovaProps = {
     aoMarcar: (id: number, marcada: boolean) => void;
     /** Por que nenhuma etapa usa este lado; nulo se alguma usa. */
     semUso: string | null;
+    /** Sem uso, o lado fica desabilitado. */
+    apagaSemUso: boolean;
     problema?: string;
     /** Por que as marcadas não podem ser juntadas. */
     impedimento?: string;
@@ -42,7 +44,7 @@ type LadoDaNovaProps = {
     formato: Pick<ComponentProps<typeof SugestaoDeFormato>, "travada" | "aoMudar">;
 };
 
-export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, problema, impedimento: naoSeJuntam, faltas, grupos, nomes, formato }: LadoDaNovaProps) {
+export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, apagaSemUso, problema, impedimento: naoSeJuntam, faltas, grupos, nomes, formato }: LadoDaNovaProps) {
     const id = useId();
     const [busca, setBusca] = useState("");
     const importar = useImportar();
@@ -60,6 +62,7 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
     const naTela = bases.filter((b) => estaMarcada(b.id) || achada(b, busca));
     const nadaAchado = busca.trim() !== "" && !bases.some((b) => achada(b, busca));
     const soltas = faltas.filter((f) => !estaMarcada(f.baseId));
+    const apagado = !!semUso && apagaSemUso;
     const juntas = !semUso && marcadas.length > 1;
     const aviso = semUso ? `${id}-uso` : problema || naoSeJuntam ? `${id}-problema` : undefined;
 
@@ -70,10 +73,10 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                     {semUso}
                 </p>
             )}
-            <fieldset disabled={!!semUso} aria-labelledby={titulo} aria-describedby={aviso} className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <fieldset disabled={apagado} aria-labelledby={titulo} aria-describedby={aviso} className="flex min-h-0 min-w-0 flex-1 flex-col">
                 {bases.length > CABEM_SEM_BUSCA && (
                     // Fora da parte que rola: a tela pode abrir já rolada até uma base marcada.
-                    <div className={cn("shrink-0 px-4 pt-3", semUso && "opacity-60")}>
+                    <div className={cn("shrink-0 px-4 pt-3", apagado && "opacity-60")}>
                         <label htmlFor={`${id}-busca`} className="mb-1 block font-semibold">
                             Procurar base
                         </label>
@@ -131,14 +134,14 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                                             detalhe={detalheDaBase(b)}
                                             marcada={marcada}
                                             aoMudar={(sim) => aoMarcar(b.id, sim)}
-                                            desabilitada={!!semUso || !!motivo}
+                                            desabilitada={apagado || !!motivo}
                                             travada={travada}
                                             explicadaPor={explicadaPor.filter(Boolean).join(" ")}
                                         />
                                         {motivo && (
                                             <p
                                                 id={explicacao}
-                                                className={cn("-mt-1.5 pb-2 pl-9 pr-2.5 text-[13px] leading-5 [overflow-wrap:anywhere]", semUso && "opacity-60")}
+                                                className={cn("-mt-1.5 pb-2 pl-9 pr-2.5 text-[13px] leading-5 [overflow-wrap:anywhere]", apagado && "opacity-60")}
                                             >
                                                 {motivo}
                                             </p>
@@ -175,10 +178,10 @@ export function LadoDaNova({ lado, titulo, bases, marcadas, aoMarcar, semUso, pr
                                 {basesJuntas(marcadas)}
                             </p>
                         )}
-                        <div className={semUso ? "mt-2 opacity-60" : "mt-2"}>
+                        <div className={apagado ? "mt-2 opacity-60" : "mt-2"}>
                             <AreaTracejada
                                 aoClicar={() => importar(TIPO_DO_LADO[lado])}
-                                aoSoltar={semUso ? undefined : (arquivos) => importar(TIPO_DO_LADO[lado], { arquivos })}
+                                aoSoltar={apagado ? undefined : (arquivos) => importar(TIPO_DO_LADO[lado], { arquivos })}
                             >
                                 <Plus aria-hidden="true" className="size-4 shrink-0" />
                                 Importar {qual}

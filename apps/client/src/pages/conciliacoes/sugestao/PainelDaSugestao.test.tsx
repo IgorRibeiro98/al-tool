@@ -599,6 +599,19 @@ describe("mexer na chave", () => {
         expect(screen.queryByText(VOLTARAM)).toBeNull();
     });
 
+    it("a busca do zero também falha uma vez: a seguinte ainda diz o que voltou", async () => {
+        const { usuario } = await comProposta();
+        const falha = falhou(SEM_MEMORIA);
+        vi.mocked(lerBusca).mockResolvedValueOnce(falha).mockResolvedValueOnce(falha).mockResolvedValueOnce(falha);
+        await usuario.click(botao("Remover Divisão da chave"));
+        for (const pedidas of [3, 4, 5]) {
+            await usuario.click(await screen.findByRole("button", { name: "Procurar de novo" }));
+            await waitFor(() => expect(buscas()).toHaveLength(pedidas));
+        }
+        expect(await screen.findByText(VOLTARAM)).toHaveAttribute("role", "status");
+        expect(campo("3ª coluna da chave, contábil")).toBeInTheDocument();
+    });
+
     it("falhar com outro pedido não conta como a segunda vez", async () => {
         const { usuario } = await comProposta();
         vi.mocked(lerBusca).mockResolvedValueOnce(falhou(SEM_MEMORIA)).mockResolvedValueOnce(falhou(SEM_MEMORIA));
@@ -755,6 +768,16 @@ describe("salvar", () => {
         const alerta = await screen.findByRole("alert");
         expect(alerta).toHaveTextContent("A coluna do cancelamento só tem o valor de cancelada.");
         expect(within(alerta).queryByRole("button")).toBeNull();
+    });
+
+    it("a etapa que a proposta não traz não é uma escolha: quem chama não a recebe", async () => {
+        respostas = [pronta(proposta({ cancelamento: null }))];
+        vi.mocked(salvarSugestao).mockResolvedValue(resposta({ conciliacao: 7, estorno: null, cancelamento: null }));
+        const aoSalvar = vi.fn(async () => {});
+        const { usuario } = await comProposta({ aoSalvar });
+        await usuario.click(salvar());
+        await waitFor(() => expect(aoSalvar).toHaveBeenCalledTimes(1));
+        expect(vi.mocked(aoSalvar).mock.calls).toStrictEqual([[{ conciliacao: 7, estorno: null }]]);
     });
 
     it("salva, mas quem chama falhou: tentar de novo não cria outra regra", async () => {
