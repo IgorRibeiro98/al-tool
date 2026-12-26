@@ -738,6 +738,47 @@ def test_periodo_constante_entra(con: duckdb.DuckDBPyConnection) -> None:
     assert protecoes(con, a, b, NOTA) == [("periodo", "competencia")]
 
 
+def _por_dia(escrita: str) -> list[str]:
+    return [escrita.format(d=i % 28 + 1) for i in range(N)]
+
+
+@pytest.mark.parametrize("de_a,de_b", [
+    ("2030-01-{d:02d}", "2030-01-{d:02d}"),
+    ("{d:02d}/01/2030", "{d}.1.2030"),
+    ("2030-01-{d:02d} 08:30:00", "{d:02d}/01/2030 00:00"),
+])
+@pytest.mark.parametrize("titulo", ["data", "periodo"])
+def test_data_nao_protege_a_chave(
+    con: duckdb.DuckDBPyConnection, titulo: str, de_a: str, de_b: str
+) -> None:
+    a = _lado(con, "a", nota=_notas(), **{titulo: _por_dia(de_a)}, divisao=_divisoes())
+    b = _lado(con, "b", nf=_notas(), **{titulo: _por_dia(de_b)}, divisao=_divisoes())
+    assert protecoes(con, a, b, NOTA) == [("divisao", "divisao")]
+
+
+@pytest.mark.parametrize("com_data", ["a", "b"])
+def test_basta_um_lado_ser_data(con: duckdb.DuckDBPyConnection, com_data: str) -> None:
+    datas = _por_dia("2030-01-{d:02d}")
+    com_texto = [*datas[:-1], "A CONFIRMAR"]  # as outras 119 linhas concordam
+    a = _lado(con, "a", nota=_notas(), data=datas if com_data == "a" else com_texto)
+    b = _lado(con, "b", nf=_notas(), data=datas if com_data == "b" else com_texto)
+    assert protecoes(con, a, b, NOTA) == []
+
+
+@pytest.mark.parametrize("periodo", [
+    ["01/2030"] * N,
+    ["01/2030" if i % 2 else "02/2030" for i in range(N)],
+    ["2030-01-01"] * N,
+    ["01/01/2030"] * N,
+])
+def test_periodo_de_mes_ou_constante_fica(
+    con: duckdb.DuckDBPyConnection, periodo: list[str]
+) -> None:
+    a = _lado(con, "a", nota=_notas(), periodo=periodo)
+    b = _lado(con, "b", nf=_notas(), periodo=periodo)
+    assert protecoes(con, a, b, NOTA) == [("periodo", "periodo")]
+
+
 def test_quase_constantes_sem_relacao_ficam_de_fora(con: duckdb.DuckDBPyConnection) -> None:
     n = 1000
     a = _lado(con, "a", nota=_notas(n), x=["1" if i < 5 else "0" for i in range(n)],

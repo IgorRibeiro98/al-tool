@@ -5,6 +5,7 @@ As contagens são exatas e usam a chave do motor (`sql_chaves`). A amostra só d
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from math import log
@@ -50,6 +51,7 @@ NOTAS_NA_AMOSTRA = 2_000  # mais ou menos
 MIN_MANTIDO_NA_AMOSTRA = 0.95  # abaixo de `MIN_MANTIDO`: a amostra só descarta o que passa longe
 MIN_FORA_DO_COMUM = 0.5  # das notas com um valor que não é o mais comum, as que concordam
 
+_DATA = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")  # como a chave escreve qualquer uma
 _SEPARADOR = r"[^\p{L}\p{N}]"
 _CURTO = r"regexp_replace(printf('%.2f', round(numero, 2)), '\.?0+$', '')"  # 1234.50 → 1234.5
 # Como a planilha escreveria um valor, sem o sinal: o texto dela; com duas casas; sem os zeros do
@@ -400,7 +402,7 @@ def _de_poucos_valores(
             f"SELECT DISTINCT {parte_sql('v')} AS valor FROM "
             f'(SELECT DISTINCT "{c}" AS v FROM "{lado.tabela}") LIMIT {MAX_VALORES + 2}').fetchall()
         vistos = frozenset(str(x) for x, in linhas if x is not None)
-        if 1 <= len(vistos) <= MAX_VALORES:
+        if 1 <= len(vistos) <= MAX_VALORES and not _e_data(lado.titulo(c), vistos):
             achadas[c] = vistos
     return achadas
 
@@ -460,6 +462,16 @@ def _que_concordam(
         achadas.append(((not titulo, -min(len(de_a[x]), len(de_b[y])), a.colunas.index(x),
                          b.colunas.index(y)), par, periodo))
     return [(par, periodo) for _, par, periodo in sorted(achadas)]
+
+
+def _e_data(titulo: str, vistos: frozenset[str]) -> bool:
+    """Datas com dia: cada lado pode lançar a mesma nota em outro, e elas só parecem concordar.
+
+    O período escrito como um dia só, o primeiro do mês, continua sendo período.
+    """
+    if len(vistos) == 1 and "periodo" in dobrar(titulo):
+        return False
+    return all(_DATA.fullmatch(x) for x in vistos)
 
 
 def _e_periodo(titulo: str, vistos: frozenset[str]) -> bool:
