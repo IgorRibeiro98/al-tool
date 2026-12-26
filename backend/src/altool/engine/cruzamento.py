@@ -7,9 +7,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from math import log
 
 import duckdb
@@ -52,17 +51,18 @@ MAX_PERDA = 0.001  # das notas que batem
 NOTAS_NA_AMOSTRA = 2_000  # mais ou menos
 MIN_MANTIDO_NA_AMOSTRA = 0.95  # abaixo de `MIN_MANTIDO`: a amostra só descarta o que passa longe
 MIN_DE_DATAS = 0.95  # dos valores diferentes, para a coluna ser de datas
-ANOS = range(1990, 2101)  # de um número de 8 dígitos que é uma data
+ANOS = range(1990, 2101)  # de uma data; "10.01.0100" é um código
 MIN_FORA_DO_COMUM = 0.5  # das notas com um valor que não é o mais comum, as que concordam
 
 _8_DIGITOS = re.compile(r"[0-9]{8}")
+_3_PARES = re.compile(r"[0-9]{1,2}([.-])[0-9]{1,2}\1[0-9]{2}")  # "05.01.30"
 _HORA = r"(?:[ T][0-9]{1,2}:[0-9]{2}.*)?"
 # Mais escritas do que a chave reconhece: aqui só se decide se a coluna é de datas.
 _DATAS = [re.compile(x + _HORA) for x in (
     r"(?P<ano>[0-9]{4})[-/](?P<mes>[0-9]{1,2})[-/](?P<dia>[0-9]{1,2})",
     r"(?P<ano>[0-9]{4})(?P<mes>[0-9]{2})(?P<dia>[0-9]{2})",
     r"(?P<dia>[0-9]{1,2})[-/.](?P<mes>[0-9]{1,2})[-/.](?P<ano>[0-9]{4})",
-    r"(?P<dia>[0-9]{1,2})/(?P<mes>[0-9]{1,2})/(?P<ano>[0-9]{2})")]
+    r"(?P<dia>[0-9]{1,2})([-/.])(?P<mes>[0-9]{1,2})\2(?P<ano>[0-9]{2})")]
 _SEPARADOR = r"[^\p{L}\p{N}]"
 _CURTO = r"regexp_replace(printf('%.2f', round(numero, 2)), '\.?0+$', '')"  # 1234.50 → 1234.5
 # Como a planilha escreveria um valor, sem o sinal: o texto dela; com duas casas; sem os zeros do
@@ -459,11 +459,11 @@ def _que_concordam(
     achadas = []
     for i, j, notas, raras, todas_raras, la, lb in linhas:
         par = x, y = cols_a[i], cols_b[j]
+        if not ao_menos(notas, MIN_MANTIDO_NA_AMOSTRA, amostra):
+            continue
         tx, ty = a.titulo(x), b.titulo(y)
         periodo = _e_periodo(tx, de_a[x]) and _e_periodo(ty, de_b[y])
         titulo = dobrar(tx) == dobrar(ty) != "" and not nome_de_sem_titulo(tx)
-        if not ao_menos(notas, MIN_MANTIDO_NA_AMOSTRA, amostra):
-            continue
         # Uma nota enorme pesa demais nas linhas da amostra: só decide sem outro indício.
         if not (periodo or titulo) and not (
                 ao_menos(la, MIN_MANTIDO_NA_AMOSTRA, totais[0])
@@ -475,29 +475,37 @@ def _que_concordam(
     return [(par, periodo) for _, par, periodo in sorted(achadas)]
 
 
+def _dia(texto: str) -> date | None:
+    achado = next((m for d in _DATAS if (m := d.fullmatch(texto))), None)
+    if achado is None:
+        return None
+    ano = int(achado["ano"]) + (2000 if len(achado["ano"]) == 2 else 0)
+    try:
+        return date(ano, int(achado["mes"]), int(achado["dia"])) if ano in ANOS else None
+    except ValueError:  # o dia não existe
+        return None
+
+
 def _dias(vistos: frozenset[str]) -> list[date]:
     """Dos valores, os que são uma data com dia."""
-    # Um número de documento também tem 8 dígitos. Se um deles não pode ser data, nenhum é.
+    dias = {x: _dia(x) for x in vistos}
+    # Um código também se escreve assim. Se um deles não pode ser data, nenhum é.
     numeros = all(int(x[:4]) in ANOS for x in vistos if _8_DIGITOS.fullmatch(x))
-    dias = []
-    for x in vistos:
-        achado = next((m for d in _DATAS if (m := d.fullmatch(x))), None)
-        if achado and (numeros or not _8_DIGITOS.fullmatch(x)):
-            ano = int(achado["ano"])
-            with suppress(ValueError):  # o dia não existe
-                dias.append(date(ano if ano > 99 else 2000 + ano, int(achado["mes"]),
-                                 int(achado["dia"])))
-    return dias
+    pares = all(dias[x] for x in vistos if _3_PARES.fullmatch(x))
+    return [dia for x, dia in dias.items() if dia and (numeros or not _8_DIGITOS.fullmatch(x))
+            and (pares or not _3_PARES.fullmatch(x))]
 
 
 def _e_data(titulo: str, vistos: frozenset[str]) -> bool:
     """Datas com dia: cada lado pode lançar a mesma nota em outro, e elas só parecem concordar.
 
-    O período escrito como o primeiro dia do mês, ou como um dia só, continua sendo período.
+    O período escrito como o primeiro dia do mês continua sendo período. Escrito como o último, ou
+    como um dia só, precisa do título.
     """
-    if len(vistos) == 1 and "periodo" in dobrar(titulo):
-        return False
     dias = _dias(vistos)
+    if "periodo" in dobrar(titulo) and (
+            len(vistos) == 1 or all((x + timedelta(days=1)).day == 1 for x in dias)):
+        return False
     return ao_menos(len(dias), MIN_DE_DATAS, len(vistos)) and any(x.day != 1 for x in dias)
 
 

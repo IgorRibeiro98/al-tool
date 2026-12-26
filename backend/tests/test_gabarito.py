@@ -86,12 +86,12 @@ def test_divergencia_aceita_nao_reprova(tmp_path: Path) -> None:
 
 def _caso_sem_a_divisao(pasta: Path) -> None:
     """A chave do caso é só a nota. As 10 primeiras são de outra divisão, com valor zero na fiscal:
-    para o contador, nada bate nelas. "ICMS ajustado" bate em mais notas do que a coluna dele."""
+    para o contador, nada bate nelas. "ICMS ST ajustado" bate em mais notas do que a coluna dele."""
     n = 2000
     valor = [round(7 * i + 5.25 + i % 7 / 100, 2) for i in range(n)]
     _salvar(pasta / "a.xlsx", [["Id", "Divisão", "Nota", "Valor"], *(
         [f"r{i}", f"{10 + i % 3}SP", 1000 + i, v] for i, v in enumerate(valor))])
-    _salvar(pasta / "b.xlsx", [["Id", "Divisão", "NF", "ICMS", "Cópia", "ICMS ajustado"], *(
+    _salvar(pasta / "b.xlsx", [["Id", "Divisão", "NF", "ICMS", "Cópia", "ICMS ST ajustado"], *(
         [f"f{i}", "99RJ" if i < 10 else f"{10 + i % 3}SP", 1000 + i,
          *[0 if i < 10 else v + 9 * (i < 30)] * 2, 0 if i < 10 else v]
         for i, v in enumerate(valor))])

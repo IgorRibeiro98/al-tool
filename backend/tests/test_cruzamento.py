@@ -750,6 +750,8 @@ def _por_dia(escrita: str, dias: int = 28) -> list[str]:
     ("{d:02d}/01/30", "{d:02d}/01/30"),
     ("2030/01/{d:02d}", "2030/01/{d:02d}"),
     ("{d:02d}-01-2030", "{d:02d}-01-2030"),
+    ("{d:02d}.01.30", "{d:02d}.01.30"),
+    ("{d:02d}-01-30", "{d:02d}-01-30"),
 ])
 @pytest.mark.parametrize("titulo", ["data", "periodo"])
 def test_data_nao_protege_a_chave(
@@ -789,6 +791,42 @@ def test_numero_de_8_digitos_so_e_data_se_todos_podem_ser(
     lote = [numeros[i % len(numeros)] for i in range(N)]
     a, b = _lado(con, "a", nota=_notas(), lote=lote), _lado(con, "b", nf=_notas(), lote=lote)
     assert protecoes(con, a, b, NOTA) == ([("lote", "lote")] if entra else [])
+
+
+@pytest.mark.parametrize("codigos", [
+    ["10.01.0100", "10.02.0100", "10.03.0200"],
+    ["01-02-1001", "02-02-1001", "03-02-1002"],
+    ["1000-01-10", "1000-01-11", "1000-02-10"],
+    ["10.01.10", "10.01.11", "10.13.10"],  # o mês 13 não existe: nenhum é data
+    ["10-01-10", "10-01-11", "32-01-10"],
+])
+def test_codigo_de_tres_partes_nao_e_data(
+    con: duckdb.DuckDBPyConnection, codigos: list[str]
+) -> None:
+    divisao = [codigos[i % 3] for i in range(N)]
+    a = _lado(con, "a", nota=_notas(), divisao=divisao)
+    b = _lado(con, "b", nf=_notas(), divisao=divisao)
+    assert protecoes(con, a, b, NOTA) == [("divisao", "divisao")]
+
+
+def test_codigo_que_termina_em_0001_nao_e_periodo(con: duckdb.DuckDBPyConnection) -> None:
+    divisao = [f"01.0{i % 2 + 1}.0001" for i in range(N)]
+    mes = ["01/2030"] * N
+    a = _lado(con, "a", nota=_notas(), divisao=divisao, periodo=mes)
+    b = _lado(con, "b", nf=_notas(), divisao=divisao, periodo=mes)
+    # Com a de mais valores antes, só a de período passa na frente.
+    assert protecoes(con, a, b, NOTA) == [("periodo", "periodo"), ("divisao", "divisao")]
+
+
+@pytest.mark.parametrize("titulo,entra", [("periodo", True), ("fechamento", False)])
+def test_ultimo_dia_do_mes_e_periodo_so_pelo_titulo(
+    con: duckdb.DuckDBPyConnection, titulo: str, entra: bool
+) -> None:
+    fins = ["2030-01-31", "28/02/2030", "2030-04-30"]
+    fim = [fins[i % 3] for i in range(N)]
+    a = _lado(con, "a", nota=_notas(), **{titulo: fim})
+    b = _lado(con, "b", nf=_notas(), **{titulo: fim})
+    assert protecoes(con, a, b, NOTA) == ([(titulo, titulo)] if entra else [])
 
 
 @pytest.mark.parametrize("escrita", ["2030-{m:02d}-01", "01/{m:02d}/2030", "2030{m:02d}01"])
