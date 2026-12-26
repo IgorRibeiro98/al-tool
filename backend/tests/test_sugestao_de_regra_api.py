@@ -101,3 +101,50 @@ def test_cancelar(c: Cenario, api: TestClient, bases: tuple[int, int]) -> None:
         assert (r.status_code, r.content) == (204, b"")
     assert api.get(f"{ROTA}/{busca}").json() == {
         "estado": "cancelada", "etapa": None, "proposta": None, "erro": None}
+
+
+def _regra(a: int, b: int) -> dict[str, Any]:
+    return {"nome": "Regra", "bases": {"a": {"id": a, "leituras": 1}, "b": {"id": b, "leituras": 1}},
+            "chave": [["nota", "nota"]],
+            "valor": {"a": "montante", "b": "icms_st", "inverter": False}}
+
+
+def test_salvar(api: TestClient, bases: tuple[int, int]) -> None:
+    r = api.post(f"{ROTA}/salvar", json=_regra(*bases))
+    assert (r.status_code, r.json()) == (
+        201, {"conciliacao": 1, "estorno": None, "cancelamento": None})
+    [regra] = api.get("/api/configs/conciliacao").json()
+    assert (regra["nome"], regra["limite_diferenca_imaterial"]) == ("Regra", 1.0)
+
+
+def test_salvar_base_mudada_ou_coluna_que_nao_ha(
+    api: TestClient, bases: tuple[int, int]
+) -> None:
+    corpo = _regra(*bases)
+    r = api.post(f"{ROTA}/salvar", json={**corpo, "chave": [["x", "nota"]]})
+    assert (r.status_code, r.json()) == (400, {
+        "error": "Uma das colunas escolhidas não está mais na base. Procure de novo."})
+    corpo["bases"]["a"]["leituras"] = 0
+    r = api.post(f"{ROTA}/salvar", json=corpo)
+    assert (r.status_code, r.json()) == (409, {
+        "error": "Uma das bases mudou depois da busca. Procure de novo.", "codigo": "BASE_MUDOU"})
+    assert api.get("/api/configs/conciliacao").json() == []
+
+
+@pytest.mark.parametrize("troca", [
+    {"nome": None}, {"nome": 1}, {"bases": None}, {"bases": {"a": {"id": 1, "leituras": 1}}},
+    {"bases": {"a": {"id": 1}, "b": {"id": 2, "leituras": 1}}},
+    {"bases": {"a": {"id": 1, "leituras": "1"}, "b": {"id": 2, "leituras": 1}}},
+    {"bases": {"a": {"id": 2**63, "leituras": 1}, "b": {"id": 2, "leituras": 1}}},
+    {"chave": None}, {"chave": [["nota"]]}, {"chave": [["nota", 1]]}, {"valor": None},
+    {"valor": {"a": "montante", "b": "icms_st"}},
+    {"valor": {"a": 1, "b": "icms_st", "inverter": False}},
+    {"valor": {"a": "montante", "b": "icms_st", "inverter": "não"}},
+    {"estorno": {"estornoC": "a", "documento": "b"}}, {"estorno": "a"},
+    {"cancelamento": {"coluna": "a", "cancelado": 1}},
+])
+def test_salvar_em_formato_que_nao_e_aceito(api: TestClient, troca: dict[str, Any]) -> None:
+    for corpo in ({**_regra(1, 2), **troca}, None, []):
+        r = api.post(f"{ROTA}/salvar", json=corpo)
+        assert (r.status_code, r.json()) == (
+            400, {"error": "O pedido para salvar veio em um formato que não é aceito."})

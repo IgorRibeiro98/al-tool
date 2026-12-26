@@ -57,7 +57,8 @@ def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = No
     conciliacoes = ConciliacaoService(store, data, configs)
     atribuicoes = AtribuicaoService(store, data, keys)
     maintenance = MaintenanceService(store, data)
-    buscas = Buscas(store, data, SugestaoDeRegra(store, data, keys, configs))
+    sugestao = SugestaoDeRegra(store, data, keys, configs)
+    buscas = Buscas(store, data, sugestao)
     worker = JobWorker(store, [
         ("ingest_jobs", lambda row: bases.process_ingest(int(row["base_id"]))),
         ("jobs_conciliacao", conciliacoes.process),
@@ -94,6 +95,7 @@ def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = No
     app.state.conciliacoes = conciliacoes
     app.state.atribuicoes = atribuicoes
     app.state.maintenance = maintenance
+    app.state.sugestao = sugestao
     app.state.buscas = buscas
     app.state.worker = worker
 

@@ -1,4 +1,6 @@
-"""A regra que os dados de duas bases sugerem, com a prova de cada parte. Nada é gravado aqui.
+"""A regra que os dados de duas bases sugerem, com a prova de cada parte, e o salvar dela.
+
+Procurar não grava nada. `salvar` cria tudo o que a regra precisa, ou nada.
 
 As contagens são de `engine.cruzamento` e `engine.valores_da_regra`. O cancelamento e o estorno,
 que os dados sozinhos não dizem, saem do título da coluna.
@@ -6,6 +8,7 @@ que os dados sozinhos não dizem, saem do título da coluna.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
@@ -21,23 +24,34 @@ from ..domain.periodo import normalizar_periodo, sem_o_periodo
 from ..engine.cruzamento import descartadas, escolher_principal, ligacoes, protecoes
 from ..engine.data_store import DuckDBStore
 from ..engine.notas_da_chave import Lado, Par, contar, perdidas
-from ..engine.pipeline import EstornoConfig, linhas_de_estorno
+from ..engine.pipeline import EstornoConfig, indicador_sql, linhas_de_estorno
 from ..engine.sql_chaves import parte_sql
 from ..engine.sql_valores import usam_ponto_milhar
 from ..engine.valores_da_regra import OpcaoDeValor, Valores, numeros, valores
 from ..metadata.store import MetadataStore
 from .colunas_valor import parecem_dinheiro
 from .configs import ConfigsService
+from .jobs import sendo_lida
 from .keys import KeysService
-from .nomes_de_coluna import da_planilha
+from .nomes_de_coluna import colunas_da_planilha, da_planilha
 from .titulos import sem_titulo, titulos
 
 _CANCELADA = ("s", "sim")
 _VALORES_DE_CANCELAMENTO = (2, 3)
+_DIFERENCA_ACEITA = 1.0
+_TIPOS = {"a": "CONTABIL", "b": "FISCAL"}
+_COLUNA_SUMIU = "Uma das colunas escolhidas não está mais na base. Procure de novo."
 
 
 class SemProposta(ValueError):
     """Não há regra a propor. A mensagem vai para a tela."""
+
+
+class BaseMudou(ValueError):
+    """Uma base não é mais a da busca. A mensagem vai para a tela."""
+
+    def __init__(self) -> None:
+        super().__init__("Uma das bases mudou depois da busca. Procure de novo.")
 
 
 @dataclass(frozen=True)
@@ -169,6 +183,119 @@ class SugestaoDeRegra:
             "estorno": _estorno(con, base_a, achados, valor),
         }
 
+    def salvar(self, corpo: Mapping[str, Any]) -> dict[str, int | None]:
+        """Cria as chaves, o par, a regra e as etapas que vieram, tudo ou nada.
+
+        `corpo`: {nome, bases: {a, b: {id, leituras}}, chave: [(a, b)], valor: {a, b, inverter},
+        estorno?: {estornoC, documento, soma}, cancelamento?: {coluna, cancelado}}, com os tipos
+        já conferidos por quem chama. ValueError se não serve; `BaseMudou` se uma base não é mais
+        a da busca.
+        """
+        nome = corpo["nome"].strip()
+        chave, valor = corpo["chave"], corpo["valor"]
+        estorno, cancelamento = corpo.get("estorno"), corpo.get("cancelamento")
+        if not nome:
+            raise ValueError("Dê um nome à regra.")
+        if not chave:
+            raise ValueError("Escolha ao menos uma coluna para a chave.")
+        colunas = {"a": [a for a, _ in chave], "b": [b for _, b in chave]}
+        if any(len(set(x)) < len(x) for x in colunas.values()):
+            raise ValueError("A chave usa a mesma coluna duas vezes.")
+        nao_cancelado = None
+        if cancelamento:  # antes da transação: ler os dados demora
+            nao_cancelado = self._nao_cancelado(corpo["bases"], cancelamento)
+
+        with self._store.tx():  # conferir e gravar sem ninguém no meio
+            bases = self._conferir_bases(corpo["bases"])
+            usadas = {
+                "a": [*colunas["a"], valor["a"], *(
+                    [estorno["estornoC"], estorno["documento"], estorno["soma"]]
+                    if estorno else [])],
+                "b": [*colunas["b"], valor["b"],
+                      *([cancelamento["coluna"]] if cancelamento else [])]}
+            for lado, base in bases.items():
+                _exigir_na_planilha(self._store, base["id"], usadas[lado])
+            a, b = bases["a"]["id"], bases["b"]["id"]
+            regra = self._configs.create_conciliacao_from_body({
+                "nome": nome, "base_contabil_id": a, "base_fiscal_id": b,
+                "keys": [{"keys_pair_id": self._par(bases, colunas)}],
+                "coluna_conciliacao_contabil": valor["a"],
+                "coluna_conciliacao_fiscal": valor["b"],
+                "inverter_sinal_fiscal": valor["inverter"],
+                "limite_diferenca_imaterial": _DIFERENCA_ACEITA})
+            criadas: dict[str, int | None] = {
+                "conciliacao": regra["id"], "estorno": None, "cancelamento": None}
+            if estorno:
+                criadas["estorno"] = self._configs.create_estorno(
+                    nome=nome, base_id=a, coluna_a=estorno["estornoC"],
+                    coluna_b=estorno["documento"], coluna_soma=estorno["soma"])["id"]
+            if cancelamento:
+                criadas["cancelamento"] = self._configs.create_cancelamento(
+                    nome=nome, base_id=b, coluna_indicador=cancelamento["coluna"],
+                    valor_cancelado=cancelamento["cancelado"],
+                    valor_nao_cancelado=nao_cancelado or "N")["id"]
+        return criadas
+
+    def _conferir_bases(
+        self, mostradas: Mapping[str, Mapping[str, int]]
+    ) -> dict[str, sqlite3.Row]:
+        """As bases como estão agora, se ainda são as da busca."""
+        bases = {}
+        for lado in _TIPOS:
+            antes = mostradas[lado]
+            base = self._store.query_one("SELECT * FROM bases WHERE id=?", (antes["id"],))
+            if (base is None or not base["tabela_sqlite"] or base["leituras"] != antes["leituras"]
+                    or sendo_lida(self._store, antes["id"])):
+                raise BaseMudou()
+            bases[lado] = base
+        return bases
+
+    def _nao_cancelado(
+        self, mostradas: Mapping[str, Mapping[str, int]], cancelamento: Mapping[str, str]
+    ) -> str | None:
+        """O valor mais comum da coluna fora o de cancelada, contado como na etapa."""
+        coluna = cancelamento["coluna"]
+        with self._store.tx():
+            base = self._conferir_bases(mostradas)["b"]
+            _exigir_na_planilha(self._store, base["id"], [coluna])
+        canceladas, parametros = indicador_sql("v", cancelamento["cancelado"])
+        if not parametros:
+            raise ValueError("Diga o valor que indica a nota cancelada.")
+        try:
+            with self._data.ler() as con:
+                achado = con.execute(
+                    f"SELECT trim(arg_max(v, n)) FROM (SELECT v, {parte_sql('v')} AS parte, n "
+                    f'FROM (SELECT "{coluna}" AS v, count(*) AS n FROM "{base["tabela_sqlite"]}" '
+                    f"GROUP BY 1)) WHERE parte IS NOT NULL AND NOT {canceladas} "
+                    "GROUP BY parte ORDER BY sum(n) DESC, 1 LIMIT 1", parametros).fetchone()
+        except (duckdb.CatalogException, duckdb.BinderException):
+            raise BaseMudou() from None  # lida de novo desde a conferência acima
+        return str(achado[0]) if achado else None
+
+    def _par(self, bases: Mapping[str, sqlite3.Row], colunas: Mapping[str, list[str]]) -> int:
+        """O par das chaves com essas colunas; o que já existe, ou um novo."""
+        iguais = {lado: self._chaves_iguais(tipo, bases[lado]["subtype"], colunas[lado])
+                  for lado, tipo in _TIPOS.items()}
+        for par in self._store.query_all("SELECT * FROM keys_pairs ORDER BY id"):
+            if par["contabil_key_id"] in iguais["a"] and par["fiscal_key_id"] in iguais["b"]:
+                return int(par["id"])
+        nomes, chaves = {}, {}
+        for lado, tipo in _TIPOS.items():
+            de = titulos(self._store, bases[lado]["id"])
+            nomes[lado] = " + ".join(de.get(c) or sem_titulo(c) for c in colunas[lado])
+            chaves[lado] = iguais[lado][0] if iguais[lado] else self._keys.create_key(
+                nome=nomes[lado], base_tipo=tipo, base_subtipo=bases[lado]["subtype"] or None,
+                columns=colunas[lado])["id"]
+        return int(self._keys.create_pair(
+            nome=nomes["a"], contabil_key_id=chaves["a"], fiscal_key_id=chaves["b"])["id"])
+
+    def _chaves_iguais(self, tipo: str, subtipo: str | None, colunas: list[str]) -> list[int]:
+        """As desse tipo e subtipo com essas colunas, nessa ordem; a mais antiga antes."""
+        return [int(r["id"]) for r in self._store.query_all(
+            "SELECT id, columns FROM keys_definitions WHERE upper(base_tipo)=? "
+            "AND coalesce(base_subtipo, '')=? ORDER BY id", (tipo, subtipo or ""))
+            if json.loads(r["columns"] or "[]") == colunas]
+
     def _cadastro(self, base_id: int) -> _Cadastro:
         base = self._store.query_one("SELECT * FROM bases WHERE id=?", (base_id,))
         if base is None or not base["tabela_sqlite"]:
@@ -180,6 +307,11 @@ class SugestaoDeRegra:
              "leituras": base["leituras"]},
             str(base["tabela_sqlite"]), da_planilha(linhas), titulos(self._store, base_id),
             frozenset(str(r["sqlite_name"]) for r in linhas if r["is_monetary"]))
+
+
+def _exigir_na_planilha(store: MetadataStore, base_id: int, usadas: Sequence[str]) -> None:
+    if set(usadas) - {c.nome for c in colunas_da_planilha(store, base_id)}:
+        raise ValueError(_COLUNA_SUMIU)
 
 
 def _nome(base: sqlite3.Row) -> str:
@@ -223,7 +355,7 @@ def _exigir_colunas(a: Lado, b: Lado, chave: Sequence[Par] | None, valor: Par | 
         raise SemProposta("Escolha ao menos uma coluna para a chave.")
     if any(x not in a.colunas or y not in b.colunas
            for x, y in [*(chave or ()), *([valor] if valor else ())]):
-        raise SemProposta("Uma das colunas escolhidas não está mais na base. Procure de novo.")
+        raise SemProposta(_COLUNA_SUMIU)
 
 
 def _opcao(a: _Base, b: _Base, x: OpcaoDeValor) -> dict[str, Any]:

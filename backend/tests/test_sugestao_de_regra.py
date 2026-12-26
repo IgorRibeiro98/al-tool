@@ -11,7 +11,7 @@ from cenario import Cenario
 
 from altool.services import sugestao_de_regra
 from altool.services.keys import KeysService
-from altool.services.sugestao_de_regra import SemProposta, SugestaoDeRegra
+from altool.services.sugestao_de_regra import BaseMudou, SemProposta, SugestaoDeRegra
 
 N = 120
 ETAPAS = ["Procurando a ligação entre as bases", "Conferindo período e divisão",
@@ -456,3 +456,199 @@ def test_coluna_marcada_como_dinheiro_e_ponto_de_milhar(c: Cenario) -> None:
     assert _opcoes(_montar(c, a, b)) == {}
     c.marcar_monetaria(a, "montante")
     assert _opcoes(_montar(c, a, b)) == {("montante", "icms_st"): 120}
+
+
+# ------------------------------------------------------------------ salvar
+_TABELAS = ("keys_definitions", "keys_pairs", "configs_conciliacao", "configs_conciliacao_keys",
+            "configs_estorno", "configs_cancelamento", "nomes_de_coluna", "layouts")
+
+
+def _gravado(c: Cenario) -> dict[str, list[dict[str, Any]]]:
+    """O que há nas tabelas das regras, sem os horários."""
+    return {t: [{k: r[k] for k in r.keys() if k not in ("created_at", "updated_at")}
+                for r in c.store.query_all(f"SELECT * FROM {t} ORDER BY id")]
+            for t in _TABELAS}
+
+
+def _para_salvar(c: Cenario, **campos: Any) -> tuple[int, int]:
+    """Cinco linhas de cada lado: um estorno na A, e na B uma cancelada."""
+    a = _base(c, "CONTABIL", {
+        "Nº doc.": ["501", "502", "503", "504", "505"],
+        "Estorno c/": [None, None, None, None, "504"],
+        "Nota Fiscal": ["1", "2", "3", "4", "4"], "Divisão": ["10", "10", "10", "20", "20"],
+        "Montante": [100.0, 200.0, 300.0, 40.0, -40.0]}, **campos)
+    b = _base(c, "FISCAL", {
+        "Nº da nota": ["1", "2", "3", "5", "6"], "Divisão": ["10", "10", "10", "10", "10"],
+        "ICMS ST": [100.5, 250.0, 300.0, 70.0, 80.0],
+        "Cancelada": ["N", "n ", "S", "N", "X"]}, **campos)
+    return a, b
+
+
+def _corpo(a: int, b: int, **mais: Any) -> dict[str, Any]:
+    return {"nome": " Razão × Livro ",
+            "bases": {"a": {"id": a, "leituras": 1}, "b": {"id": b, "leituras": 1}},
+            "chave": [("nota_fiscal", "n__da_nota"), ("divis_o", "divis_o")],
+            "valor": {"a": "montante", "b": "icms_st", "inverter": False},
+            "estorno": {"estornoC": "estorno_c_", "documento": "n__doc_", "soma": "montante"},
+            "cancelamento": {"coluna": "cancelada", "cancelado": "S"}, **mais}
+
+
+def _a_mao(c: Cenario, a: int, b: int) -> dict[str, int]:
+    """A mesma regra, pelos serviços que as telas de Regras usam."""
+    keys = KeysService(c.store)
+    nome = "Nota Fiscal + Divisão"
+    ka = keys.create_key(nome=nome, base_tipo="CONTABIL", base_subtipo="x",
+                         columns=["nota_fiscal", "divis_o"])
+    kb = keys.create_key(nome="Nº da nota + Divisão", base_tipo="FISCAL", base_subtipo="x",
+                         columns=["n__da_nota", "divis_o"])
+    par = keys.create_pair(nome=nome, contabil_key_id=ka["id"], fiscal_key_id=kb["id"])
+    regra = c.configs.create_conciliacao_from_body({
+        "nome": "Razão × Livro", "base_contabil_id": a, "base_fiscal_id": b,
+        "keys": [{"keys_pair_id": par["id"]}], "coluna_conciliacao_contabil": "montante",
+        "coluna_conciliacao_fiscal": "icms_st", "inverter_sinal_fiscal": False,
+        "limite_diferenca_imaterial": 1.0})
+    estorno = c.configs.create_estorno(
+        nome="Razão × Livro", base_id=a, coluna_a="estorno_c_", coluna_b="n__doc_",
+        coluna_soma="montante")
+    cancelamento = c.configs.create_cancelamento(
+        nome="Razão × Livro", base_id=b, coluna_indicador="cancelada", valor_cancelado="S",
+        valor_nao_cancelado="N")
+    return {"conciliacao": regra["id"], "estorno": estorno["id"],
+            "cancelamento": cancelamento["id"]}
+
+
+def _rodar(c: Cenario, ids: dict[str, int | None]) -> dict[str, list[tuple[str, str]]]:
+    return c.situacao(c.rodar({
+        "configConciliacaoId": ids["conciliacao"], "configEstornoId": ids["estorno"],
+        "configCancelamentoId": ids["cancelamento"], "nome": "job"}))
+
+
+def test_salva_e_concilia(tmp_path: Path) -> None:
+    salva, a_mao = (Cenario(tmp_path / x) for x in ("salva", "a_mao"))
+    for x in (salva, a_mao):
+        x.tmp.mkdir()
+    ids = _sugestao(salva).salvar(_corpo(*_para_salvar(salva)))
+    feitos = _a_mao(a_mao, *_para_salvar(a_mao))
+    assert ids == feitos
+    assert _gravado(salva) == _gravado(a_mao)
+    situacao = _rodar(salva, ids)
+    assert situacao == _rodar(a_mao, feitos)
+    imaterial = ("02_Encontrado c/Diferença", "Diferença Imaterial")  # 0,50 cabe no R$ 1,00
+    b_maior = ("02_Encontrado c/Diferença", "Encontrado com diferença, BASE B MAIOR")
+    nao_achada = ("03_Não Encontrado", "Não encontrado")
+    estornada = ("01_Conciliado", "Conciliado_Estorno")
+    assert situacao == {
+        "A": [imaterial, b_maior, nao_achada, estornada, estornada],
+        "B": [imaterial, b_maior, ("04_Não Avaliado", "NF Cancelada"), nao_achada, nao_achada]}
+
+
+def test_salva_sem_etapas(c: Cenario) -> None:
+    ids = _sugestao(c).salvar(_corpo(*_para_salvar(c), estorno=None, cancelamento=None))
+    assert ids == {"conciliacao": 1, "estorno": None, "cancelamento": None}
+    assert not _gravado(c)["configs_estorno"] and not _gravado(c)["configs_cancelamento"]
+
+
+def test_reaproveita_chave_e_par(c: Cenario) -> None:
+    a, b = _para_salvar(c)
+    for _ in range(2):
+        _sugestao(c).salvar(_corpo(a, b))
+    feito = _gravado(c)
+    assert [len(feito[t]) for t in _TABELAS[:3]] == [2, 1, 2]
+    # Outra ordem das colunas é outra chave.
+    _sugestao(c).salvar(_corpo(a, b, chave=[("divis_o", "divis_o"),
+                                            ("nota_fiscal", "n__da_nota")]))
+    assert [len(_gravado(c)[t]) for t in _TABELAS[:2]] == [4, 2]
+    outra_a, outra_b = _para_salvar(c, subtype="y")
+    _sugestao(c).salvar(_corpo(outra_a, outra_b))
+    assert [len(_gravado(c)[t]) for t in _TABELAS[:2]] == [6, 3]
+
+
+def test_reaproveita_o_par_entre_chaves_iguais(c: Cenario) -> None:
+    a, b = _para_salvar(c)
+    keys = KeysService(c.store)
+    keys.create_key(nome="solta", base_tipo="CONTABIL", base_subtipo="x",
+                    columns=["nota_fiscal", "divis_o"])  # a mais antiga, sem par
+    _a_mao(c, a, b)
+    _sugestao(c).salvar(_corpo(a, b))
+    feito = _gravado(c)
+    assert [len(feito[t]) for t in _TABELAS[:2]] == [3, 1]
+    assert {r["keys_pair_id"] for r in feito["configs_conciliacao_keys"]} == {1}
+
+
+def test_chave_sem_subtipo(c: Cenario) -> None:
+    a, b = _para_salvar(c, subtype=None)
+    for _ in range(2):
+        _sugestao(c).salvar(_corpo(a, b))
+    assert [r["base_subtipo"] for r in _gravado(c)["keys_definitions"]] == [None, None]
+
+
+@pytest.mark.parametrize("cancelado,outro", [("S", "N"), ("n", "S"), ("N, S", "X")])
+def test_valor_de_nao_cancelada_e_o_outro_mais_comum(
+    c: Cenario, cancelado: str, outro: str
+) -> None:
+    a, b = _para_salvar(c)
+    _sugestao(c).salvar(_corpo(a, b, cancelamento={"coluna": "cancelada", "cancelado": cancelado}))
+    [regra] = _gravado(c)["configs_cancelamento"]
+    assert (regra["valor_cancelado"], regra["valor_nao_cancelado"]) == (cancelado, outro)
+
+
+def test_erro_no_meio_nao_deixa_sobras(c: Cenario, monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b = _para_salvar(c)
+    antes = _gravado(c)
+
+    def falha(**_: Any) -> None:
+        raise RuntimeError("disco cheio")
+
+    monkeypatch.setattr(c.configs, "create_cancelamento", falha)
+    with pytest.raises(RuntimeError):
+        _sugestao(c).salvar(_corpo(a, b))
+    assert _gravado(c) == antes
+
+
+@pytest.mark.parametrize("mudanca", [
+    "UPDATE bases SET leituras = leituras + 1 WHERE id = 2",
+    "UPDATE bases SET tabela_sqlite = NULL WHERE id = 1",
+    "DELETE FROM bases WHERE id = 1",
+    "INSERT INTO ingest_jobs (base_id, status) VALUES (2, 'PENDING')",
+    "INSERT INTO ingest_jobs (base_id, status) VALUES (1, 'RUNNING')",
+])
+@pytest.mark.parametrize("etapas", [{}, {"cancelamento": None}])
+def test_base_relida_ou_excluida_nao_salva(
+    c: Cenario, mudanca: str, etapas: dict[str, Any]
+) -> None:
+    a, b = _para_salvar(c)
+    antes = _gravado(c)
+    with c.store.tx() as con:
+        con.execute(mudanca)
+    with pytest.raises(BaseMudou, match="Uma das bases mudou depois da busca. Procure de novo."):
+        _sugestao(c).salvar(_corpo(a, b, **etapas))
+    assert _gravado(c) == antes
+
+
+_SUMIU = "Uma das colunas escolhidas não está mais na base. Procure de novo."
+
+
+@pytest.mark.parametrize("troca,frase", [
+    ({"nome": "  "}, "Dê um nome à regra."),
+    ({"chave": []}, "Escolha ao menos uma coluna para a chave."),
+    ({"chave": [("x", "n__da_nota")]}, _SUMIU),
+    ({"chave": [("nota_fiscal", "x")]}, _SUMIU),
+    ({"chave": [("nota_fiscal", "n__da_nota"), ("nota_fiscal", "divis_o")]},
+     "A chave usa a mesma coluna duas vezes."),
+    ({"chave": [("nota_fiscal", "n__da_nota"), ("divis_o", "n__da_nota")]},
+     "A chave usa a mesma coluna duas vezes."),
+    ({"valor": {"a": "abs_montante", "b": "icms_st", "inverter": False}}, _SUMIU),
+    ({"valor": {"a": "montante", "b": "x", "inverter": False}}, _SUMIU),
+    ({"estorno": {"estornoC": "estorno_c_", "documento": "x", "soma": "montante"}}, _SUMIU),
+    ({"cancelamento": {"coluna": 'x" --', "cancelado": "S"}}, _SUMIU),
+    ({"cancelamento": {"coluna": "cancelada", "cancelado": " "}},
+     "Diga o valor que indica a nota cancelada."),
+])
+def test_recusa(c: Cenario, troca: dict[str, Any], frase: str) -> None:
+    a, b = _para_salvar(c)
+    c.bases.create_derived(a, "montante", "ABS")  # criada pelo app: não entra em regra
+    antes = _gravado(c)
+    with pytest.raises(ValueError) as erro:
+        _sugestao(c).salvar(_corpo(a, b, **troca))
+    assert str(erro.value) == frase
+    assert _gravado(c) == antes
