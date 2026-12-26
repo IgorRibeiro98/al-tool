@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from time import monotonic, sleep
 from typing import Any
@@ -15,6 +16,13 @@ from altool.api.app import create_app
 
 ROTA = "/api/sugestao-de-regra"
 FORMATO = {"error": "O pedido da busca veio em um formato que não é aceito."}
+_SOLTO = "\ud800"  # metade de um par substituto: não é texto Unicode
+
+
+def _enviar(api: TestClient, rota: str, corpo: Any) -> Any:
+    # Com `json=`, o cliente não consegue codificar o `_SOLTO`.
+    return api.post(rota, content=json.dumps(corpo),
+                    headers={"content-type": "application/json"})
 
 
 @pytest.fixture
@@ -77,9 +85,11 @@ def test_sem_base_lida_num_lado(c: Cenario, api: TestClient, bases: tuple[int, i
     {"a": [2**63], "b": [2]}, {"a": [1] * 1001, "b": [2]},
     {"a": [1], "b": [2], "chave": "nota"}, {"a": [1], "b": [2], "chave": [["nota"]]},
     {"a": [1], "b": [2], "chave": [["nota", 1]]}, {"a": [1], "b": [2], "valor": ["x", "y", "z"]},
+    {"a": [1], "b": [2], "chave": [["nota", _SOLTO]]},
+    {"a": [1], "b": [2], "valor": [_SOLTO, "nota"]},
 ])
 def test_formato_que_nao_e_aceito(api: TestClient, corpo: Any) -> None:
-    r = api.post(ROTA, json=corpo)
+    r = _enviar(api, ROTA, corpo)
     assert (r.status_code, r.json()) == (400, FORMATO)
 
 
@@ -142,9 +152,13 @@ def test_salvar_base_mudada_ou_coluna_que_nao_ha(
     {"valor": {"a": "montante", "b": "icms_st", "inverter": "não"}},
     {"estorno": {"estornoC": "a", "documento": "b"}}, {"estorno": "a"},
     {"cancelamento": {"coluna": "a", "cancelado": 1}},
+    {"nome": _SOLTO}, {"chave": [[_SOLTO, "nota"]]},
+    {"valor": {"a": "montante", "b": _SOLTO, "inverter": False}},
+    {"estorno": {"estornoC": "a", "documento": "b", "soma": _SOLTO}},
+    {"cancelamento": {"coluna": "nota", "cancelado": _SOLTO}},
 ])
 def test_salvar_em_formato_que_nao_e_aceito(api: TestClient, troca: dict[str, Any]) -> None:
     for corpo in ({**_regra(1, 2), **troca}, None, []):
-        r = api.post(f"{ROTA}/salvar", json=corpo)
+        r = _enviar(api, f"{ROTA}/salvar", corpo)
         assert (r.status_code, r.json()) == (
             400, {"error": "O pedido para salvar veio em um formato que não é aceito."})

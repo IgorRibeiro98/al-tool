@@ -6,7 +6,8 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field, StrictBool, StrictInt, StrictStr, ValidationError
+from pydantic import (AfterValidator, BaseModel, Field, StrictBool, StrictInt, StrictStr,
+                      ValidationError)
 
 from ...services.buscas import Buscas
 from ...services.sugestao_de_regra import BaseMudou, SemProposta, SugestaoDeRegra
@@ -15,7 +16,15 @@ router = APIRouter(prefix="/sugestao-de-regra", tags=["sugestao-de-regra"])
 
 _Id = Annotated[StrictInt, Field(ge=1, le=2**63 - 1)]  # até onde vai um id no SQLite
 _Ids = Annotated[list[_Id], Field(max_length=1000)]
-_Par = tuple[StrictStr, StrictStr]
+
+
+def _unicode(texto: str) -> str:
+    texto.encode()  # um substituto solto passa pelo JSON, e não se grava nem se devolve
+    return texto
+
+
+_Texto = Annotated[StrictStr, AfterValidator(_unicode)]
+_Par = tuple[_Texto, _Texto]
 
 
 class _Pedido(BaseModel):
@@ -36,24 +45,24 @@ class _Bases(BaseModel):
 
 
 class _Valor(BaseModel):
-    a: StrictStr
-    b: StrictStr
+    a: _Texto
+    b: _Texto
     inverter: StrictBool
 
 
 class _Estorno(BaseModel):
-    estornoC: StrictStr
-    documento: StrictStr
-    soma: StrictStr
+    estornoC: _Texto
+    documento: _Texto
+    soma: _Texto
 
 
 class _Cancelamento(BaseModel):
-    coluna: StrictStr
-    cancelado: StrictStr
+    coluna: _Texto
+    cancelado: _Texto
 
 
 class _Regra(BaseModel):
-    nome: StrictStr
+    nome: _Texto
     bases: _Bases
     chave: list[_Par]
     valor: _Valor

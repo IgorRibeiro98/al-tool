@@ -504,7 +504,8 @@ def _a_mao(c: Cenario, a: int, b: int) -> dict[str, int]:
     par = keys.create_pair(nome=nome, contabil_key_id=ka["id"], fiscal_key_id=kb["id"])
     regra = c.configs.create_conciliacao_from_body({
         "nome": "Razão × Livro", "base_contabil_id": a, "base_fiscal_id": b,
-        "keys": [{"keys_pair_id": par["id"]}], "coluna_conciliacao_contabil": "montante",
+        "keys": [{"keys_pair_id": par["id"], "ordem": 1}],
+        "coluna_conciliacao_contabil": "montante",
         "coluna_conciliacao_fiscal": "icms_st", "inverter_sinal_fiscal": False,
         "limite_diferenca_imaterial": 1.0})
     estorno = c.configs.create_estorno(
@@ -592,16 +593,28 @@ def test_valor_de_nao_cancelada_e_o_outro_mais_comum(
     assert (regra["valor_cancelado"], regra["valor_nao_cancelado"]) == (cancelado, outro)
 
 
-def test_erro_no_meio_nao_deixa_sobras(c: Cenario, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("servico,passo,na_vez", [
+    ("_keys", "create_key", 2), ("_keys", "create_pair", 1),
+    ("_configs", "create_conciliacao_from_body", 1), ("_configs", "create_estorno", 1),
+    ("_configs", "create_cancelamento", 1)])
+def test_erro_no_meio_nao_deixa_sobras(
+    c: Cenario, monkeypatch: pytest.MonkeyPatch, servico: str, passo: str, na_vez: int
+) -> None:
     a, b = _para_salvar(c)
     antes = _gravado(c)
+    sugestao = _sugestao(c)
+    dono = getattr(sugestao, servico)
+    feito, vezes = getattr(dono, passo), []
 
-    def falha(**_: Any) -> None:
-        raise RuntimeError("disco cheio")
+    def falha(*args: Any, **campos: Any) -> Any:
+        vezes.append(None)
+        if len(vezes) == na_vez:
+            raise RuntimeError("disco cheio")
+        return feito(*args, **campos)
 
-    monkeypatch.setattr(c.configs, "create_cancelamento", falha)
+    monkeypatch.setattr(dono, passo, falha)
     with pytest.raises(RuntimeError):
-        _sugestao(c).salvar(_corpo(a, b))
+        sugestao.salvar(_corpo(a, b))
     assert _gravado(c) == antes
 
 
@@ -651,4 +664,14 @@ def test_recusa(c: Cenario, troca: dict[str, Any], frase: str) -> None:
     with pytest.raises(ValueError) as erro:
         _sugestao(c).salvar(_corpo(a, b, **troca))
     assert str(erro.value) == frase
+    assert _gravado(c) == antes
+
+
+@pytest.mark.parametrize("celulas", [["S"], ["S", "s ", None]])
+def test_cancelamento_sem_outro_valor_e_recusado(c: Cenario, celulas: list[str | None]) -> None:
+    a, b = _simples(c, de_b={"Cancelada": [celulas[i % len(celulas)] for i in range(N)]})
+    antes = _gravado(c)
+    with pytest.raises(ValueError) as erro:
+        _sugestao(c).salvar(_corpo(a, b, chave=[("nota_fiscal", "n__da_nota")], estorno=None))
+    assert str(erro.value) == "A coluna do cancelamento só tem o valor de cancelada."
     assert _gravado(c) == antes

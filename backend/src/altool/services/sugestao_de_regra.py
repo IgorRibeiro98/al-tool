@@ -201,7 +201,7 @@ class SugestaoDeRegra:
         colunas = {"a": [a for a, _ in chave], "b": [b for _, b in chave]}
         if any(len(set(x)) < len(x) for x in colunas.values()):
             raise ValueError("A chave usa a mesma coluna duas vezes.")
-        nao_cancelado = None
+        nao_cancelado = ""
         if cancelamento:  # antes da transação: ler os dados demora
             nao_cancelado = self._nao_cancelado(corpo["bases"], cancelamento)
 
@@ -218,7 +218,7 @@ class SugestaoDeRegra:
             a, b = bases["a"]["id"], bases["b"]["id"]
             regra = self._configs.create_conciliacao_from_body({
                 "nome": nome, "base_contabil_id": a, "base_fiscal_id": b,
-                "keys": [{"keys_pair_id": self._par(bases, colunas)}],
+                "keys": [{"keys_pair_id": self._par(bases, colunas), "ordem": 1}],
                 "coluna_conciliacao_contabil": valor["a"],
                 "coluna_conciliacao_fiscal": valor["b"],
                 "inverter_sinal_fiscal": valor["inverter"],
@@ -233,7 +233,7 @@ class SugestaoDeRegra:
                 criadas["cancelamento"] = self._configs.create_cancelamento(
                     nome=nome, base_id=b, coluna_indicador=cancelamento["coluna"],
                     valor_cancelado=cancelamento["cancelado"],
-                    valor_nao_cancelado=nao_cancelado or "N")["id"]
+                    valor_nao_cancelado=nao_cancelado)["id"]
         return criadas
 
     def _conferir_bases(
@@ -252,7 +252,7 @@ class SugestaoDeRegra:
 
     def _nao_cancelado(
         self, mostradas: Mapping[str, Mapping[str, int]], cancelamento: Mapping[str, str]
-    ) -> str | None:
+    ) -> str:
         """O valor mais comum da coluna fora o de cancelada, contado como na etapa."""
         coluna = cancelamento["coluna"]
         with self._store.tx():
@@ -270,7 +270,9 @@ class SugestaoDeRegra:
                     "GROUP BY parte ORDER BY sum(n) DESC, 1 LIMIT 1", parametros).fetchone()
         except (duckdb.CatalogException, duckdb.BinderException):
             raise BaseMudou() from None  # lida de novo desde a conferência acima
-        return str(achado[0]) if achado else None
+        if achado is None:
+            raise ValueError("A coluna do cancelamento só tem o valor de cancelada.")
+        return str(achado[0])
 
     def _par(self, bases: Mapping[str, sqlite3.Row], colunas: Mapping[str, list[str]]) -> int:
         """O par das chaves com essas colunas; o que já existe, ou um novo."""
