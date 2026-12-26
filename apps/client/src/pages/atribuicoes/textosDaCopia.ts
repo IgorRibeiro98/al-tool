@@ -67,6 +67,12 @@ export const sairam = (titulos: string[]) =>
         ? `Esta base não tem a coluna ${titulos[0]}, que saiu da cópia.`
         : `Esta base não tem as colunas ${emLista(titulos)}, que saíram da cópia.`;
 
+/** As sem título que a base de agora também tem, mas podem ser outras. */
+export const podemSerOutras = (titulos: string[]) =>
+    titulos.length === 1
+        ? `${titulos[0]} saiu da cópia: a base mudou, e sem título não dá para saber se é a mesma. Confira e marque de novo.`
+        : `Saíram da cópia: ${emLista(titulos)}. A base mudou, e sem título não dá para saber se são as mesmas. Confira e marque de novo.`;
+
 /** O app recusou porque a base mudou desde que a tela a leu. */
 export const naoTemMais = (titulos: string[], lado: Lado) =>
     `A ${BASE_DO_LADO[lado]} não tem mais ${titulos.length === 1 ? "a coluna" : "as colunas"} ${emLista(titulos)}. Confira e copie de novo.`;

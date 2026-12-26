@@ -564,6 +564,29 @@ da chave precisam ter o mesmo número de colunas.
   a base não o muda. Sem título na planilha, ou numa cópia antiga cuja base já foi relida ou
   excluída, aparece o nome interno.
 
+#### Colunas sem título (`services/sem_titulo_na_atribuicao.py`)
+
+O nome interno da coluna sem título (`col_2`) conta desde a coluna A da planilha: em outra planilha, pode
+ser de outra coluna. A atribuição não pergunta: na dúvida, não copia nada e diz por quê, ao criar (409,
+`SEM_TITULO`) e de novo ao rodar. "Mesmos títulos" quer dizer exatamente os mesmos, na mesma ordem. Coluna
+com título não entra nestas regras, e a `ABS`, a `Inverter` e as cópias seguem a origem.
+
+- **Na chave:** a chave não guarda de que base vieram as colunas. A sem título só serve se a base:
+  - tem os mesmos títulos da base de uma regra de conciliação que usa a chave, com a coluna no mesmo lugar
+    e com o mesmo nome interno; ou
+  - tem os mesmos títulos de uma planilha em que alguém confirmou, em Nova conciliação, a coluna de mesmo
+    nome interno (2.8.1).
+
+  Uma chave que nenhuma regra usa e que ninguém confirmou é recusada. A saída é usar outra chave, ou dar
+  um título à coluna na planilha, ler a base de novo e corrigir a chave.
+- **Nas copiadas, a base de origem:** a coluna vale para a leitura em que foi escolhida. Trocada a base, ou
+  lida de novo, a tela a desmarca e pede para conferir. Se a base é lida de novo entre criar e rodar, só
+  roda se tem os mesmos títulos, com a coluna no mesmo lugar e com o mesmo nome interno.
+- **Nas copiadas, a base de destino:** a cópia vai para a coluna de mesmo nome interno. Se o destino já tem
+  uma, só copia se as duas planilhas têm os mesmos títulos, ou se foi uma atribuição que a criou.
+  **Limite:** nesta, o app não confere se a de antes era a mesma coluna.
+- Planilha sem título nenhum não prova nada para outra.
+
 ### 3.7 Atualização da Base Original
 
 ```typescript
@@ -633,6 +656,8 @@ então, se uma das bases está sendo lida de novo, ou se a tabela de uma base j�
 coluna escolhida, nada é criado (409, com `codigo`). Vale a tabela, e não a lista de colunas: a `ABS` de uma coluna de valor anterior sai da lista,
 continua na tabela e serve de chave. A rodada usa as colunas com que foi criada: mudar a chave em Regras
 vale a partir da próxima. Quem cria sem mandar as colunas usa as que a chave tiver na hora de rodar.
+Se copia uma coluna sem título, a tela manda também quantas leituras a base de origem tinha
+(`leiturasDaOrigem`): se o número mudou, nada é criado (3.6).
 
 O pedido de criação pode levar um `identificador`: repetido, devolve a atribuição que já existe.
 
@@ -1186,6 +1211,7 @@ Ver a seção 1.1.
 | 25/12/2026 | 1.6 | Colunas que mudaram de nome: confirmação, memória na chave e na regra, e cópias criadas ao rodar (1.6.1, 1.7 e 2.8.1) |
 | 25/12/2026 | 1.7 | Quais regras servem para as bases marcadas (2.8.1) |
 | 25/12/2026 | 1.8 | A base de que sugerir copiar o formato, a de mesmo nome, fora o mês, primeiro; a coluna sem título só recebe a marca entre planilhas de mesmos títulos (1.6.1 e 1.7) |
+| 25/12/2026 | 1.9 | Atribuição: a coluna sem título só é usada quando é certo que é a escolhida (3.6) |
 
 ---
 

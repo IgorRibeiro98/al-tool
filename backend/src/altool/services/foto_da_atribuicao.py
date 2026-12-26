@@ -8,6 +8,9 @@
 `monetarias` e `chaves` faltam nas mais antigas, e `chaves` também na que não rodou: vale o de hoje.
 Sem `criadas`, não se sabe.
 
+A que ainda não rodou e copia uma coluna sem título tem também `planilha`, [[nome, título]] da base de
+origem ao criar: com ela se sabe, ao rodar, se a coluna ainda é a mesma.
+
 `leituras` é `bases.leituras`, que só `BasesService._ler` muda, junto com a tabela e as colunas:
 outro número é outra leitura. A tirada depois da rodada (`tirar_depois`) não o tem, e compara a hora.
 

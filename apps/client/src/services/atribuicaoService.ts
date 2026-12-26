@@ -86,7 +86,9 @@ export type ColunasDaChave = { contabil: string[]; fiscal: string[] };
 export type RecusaDaCopia =
     | { codigo: 'CHAVES_MUDARAM'; chaves: Array<{ id: number; nome: string | null; colunas: ColunasDaChave | null }> }
     | { codigo: 'COLUNAS_SUMIRAM'; base: number; colunas: string[] }
-    | { codigo: 'BASE_SENDO_LIDA'; base: number };
+    | { codigo: 'BASE_SENDO_LIDA'; base: number }
+    /** Uma coluna sem título pode não ser a mesma. */
+    | { codigo: 'SEM_TITULO' };
 
 export function createRun(data: {
     nome?: string;
@@ -95,6 +97,8 @@ export function createRun(data: {
     modeWrite: 'OVERWRITE' | 'ONLY_EMPTY';
     selectedColumns: string[];
     updateOriginalBase?: boolean;
+    /** `leituras` da base de origem que a tela mostrou, se uma das colunas não tem título: se ela foi lida de novo, a cópia é recusada. */
+    leiturasDaOrigem?: number;
     /** `colunas`: as que a tela mostrou. Se a chave não é mais assim, a cópia é recusada; se é, roda com elas. */
     keysPairs: Array<{ keysPairId: number; keyIdentifier?: string; ordem?: number; colunas?: ColunasDaChave }>;
     /** Repetir o pedido com o mesmo devolve a que ele já criou. */

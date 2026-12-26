@@ -3,8 +3,13 @@ import { emLista } from "@/lib/periodo";
 import { basesDoLado } from "../conciliacoes/basesDaNova";
 import type { ChaveCadastrada } from "../regras/chavesCadastradas";
 
-/** `nome`: o interno. */
-export type Coluna = { nome: string; titulo: string };
+/**
+ * `nome`: o interno. `de`: da sem título, a leitura da base em que foi escolhida. Em outra, a de mesmo nome interno pode
+ * ser outra coluna.
+ */
+export type Coluna = { nome: string; titulo: string; de?: string };
+
+export const ehAMesma = (x: Coluna, y: Coluna) => x.nome === y.nome && x.de === y.de;
 
 export type Modo = "OVERWRITE" | "ONLY_EMPTY";
 

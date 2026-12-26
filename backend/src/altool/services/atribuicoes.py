@@ -27,14 +27,14 @@ from ..engine.export import export_resultado_xlsx
 from ..engine.sql_chaves import parte_sql
 from ..engine.sql_valores import usa_ponto_milhar
 from ..metadata.store import MetadataStore
-from . import colunas_valor, foto_da_atribuicao, versoes
+from . import colunas_valor, foto_da_atribuicao, sem_titulo_na_atribuicao, versoes
 from .avisos import AvisosService
 from .bases import numeros_das_celulas
 from .busca import como_na_tela_sql, contem, pode_ser_data, pode_ser_dinheiro
 from .jobs import EM_ANDAMENTO, latest_job, mark, sendo_lida
 from .keys import KeysService, exigir_par
 from .maintenance import apagar_exportado
-from .titulos import titulo_unico
+from .titulos import sem_titulo, titulo_unico
 
 RUNS = "atribuicao_runs"
 _log = logging.getLogger(__name__)
@@ -108,6 +108,7 @@ class AtribuicaoService:
         with self._store.tx() as con:
             self._conferir_o_que_a_tela_mostrou(keys_pairs, {to: origem_id, td: destino_id})
             self._exigir_colunas(origem_id, selected)
+            self._recusar_sem_titulo(body, int(origem_id), int(destino_id), selected)
             cur = con.execute(
                 f"INSERT INTO {RUNS} (nome, base_origem_id, base_destino_id, mode_write, "
                 "selected_columns_json, update_original_base, status, pipeline_stage, "
@@ -149,6 +150,30 @@ class AtribuicaoService:
                 raise Recusada(f'A base "{nome}" está sendo lida de novo. Espere terminar, confira e copie '
                                "de novo.", codigo="BASE_SENDO_LIDA", base=base_id)
             self._exigir_colunas(base_id, [c for kp in mostradas for c in _cols_for(kp["colunas"], tipo)])
+            for kp in mostradas if self._tabela_lida(base_id) else ():
+                _recusar(sem_titulo_na_atribuicao.recusa_da_chave(
+                    self._store, int(base_id), int(kp["keysPairId"]), _cols_for(kp["colunas"], tipo)))
+
+    def _recusar_sem_titulo(
+        self, body: dict[str, Any], origem_id: int, destino_id: int, selected: list[str]
+    ) -> None:
+        """Recusada se uma copiada sem título pode não ser a que a tela mostrou, ou ir para outra."""
+        leituras = body.get("leiturasDaOrigem")
+        if leituras is not None:
+            _recusar(sem_titulo_na_atribuicao.recusa_da_tela(
+                self._store, origem_id, leituras, selected))
+        if self._tabela_lida(origem_id) and (tabela := self._tabela_lida(destino_id)):
+            try:
+                with self._data.ler() as con:
+                    no_destino = colunas_da_tabela(con, tabela)
+            except duckdb.CatalogException:  # a base está sendo excluída
+                return
+            _recusar(sem_titulo_na_atribuicao.recusa_das_copiadas(
+                self._store, origem_id, destino_id, selected, no_destino))
+
+    def _tabela_lida(self, base_id: Any) -> str | None:
+        base = self._store.query_one("SELECT tabela_sqlite FROM bases WHERE id = ?", (base_id,))
+        return (base and base["tabela_sqlite"]) or None
 
     def _exigir_colunas(self, base_id: Any, precisa: list[str]) -> None:
         """Recusada se a base, já lida, não tem uma delas."""
@@ -163,7 +188,7 @@ class AtribuicaoService:
         if faltam := [c for c in dict.fromkeys(precisa) if c not in tem]:
             raise Recusada(
                 _nao_tem_mais(base["nome"] or f"Base {base_id}",
-                              [titulo_unico(self._store, c) for c in faltam]),
+                              [sem_titulo(titulo_unico(self._store, c)) for c in faltam]),
                 codigo="COLUNAS_SUMIRAM", base=base_id, colunas=faltam)
 
     # ------------------------------------------------------------------ start
@@ -207,6 +232,7 @@ class AtribuicaoService:
             foto = foto_da_atribuicao.tirar(self._store, run)
             keys = self._chaves(run_id, origem_id, destino_id)
             self._conferir_chaves(con, run_id, keys, nomes, (origem_table, destino_table))
+            self._conferir_sem_titulo(con, run, keys, selected, destino_table)
             self._set_etapa(run_id, "casando")
             config = AtribuicaoConfig(keys=keys, selected_columns=selected, mode=run["mode_write"])
             feito = atribuir(con, config, table_origem=origem_table,
@@ -287,10 +313,26 @@ class AtribuicaoService:
             for base, colunas, do_lado in zip(nomes, existem, (k.origem_cols, k.destino_cols)):
                 if falta := next((c for c in do_lado if c not in colunas), None):
                     par = self._keys.get_pair(int(rk["keys_pair_id"])) or {}
-                    titulo = titulo_unico(self._store, falta)
+                    titulo = sem_titulo(titulo_unico(self._store, falta))
                     raise ValueError(f'A base "{base}" não tem a coluna {titulo}, que a chave '
                                      f'"{par.get("nome")}" usa. Corrija a chave, em Regras'
                                      f"{', e faça outra cópia' if rk['colunas'] else ''}.")
+
+    def _conferir_sem_titulo(
+        self, con: Any, run: Any, keys: list[AtribKey], selected: list[str], destino_table: str
+    ) -> None:
+        """De novo: desde a criação, uma base pode ter sido lida outra vez."""
+        origem_id, destino_id = int(run["base_origem_id"]), int(run["base_destino_id"])
+        recusas = [sem_titulo_na_atribuicao.recusa_da_releitura(self._store, run, selected),
+                   sem_titulo_na_atribuicao.recusa_das_copiadas(
+                       self._store, origem_id, destino_id, selected,
+                       colunas_da_tabela(con, destino_table))]
+        for rk, k in zip(self._run_keys(int(run["id"])), keys):
+            recusas += [sem_titulo_na_atribuicao.recusa_da_chave(
+                self._store, base_id, int(rk["keys_pair_id"]), colunas)
+                for base_id, colunas in ((origem_id, k.origem_cols), (destino_id, k.destino_cols))]
+        if frase := next(filter(None, recusas), None):
+            raise ValueError(frase)
 
     # ------------------------------------------------------------------ read
     def list_runs(self, *, page: int = 1, page_size: int = 20, status: str | None = None) -> dict:
@@ -513,7 +555,11 @@ class AtribuicaoService:
         return [{**k, "nome": nomes.get(k["keys_pair_id"])} for k in self._run_keys(run["id"])]
 
     def _fotografar(self, run_id: int) -> None:
-        foto = foto_da_atribuicao.tirar(self._store, self._run(run_id) or {})
+        run = self._run(run_id) or {}
+        foto = foto_da_atribuicao.tirar(self._store, run)
+        if planilha := sem_titulo_na_atribuicao.planilha_da_origem(
+                self._store, run["base_origem_id"], json.loads(run["selected_columns_json"])):
+            foto["planilha"] = planilha
         with self._store.tx() as con:
             con.execute(f"UPDATE {RUNS} SET fotografia=? WHERE id=?",
                         (json.dumps(foto, ensure_ascii=False), run_id))
@@ -555,6 +601,11 @@ class AtribuicaoService:
 
 def _cols_for(pair_cols: dict[str, list[str]], tipo: str) -> list[str]:
     return pair_cols["contabil"] if tipo == "CONTABIL" else pair_cols["fiscal"]
+
+
+def _recusar(frase: str | None) -> None:
+    if frase:
+        raise Recusada(frase, codigo="SEM_TITULO")
 
 
 def _com_titulos(avisos: list[Aviso], titulos: dict[str, str]) -> list[Aviso]:
