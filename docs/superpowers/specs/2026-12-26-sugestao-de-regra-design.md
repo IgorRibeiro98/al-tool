@@ -1,0 +1,169 @@
+# Sugestão de regra: o app monta a regra a partir dos dados
+
+Data: 26/12/2026. Situação: aguardando aprovação do usuário.
+
+O repositório é público. Os nomes de base e de coluna dos exemplos são inventados; as contagens foram medidas em dois meses reais.
+
+## 1. Intenção
+
+No primeiro mês de um cliente, ou com uma planilha de formato novo, montar as chaves e a regra é o que mais toma tempo. Hoje é preciso criar uma chave de cada lado, ligá-las, criar a regra com as colunas de valor e, à parte, as regras de estorno e de cancelamento. Para isso, a pessoa precisa achar as colunas certas entre dezenas (164 numa das bases fiscais medidas).
+
+A ideia: em Nova conciliação, com as duas bases marcadas, o app cruza os dados, propõe a regra inteira e **mostra a prova de cada parte**. A pessoa confere, corrige se quiser e salva.
+
+A "Memória na regra" (1.1.0) mantém uma regra funcionando nos meses seguintes. Esta ajuda a criar a primeira.
+
+## 2. Metas, não-metas e anti-metas
+
+**Metas**
+
+1. Sair de duas bases importadas para uma regra salva sem abrir a tela de Regras.
+2. Cada parte proposta diz por que foi escolhida, com números que a pessoa entende.
+3. Quando os dados não decidem, o app mostra as opções e pergunta.
+4. No mês do gabarito, a regra proposta, com a coluna de valor do contador escolhida no empate, dá as mesmas 3 divergências já explicadas.
+
+**Não-metas desta entrega**
+
+- Qwen ou qualquer modelo (seção 9).
+- Marcar as colunas de dinheiro da base. O critério de hoje (números com centavos) confunde valor com alíquota e peso; é o primeiro teste do Qwen.
+- Mapeamento do Comparativo e regra com mais de uma chave.
+- Descobrir em que linha está o cabeçalho.
+- Corrigir uma regra que já existe.
+
+**Anti-metas: seria um fracasso mesmo funcionando se**
+
+- uma regra fosse salva ou usada sem a pessoa ver e confirmar;
+- a coluna de valor viesse preenchida com a errada num quase empate;
+- a prova fosse circular: uma chave que já contém o valor sempre "bate" no valor;
+- a busca travasse as outras telas ou uma conciliação.
+
+## 3. O que foi medido
+
+Sem IA, lendo as duas bases de dois meses reais (39 mil × 429 mil linhas e 22 mil × 177 mil).
+
+| | Mês 1 | Mês 2 |
+|---|---|---|
+| Notas da contábil que existem na fiscal | 22.811 de 22.837 | 9.633 de 9.655 |
+| Notas em que o valor bate, na melhor coluna | 19.956 | 7.010 |
+| Na segunda melhor | 530 | 6.925 |
+
+- **A chave aparece com clareza** nos dois meses.
+- **O valor, nem sempre.** No mês 2, a coluna do contador ficou em segundo, por 85 notas. Com a mesma chave, só de nota, usar a primeira daria 741 linhas diferentes das dele, em 199.609; com a certa, 25. Destas, 3 já estavam explicadas, e as outras 22 são o próximo ponto.
+- **Só a nota não basta para a chave.** Sem período e divisão, 22 linhas da fiscal, todas de valor zero, casam com a mesma nota de outra divisão. Contar quantas notas batem não revela isso: o número não muda.
+- **O sinal aparece:** no mês 1, 20.633 notas batem com o mesmo sinal e 364 com o sinal trocado.
+- **O cancelamento é reconhecível:** título com "canc" e dois valores, com o mais raro em menos de 1% das linhas.
+- **O estorno não pôde ser provado:** nos dois meses, nenhum documento citado existe na base.
+- **Tempo do rascunho:** 17 a 20 s para cruzar as colunas de texto e 45 a 77 s no total, sem otimizar.
+
+São dois meses, e as planilhas já tinham colunas auxiliares do contador. Os limites da seção 5 são pontos de partida, e não garantias.
+
+## 4. Caminhos considerados
+
+| Caminho | Ganha | Perde |
+|---|---|---|
+| **Dados primeiro, Qwen depois** (escolhido pelo usuário) | Funciona em qualquer computador, sem baixar nada, e mostra a prova | O empate no valor fica para a pessoa |
+| Dados e Qwen juntos | A primeira versão cobre mais campos | Demora mais, exige baixar 2,7 GB, e o acerto do modelo nestes casos não foi medido |
+| Só o Qwen | O mais simples de escrever | Nada mostra se a proposta está certa |
+
+## 5. Como o app decide
+
+As comparações usam a mesma normalização e a mesma leitura de valor da conciliação (`engine/sql_chaves.py`, `engine/sql_valores.py`). As colunas criadas pelo app (`ABS`, `Inverter` e as cópias) ficam de fora.
+
+### 5.1 Coluna principal da chave
+
+1. Para cada coluna que não é dinheiro, os valores distintos de cada lado.
+2. Os pares são ordenados pela parte do lado menor que existe no outro, com peso para quem tem mais valores em comum: uma coluna com 5 códigos coincide por acaso.
+3. É candidato o par com ao menos 100 valores em comum e 50% do lado menor. Sem nenhum, o app diz que não achou uma ligação e oferece criar a regra à mão.
+4. **Fica de fora a coluna que contém o valor da linha**, como uma chave pronta `período_divisão_nota_valor`.
+5. Em empate, vem a que não é uma junção de outras colunas e, depois, a primeira na planilha.
+
+### 5.2 Colunas que protegem a chave
+
+Entra também o par de colunas com poucos valores, como período, empresa e divisão, em que as duas bases **concordam**: acrescentado, ao menos 99% das notas em comum continuam em comum. Isso evita casar a mesma nota de outra divisão ou de outro mês. No máximo três, das de mais valores para as de menos; a de período entra sempre que concorda, mesmo com um valor só.
+
+### 5.3 Colunas de valor e sinal
+
+1. As candidatas são as que o critério de hoje chama de dinheiro.
+2. Para cada par, conta-se em quantas notas a soma dos dois lados bate até R$ 1,00, sem contar as de valor zero.
+3. **Clara:** bate em ao menos metade das notas em comum, e a segunda bate em menos da metade do que a primeira. Vem preenchida.
+4. **Em dúvida:** qualquer outro caso. O campo vem vazio, com até 5 opções e a contagem de cada uma, e é preciso escolher para salvar. Colunas de conteúdo idêntico viram uma opção só, com os outros títulos ao lado.
+5. **Sinal:** "Inverter sinal" vem ligado se mais notas batem com o sinal trocado.
+6. A diferença aceita começa em R$ 1,00, como numa regra nova.
+
+### 5.4 Cancelamento e estorno
+
+- **Cancelamento:** coluna da fiscal com "canc" no título e 2 ou 3 valores. O valor de cancelada é `S` ou `Sim`, se houver; senão, a pessoa escolhe. A prova diz quantas linhas ficariam de fora.
+- **Estorno:** pelo título ("estorno" e "doc"), e com prova só se algum documento citado existe na base. Sem prova, vem **desmarcado**, com a frase "Não há estornos nestas bases para confirmar".
+
+## 6. O que a pessoa vê
+
+Em Nova conciliação, com uma base lida de cada lado:
+
+- **Nenhuma regra serve, ou não há regra:** no lugar do convite de hoje, "Nenhuma regra serve para estas bases" e o botão **Montar regra pelos dados**. "Criar regra" continua ao lado.
+- **Há regra que serve:** só um link discreto, "Montar outra pelos dados".
+
+O app só procura quando a pessoa pede. Enquanto isso, diz o que está fazendo e permite cancelar; sair da tela também cancela. O resultado abre num painel:
+
+```text
+Regra proposta para Razão 01/2030 × Livro 01/2030
+
+Chave       Nota Fiscal = Nº da nota          9.633 de 9.655 notas existem nas duas bases
+            + Período = Período               separa meses
+            + Divisão = Divisão               separa a mesma nota em divisões diferentes
+
+Valor       Montante =  ( escolha )           Duas colunas quase empatam:
+                        ( ) ICMS ST           bate em 6.924 notas
+                        ( ) ICMS ST ajustado     bate em 7.010 notas
+
+[x] Cancelamento   Cancelada = S              tira 548 linhas da conta
+[ ] Estorno        Estorno c/ e Nº doc.       Não há estornos nestas bases para confirmar
+
+Nome da regra  [ Razão × Livro ]              [ Salvar e usar ]  [ Cancelar ]
+```
+
+- Toda coluna pode ser trocada por outra da base. Trocada, a prova daquela parte é refeita.
+- **Salvar e usar** cria as chaves, a ligação entre elas, a regra e as de cancelamento e estorno marcadas, **tudo ou nada**, e as deixa escolhidas em Nova conciliação. Conciliar continua sendo outro clique.
+- Chave ou par com as mesmas colunas e o mesmo subtipo é reaproveitado, e não duplicado.
+- O que foi preenchido em Nova conciliação não se perde.
+- Coluna sem título é dita pela letra, como no resto do app.
+
+## 7. Erros e bordas
+
+- **Mais de uma base num lado:** a busca usa a de período mais novo e diz qual. A conferência de nomes, que já existe, cuida das outras.
+- **Base sendo lida de novo, excluída ou mudada** entre procurar e salvar: nada é criado, e a tela pede para procurar de novo.
+- **Nenhuma coluna de dinheiro num lado, ou nenhuma nota bate:** a chave é proposta, e o valor fica para escolher, sem opção recomendada.
+- **Contábil em que as linhas de uma nota se anulam:** notas de soma zero não contam como prova.
+- **Falha no meio:** a tela diz o que houve e oferece tentar de novo; "Criar regra" continua funcionando.
+
+## 8. Restrições
+
+- O motor de conciliação não muda, e a regra salva é uma regra comum, que se edita em Regras.
+- Nenhuma tabela nova: a proposta só existe na tela até ser salva.
+- O app roda sem internet, e nada sai do computador.
+- Até 30 s para 39 mil × 429 mil linhas num computador comum, com no máximo 1 GB de memória, sem segurar as outras telas.
+- A CI roda `ruff`, `pytest`, `eslint` e o build, no Linux e no Windows.
+
+## 9. Depois: o teste do Qwen
+
+Só depois desta entrega, e fora do app: Qwen 3.5 4B, como o do Money Saver, com os títulos e alguns valores de exemplo. Três perguntas, com a resposta certa já conhecida:
+
+1. no empate do valor, qual das opções é a do contador;
+2. quais colunas são dinheiro, e quais são alíquota, peso ou quantidade;
+3. qual é a coluna de cancelamento e quais são as de estorno, sem olhar o "canc".
+
+Entra no app, em outro desenho, só se acertar mais do que as regras desta entrega. Com dois meses, o teste indica, mas não prova: quanto mais planilhas de formatos diferentes, melhor.
+
+## 10. Critérios de aceite
+
+1. Mês do gabarito: a proposta traz nota, período e divisão na chave; o valor vem em dúvida, com a coluna do contador entre as opções; escolhida ela, o resultado tem as mesmas 3 divergências.
+2. O outro mês: a chave traz a nota e a coluna de valor vem preenchida.
+3. Com dados inventados: a chave que contém o valor nunca é proposta; bases sem ligação não geram proposta; sinal trocado é percebido.
+4. Salvar com um erro no meio não deixa chave nem regra sobrando.
+5. Durante a busca, as outras telas respondem, e cancelar para o trabalho.
+6. O tempo e a memória da seção 8, medidos.
+
+## 11. Decisões minhas, para conferir
+
+- A busca só começa com um clique, porque leva vários segundos.
+- A coluna de valor em dúvida nunca vem marcada, nem com a mais provável.
+- Os limites (100 valores, 50%, 99%, três colunas de proteção) vêm de dois meses e podem mudar na implementação, se os critérios da seção 10 pedirem.
+- Uma chave só por regra. Quem precisa de uma segunda a acrescenta em Regras.
