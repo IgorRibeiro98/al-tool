@@ -74,11 +74,18 @@ As comparações usam a mesma normalização e a mesma leitura de valor da conci
 2. Os pares são ordenados pela parte do lado menor que existe no outro, com peso para quem tem mais valores em comum: uma coluna com 5 códigos coincide por acaso.
 3. É candidato o par com ao menos 100 valores em comum e 50% do lado menor. Sem nenhum, o app diz que não achou uma ligação e oferece criar a regra à mão.
 4. **Fica de fora a coluna que contém o valor da linha**, como uma chave pronta `período_divisão_nota_valor`.
-5. Em empate, vem a que não é uma junção de outras colunas e, depois, a primeira na planilha.
+5. **Fica de fora também a coluna que junta outras**, como `período_divisão_nota`: numa amostra, o texto dela contém os valores de duas ou mais colunas da mesma linha. As partes entram separadas. Só vale se não sobrar nenhum outro candidato.
+6. Em empate, vem a primeira na planilha.
 
 ### 5.2 Colunas que protegem a chave
 
-Entra também o par de colunas com poucos valores, como período, empresa e divisão, em que as duas bases **concordam**: acrescentado, ao menos 99% das notas em comum continuam em comum. Isso evita casar a mesma nota de outra divisão ou de outro mês. No máximo três, das de mais valores para as de menos; a de período entra sempre que concorda, mesmo com um valor só.
+Entra também o par de colunas com poucos valores, como período, empresa e divisão, em que as duas bases **concordam**. Com todas as escolhidas juntas, em relação à coluna principal sozinha:
+
+- ao menos 99% das notas em comum continuam em comum;
+- ao menos 99% das linhas com par, de cada lado, continuam com par (uma parte vazia tira a linha da chave);
+- as notas em que o valor bate não diminuem mais de 0,1%, quando a coluna de valor é clara.
+
+A prova diz quantas notas deixam de ter par. No mês 1, período e divisão tiram 26 de 22.811, e as que batem aumentam. Isso evita casar a mesma nota de outra divisão ou de outro mês. No máximo três, das de mais valores para as de menos; a de período entra sempre que concorda, mesmo com um valor só.
 
 ### 5.3 Colunas de valor e sinal
 
@@ -98,8 +105,10 @@ Entra também o par de colunas com poucos valores, como período, empresa e divi
 
 Em Nova conciliação, com uma base lida de cada lado:
 
-- **Nenhuma regra serve, ou não há regra:** no lugar do convite de hoje, "Nenhuma regra serve para estas bases" e o botão **Montar regra pelos dados**. "Criar regra" continua ao lado.
-- **Há regra que serve:** só um link discreto, "Montar outra pelos dados".
+- **Não há regra de conciliação ativa, ou a escolhida não acha mais da metade das colunas dela:** o botão **Montar regra pelos dados**, com destaque. "Criar regra" continua ao lado.
+- **Nos outros casos:** só um link discreto, "Montar outra pelos dados". Se a regra só tem nomes a confirmar, quem resolve é a memória da 1.1.0, e o app não empurra uma regra nova.
+
+Qual regra vem escolhida continua como hoje, também quando só há uma.
 
 O app só procura quando a pessoa pede. Enquanto isso, diz o que está fazendo e permite cancelar; sair da tela também cancela. O resultado abre num painel:
 
@@ -120,15 +129,16 @@ Valor       Montante =  ( escolha )           Duas colunas quase empatam:
 Nome da regra  [ Razão × Livro ]              [ Salvar e usar ]  [ Cancelar ]
 ```
 
-- Toda coluna pode ser trocada por outra da base. Trocada, a prova daquela parte é refeita.
+- Toda coluna pode ser trocada por outra da base, e as que protegem a chave podem ser tiradas ou acrescentadas.
+- Trocar algo da chave refaz também o valor e o sinal, que dependem dela. O valor que a pessoa já escolheu continua escolhido, com a contagem nova. Enquanto refaz, não dá para salvar.
 - **Salvar e usar** cria as chaves, a ligação entre elas, a regra e as de cancelamento e estorno marcadas, **tudo ou nada**, e as deixa escolhidas em Nova conciliação. Conciliar continua sendo outro clique.
 - Chave ou par com as mesmas colunas e o mesmo subtipo é reaproveitado, e não duplicado.
-- O que foi preenchido em Nova conciliação não se perde.
+- As etapas de cancelamento e estorno em Nova conciliação ficam como na proposta: a desmarcada aqui fica desmarcada lá, mesmo que exista uma regra antiga. O resto (bases, nome, mapeamento) não se perde.
 - Coluna sem título é dita pela letra, como no resto do app.
 
 ## 7. Erros e bordas
 
-- **Mais de uma base num lado:** a busca usa a de período mais novo e diz qual. A conferência de nomes, que já existe, cuida das outras.
+- **Mais de uma base num lado:** a busca usa o período mais novo que existe nos dois lados e diz qual. Sem período em comum, usa a importada por último de cada lado e avisa que podem ser de meses diferentes. A conferência de nomes, que já existe, cuida das outras.
 - **Base sendo lida de novo, excluída ou mudada** entre procurar e salvar: nada é criado, e a tela pede para procurar de novo.
 - **Nenhuma coluna de dinheiro num lado, ou nenhuma nota bate:** a chave é proposta, e o valor fica para escolher, sem opção recomendada.
 - **Contábil em que as linhas de uma nota se anulam:** notas de soma zero não contam como prova.
@@ -139,7 +149,9 @@ Nome da regra  [ Razão × Livro ]              [ Salvar e usar ]  [ Cancelar ]
 - O motor de conciliação não muda, e a regra salva é uma regra comum, que se edita em Regras.
 - Nenhuma tabela nova: a proposta só existe na tela até ser salva.
 - O app roda sem internet, e nada sai do computador.
-- Até 30 s para 39 mil × 429 mil linhas num computador comum, com no máximo 1 GB de memória, sem segurar as outras telas.
+- **Tempo:** a meta é 30 s para 39 mil × 429 mil linhas, na máquina de desenvolvimento e com 4 núcleos. Uma amostra pode servir para descartar candidatos, mas toda contagem mostrada é exata.
+- **Memória:** cabe no limite de 1 GB que o app já usa.
+- **Um trabalho pesado por vez:** com uma leitura ou conciliação em andamento, a busca espera e diz isso. Uma conciliação criada durante a busca a cancela.
 - A CI roda `ruff`, `pytest`, `eslint` e o build, no Linux e no Windows.
 
 ## 9. Depois: o teste do Qwen
@@ -166,4 +178,7 @@ Entra no app, em outro desenho, só se acertar mais do que as regras desta entre
 - A busca só começa com um clique, porque leva vários segundos.
 - A coluna de valor em dúvida nunca vem marcada, nem com a mais provável.
 - Os limites (100 valores, 50%, 99%, três colunas de proteção) vêm de dois meses e podem mudar na implementação, se os critérios da seção 10 pedirem.
+- Coluna que junta outras fica de fora da chave, mesmo sendo do contador: as partes separadas são mais fáceis de conferir e de reconhecer no mês seguinte.
+- A memória da 1.1.0 tem preferência sobre montar uma regra nova.
+- Estorno ou cancelamento desmarcado na proposta também fica desmarcado em Nova conciliação.
 - Uma chave só por regra. Quem precisa de uma segunda a acrescenta em Regras.
