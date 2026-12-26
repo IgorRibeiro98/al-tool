@@ -180,6 +180,64 @@ def test_a_segunda_cancela_a_primeira(buscas: Any) -> None:
     assert saidas == ["primeira", "segunda"]
 
 
+def test_pedidas_ao_mesmo_tempo_so_uma_fica(buscas: Any) -> None:
+    """Com outra já consultando: uma consulta de cada vez, e só uma das pedidas chega ao fim."""
+    solta, juntas, trava = threading.Event(), threading.Barrier(8), threading.Lock()
+    dentro = [0, 0]  # agora e no máximo
+    ids: list[str] = []
+
+    def montar(_: Any) -> None:
+        with trava:
+            dentro[0] += 1
+            dentro[1] = max(dentro)
+        solta.wait(PRAZO)
+        with trava:
+            dentro[0] -= 1
+
+    s = _Sugestao(montar)
+    svc = buscas(s)
+    antiga = svc.comecar([1], [2])
+    assert s.montando.wait(PRAZO)
+
+    def pedir() -> None:
+        juntas.wait(PRAZO)
+        ids.append(svc.comecar([1], [2]))
+
+    pedidos = [threading.Thread(target=pedir, daemon=True) for _ in range(8)]
+    for t in pedidos:
+        t.start()
+    for t in pedidos:
+        t.join(PRAZO)
+    assert len(set(ids)) == 8 and svc.ver(antiga) is None
+    [ultima] = [x for x in ids if svc.ver(x)]
+    sleep(0.2)  # tempo de sobra para uma segunda entrar
+    solta.set()
+    assert _fim(svc, ultima)["estado"] == "pronta"
+    assert dentro == [0, 1] and len(s.pedidos) == 2
+
+
+def test_a_que_nao_comeca_nao_toma_o_lugar(
+    buscas: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sem memória para a thread, a anterior segue, e fechar o app não quebra."""
+    solta = threading.Event()
+    s = _Sugestao(lambda _: solta.wait(PRAZO))
+    svc = buscas(s)
+    antiga = svc.comecar([1], [2])
+    assert s.montando.wait(PRAZO)
+
+    def sem_thread(_: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as m:
+        m.setattr(threading.Thread, "start", sem_thread)
+        with pytest.raises(RuntimeError):
+            svc.comecar([1], [2])
+    solta.set()
+    assert _fim(svc, antiga)["estado"] == "pronta"
+    svc.parar()
+
+
 def test_cancelar_interrompe_a_consulta(buscas: Any) -> None:
     s = _Sugestao(_sem_fim)
     svc = buscas(s)
@@ -379,3 +437,15 @@ def test_fechar_o_app_para_a_busca(c: Cenario) -> None:
         assert s.montando.wait(PRAZO)
     assert s.saiu.is_set()
     assert app.state.buscas.ver(busca) == _cancelada()
+
+
+def test_fechar_o_app_para_a_busca_que_espera(c: Cenario) -> None:
+    app = create_app(c.store, c.data)
+    svc, s = app.state.buscas, _Sugestao()
+    svc._sugestao = s
+    with TestClient(app):
+        _por_na_fila(c, "jobs_conciliacao")
+        busca = svc.comecar([1], [2])
+        _ate(lambda: svc.ver(busca)["etapa"] == "Esperando a conciliação em andamento terminar")
+    assert not svc._thread.is_alive() and not s.pedidos
+    assert svc.ver(busca) == _cancelada()

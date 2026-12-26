@@ -117,10 +117,10 @@ class Buscas:
         thread = threading.Thread(target=self._rodar, args=(busca, a, b, chave, valor),
                                   name="sugestao-de-regra", daemon=True)
         with self._trava:
+            thread.start()  # antes: se falha, a anterior continua sendo a última
             if self._ultima:
                 self._ultima.cancelar()
             self._ultima, self._thread = busca, thread
-            thread.start()
         return busca.id
 
     def ver(self, busca: str) -> dict[str, Any] | None:
