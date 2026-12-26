@@ -17,7 +17,9 @@ from .notas_da_chave import Lado, Par, ao_menos, da_chave, ligar, mantidas, temp
 from .sql_chaves import parte_sql
 from .sql_valores import valor_sql
 from .valores_da_regra import (
+    MAX_OPCOES,
     Numeros,
+    OpcaoDeValor,
     Valores,
     abertos,
     notas_que_batem,
@@ -29,8 +31,8 @@ MIN_EM_COMUM = 100
 MIN_DO_MENOR = 0.5  # parte dos valores do lado menor que existe no outro
 MAX_PRINCIPAIS = 5  # ligações em que se conta o valor, para escolher a principal
 # Uma ligação se prova se batem ao menos tantas notas, e esta parte das que têm valor nos dois
-# lados. A primeira que se prova fica; se não, outra que se prove ganha dela batendo em mais do que
-# tantas vezes as notas dela.
+# lados. A primeira que se prova fica; se não, outra que se prove ganha dela batendo, nas mesmas
+# colunas de valor, em mais do que tantas vezes as notas dela.
 MIN_BATIDAS = 10
 MIN_DA_PROVA = 0.5
 VEZES_A_PRIMEIRA = 2
@@ -114,29 +116,34 @@ def escolher_principal(
     linha, de 1 em diante nos dois lados, liga mais do que a nota, mas junta linhas que não têm
     relação. Poucas batidas são acaso, e não trocam nada.
     """
-    def contar_valores(x: Ligacao) -> tuple[Par, Valores]:
-        return x.par, valores(con, a, b, [x.par], pedida, lidos=lidos)
+    def contar_valores(x: Ligacao, coluna: Par | None = pedida) -> tuple[Par, Valores]:
+        return x.par, valores(con, a, b, [x.par], coluna, lidos=lidos)
 
-    primeira = contar_valores(achadas[0])
-    na_primeira, provada = _batidas(primeira[1])
-    if provada:
+    def na_primeira(prova: OpcaoDeValor) -> int:
+        """Com a primeira ligação, as notas que batem nas mesmas colunas de valor."""
+        opcoes = primeira[1].opcoes
+        coluna = prova.a, prova.b
+        if len(opcoes) >= MAX_OPCOES and coluna not in [(x.a, x.b) for x in opcoes]:
+            opcoes = contar_valores(achadas[0], coluna)[1].opcoes  # ela pode ter ficado de fora
+        return next((que_batem(x) for x in opcoes if (x.a, x.b) == coluna), 0)
+
+    primeira = melhor = contar_valores(achadas[0])
+    if _prova(primeira[1]):
         return primeira
-    melhor, na_melhor = primeira, VEZES_A_PRIMEIRA * na_primeira
+    na_melhor = 0
     for x in achadas[1:MAX_PRINCIPAIS]:
         outra = contar_valores(x)
-        batem, provada = _batidas(outra[1])
-        if provada and batem > na_melhor:
-            melhor, na_melhor = outra, batem
+        prova = _prova(outra[1])
+        if prova and que_batem(prova) > max(na_melhor, VEZES_A_PRIMEIRA * na_primeira(prova)):
+            melhor, na_melhor = outra, que_batem(prova)
     return melhor
 
 
-def _batidas(achados: Valores) -> tuple[int, bool]:
-    """Em quantas notas a melhor opção bate, e se isso prova a ligação."""
-    if not achados.opcoes:
-        return 0, False
-    opcao = max(achados.opcoes, key=que_batem)
-    batem = que_batem(opcao)
-    return batem, batem >= MIN_BATIDAS and ao_menos(batem, MIN_DA_PROVA, opcao.com_valor)
+def _prova(achados: Valores) -> OpcaoDeValor | None:
+    """A opção que mais bate entre as que não são acaso. Um acaso que bate mais não importa."""
+    return max((x for x in achados.opcoes if que_batem(x) >= MIN_BATIDAS
+                and ao_menos(que_batem(x), MIN_DA_PROVA, x.com_valor)),
+               key=que_batem, default=None)
 
 
 def _distintos(

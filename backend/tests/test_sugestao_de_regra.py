@@ -262,6 +262,16 @@ def test_numero_da_linha_nao_e_a_principal(c: Cenario) -> None:
     assert proposta["valor"]["clara"] and proposta["contagem"]["emComum"] == N
 
 
+def test_aliquota_igual_dos_dois_lados(c: Cenario) -> None:
+    a, b = (_base(c, tipo, {
+        "Linha": [str(i + 1) for i in range(2 * N)], "Nota": (_notas() * 2)[::passo],
+        "Alíq.": [1.65] * (2 * N), "Valor": [*_valores(), *[0] * N][::passo]})
+        for tipo, passo in (("CONTABIL", 1), ("FISCAL", -1)))
+    proposta = _montar(c, a, b)
+    assert [x["a"] for x in proposta["chave"]] == ["nota"]
+    assert proposta["valor"]["clara"] and _opcoes(proposta) == {("valor", "valor"): N}
+
+
 def test_titulo_com_acento_chega_a_comparacao(c: Cenario) -> None:
     a, b = _simples(c, de_a={"Divisão": ["10SP"] * N}, de_b={"DIVISAO": ["10SP"] * N})
     assert [x["tituloB"] for x in _montar(c, a, b)["chave"]] == ["Nº da nota", "DIVISAO"]

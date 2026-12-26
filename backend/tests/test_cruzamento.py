@@ -528,11 +528,67 @@ def test_aliquota_nao_e_valor_nem_prova(con: duckdb.DuckDBPyConnection) -> None:
     assert com.clara
 
 
+@pytest.mark.parametrize("aliquotas", [["1.65"], ["17.5", "18", "12"]])
+def test_aliquota_em_porcentagem_nao_e_valor_nem_prova(
+    con: duckdb.DuckDBPyConnection, aliquotas: list[str]
+) -> None:
+    n = 603
+    aliq = [aliquotas[i % len(aliquotas)] for i in range(n)]
+    valor = [*_valores(201), *["0"] * 402]
+    a = _lado(con, "a", ["aliq", "valor"], linha=_notas(n, 1), nota=_notas(201, 90000) * 3,
+              aliq=aliq, valor=valor)
+    b = _lado(con, "b", ["aliq", "total"], linha=_notas(n, 1),
+              nf=(_notas(201, 90000) * 3)[::-1], aliq=aliq, total=valor[::-1])
+    assert ligacoes(con, a, b)[0].par == ("linha", "linha")
+    assert _principal(con, a, b) == ("nota", "nf")
+    v = valores(con, a, b, [NOTA])
+    assert v.clara and [(x.a, x.b) for x in v.opcoes] == [("valor", "total")]
+    pedida = valores(con, a, b, [NOTA], ("aliq", "aliq"))
+    assert pedida.clara and [(x.a, x.b) for x in pedida.opcoes[1:]] == [("aliq", "aliq")]
+
+
+@pytest.mark.parametrize("linhas,valores_diferentes,e_valor", [
+    (1000, 30, True), (12, 8, True),  # um ST de verdade; e uma base pequena
+    (210, 21, True), (200, 20, False), (199, 20, True), (10, 1, False), (9, 1, True)])
+def test_poucos_valores_que_se_repetem_sao_aliquota(
+    con: duckdb.DuckDBPyConnection, linhas: int, valores_diferentes: int, e_valor: bool
+) -> None:
+    # Zero, vazio e ilegível não contam.
+    coluna = [*(f"{5 + 3 * (i % valores_diferentes)}.5" for i in range(linhas)), "0", None, "x"]
+    nota = _notas(len(coluna))
+    a = _lado(con, "a", ["valor"], nota=nota, valor=coluna)
+    b = _lado(con, "b", ["total"], nf=nota, total=coluna)
+    assert bool(valores(con, a, b, [NOTA]).opcoes) == e_valor
+
+
+@pytest.mark.parametrize("colunas_pequenas", [2, 4])
+def test_acaso_em_outra_coluna_nao_esconde_a_prova(
+    con: duckdb.DuckDBPyConnection, colunas_pequenas: int
+) -> None:
+    n = 1000
+    sorteio = random.Random(3)
+
+    def pequenos() -> list[str]:
+        return [f"{sorteio.uniform(1, 45):.2f}" for _ in range(n)]
+
+    st = [f"{40 + 3 * i}.10" if i % 34 == 0 else "0" for i in range(n)]
+    outras = {f"p{k}": pequenos() for k in range(colunas_pequenas)}
+    a = _lado(con, "a", ["st", "p"], seq=_notas(n, 1), nota=_notas(n, 90000), st=st, p=pequenos())
+    b = _lado(con, "b", ["st", *outras], linha=_notas(n, 1), nf=_embaralhar(_notas(n, 90000)),
+              st=_embaralhar(st), **outras)
+    pela_nota, pela_linha = (valores(con, a, b, [par]).opcoes for par in (NOTA, ("seq", "linha")))
+    assert (pela_nota[0].a, max(pela_nota[0].batem, pela_nota[0].trocado) > 30) == ("p", True)
+    assert ("st", "st", 30) in [(x.a, x.b, x.batem) for x in pela_nota]
+    # Pela linha também há acasos: a comparação é na mesma coluna de valor.
+    assert max(x.batem for x in pela_linha) > 15
+    assert _principal(con, a, b) == ("nota", "nf")
+
+
 @pytest.mark.parametrize("maior,e_valor", [("1.00", False), ("-1.00", False), ("1.01", True)])
 def test_valor_passa_de_um_real(
     con: duckdb.DuckDBPyConnection, maior: str, e_valor: bool
 ) -> None:
-    valor = ["0.50"] * (N - 1) + [maior]
+    valor = [f"0.{10 + i % 90}" for i in range(N - 1)] + [maior]
     a = _lado(con, "a", ["valor"], nota=_notas(), valor=valor)
     b = _lado(con, "b", ["total"], nf=_notas(), total=valor)
     assert bool(valores(con, a, b, [NOTA]).opcoes) == e_valor
@@ -845,9 +901,10 @@ def test_identicas_viram_uma_opcao(con: duckdb.DuckDBPyConnection) -> None:
 
 
 def test_mesma_soma_nao_e_o_mesmo_conteudo(con: duckdb.DuckDBPyConnection) -> None:
-    a = _lado(con, "a", ["valor"], nota=_notas(), valor=["30.5"] * N)
+    a = _lado(con, "a", ["valor"], nota=_notas(), valor=[f"{30 + 3 * i}.5" for i in range(N)])
     b = _lado(con, "b", ["x", "y"], nf=[n for n in _notas() for _ in "12"],
-              x=["10.5", "20"] * N, y=["20", "10.5"] * N)
+              x=[x for i in range(N) for x in (f"{10 + 3 * i}.5", "20")],
+              y=[x for i in range(N) for x in ("20", f"{10 + 3 * i}.5")])
     assert valores(con, a, b, [NOTA]).opcoes == (
         OpcaoDeValor("valor", "x", (), (), N, 0, N),
         OpcaoDeValor("valor", "y", (), (), N, 0, N))
@@ -869,8 +926,9 @@ def test_sinal_trocado(con: duckdb.DuckDBPyConnection) -> None:
 
 @pytest.mark.parametrize("total,bate", [("101.00", True), ("101.01", False), ("99.00", True)])
 def test_bate_ate_um_real(con: duckdb.DuckDBPyConnection, total: str, bate: bool) -> None:
-    a = _lado(con, "a", ["valor"], nota=_notas(), valor=["100"] * N)
-    b = _lado(con, "b", ["total"], nf=_notas(), total=[total] * N)
+    a = _lado(con, "a", ["valor"], nota=_notas(), valor=[str(100 + 10 * i) for i in range(N)])
+    b = _lado(con, "b", ["total"], nf=_notas(),
+              total=[f"{float(total) + 10 * i:.2f}" for i in range(N)])
     assert bool(valores(con, a, b, [NOTA]).opcoes) == bate
 
 

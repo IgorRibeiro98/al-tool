@@ -16,9 +16,13 @@ MIN_CLARO = 0.5  # das notas em comum, as que batem
 MAX_DA_SEGUNDA = 0.5  # do que a primeira bate; a partir daí, é quase empate
 MAX_OPCOES = 5
 DIFERENCA = 1.00  # em reais, numa nota que bate
+# Com até tantos valores diferentes, e ao menos tantas linhas para cada um, é alíquota.
+MAX_ALIQUOTAS = 20
+MIN_LINHAS_POR_ALIQUOTA = 10
 
 # O motor arredonda a diferença na sexta casa; a folga faz o mesmo, sem arredondar cada par.
 _LIMITE = repr(DIFERENCA + EPSILON / 2)
+_AMOSTRA = 5_000  # linhas; se nelas já há valores diferentes demais, não é alíquota
 _COLUNAS_POR_VEZ = 15  # com 60 valores numa consulta só, a leitura demora o triplo
 
 
@@ -47,7 +51,7 @@ class _Lida:
     posicao: int
     soma: object  # das linhas embaralhadas; diferente, o conteúdo também é
     grupo: str  # a primeira coluna de conteúdo idêntico, que pode ser ela
-    irrisoria: bool  # nenhum valor passa de `DIFERENCA`: bateria com qualquer outra assim
+    aliquota: bool  # não é dinheiro; bateria por acaso com outra assim
 
 
 @dataclass(frozen=True)
@@ -97,13 +101,32 @@ def _ler(
         somas = con.execute("SELECT " + ", ".join(
             f"sum(hash(rid, n{i})), coalesce(max(abs(n{i})), 0)" for i in range(len(colunas)))
             + f" FROM temp.{tabela}").fetchone() or ()
+        aliquotas = _aliquotas(con, tabela, len(colunas))
         for i, (c, soma, maior) in enumerate(
                 zip(colunas, somas[::2], somas[1::2], strict=True)):
             # A soma igual só aponta; quem decide é a comparação linha a linha.
             grupo = next((d for d, x in lidas.items() if x.grupo == d and x.soma == soma
                           and _iguais(con, x, tabela, i)), c)
-            lidas[c] = _Lida(tabela, i, soma, grupo, maior <= DIFERENCA)
+            lidas[c] = _Lida(tabela, i, soma, grupo, maior <= DIFERENCA or i in aliquotas)
     return lidas
+
+
+def _aliquotas(con: duckdb.DuckDBPyConnection, tabela: str, colunas: int) -> set[int]:
+    """As de poucos valores que se repetem muito, como 17,5 e 12. Zero não conta."""
+    def diferentes(posicoes: Sequence[int], de: str) -> list[int]:
+        campos = ", ".join(f"count(DISTINCT n{i}) FILTER (n{i} <> 0)" for i in posicoes)
+        return [int(x) for x in con.execute(f"SELECT {campos} FROM {de}").fetchone() or ()]
+
+    # Contar os diferentes de todas as linhas demora: só das que a amostra não descarta.
+    amostra = diferentes(range(colunas), f"(SELECT * FROM temp.{tabela} LIMIT {_AMOSTRA})")
+    poucos = [i for i, n in enumerate(amostra) if n <= MAX_ALIQUOTAS]
+    if not poucos:
+        return set()
+    preenchidas = con.execute("SELECT " + ", ".join(
+        f"count(*) FILTER (n{i} <> 0)" for i in poucos) + f" FROM temp.{tabela}").fetchone() or ()
+    return {i for i, n, linhas in zip(
+        poucos, diferentes(poucos, f"temp.{tabela}"), preenchidas, strict=True)
+        if n <= MAX_ALIQUOTAS and linhas >= MIN_LINHAS_POR_ALIQUOTA * n}
 
 
 def _iguais(con: duckdb.DuckDBPyConnection, lida: _Lida, tabela: str, i: int) -> bool:
@@ -119,7 +142,8 @@ def valores(
 ) -> Valores:
     """Os pares de colunas de valor em que mais notas batem, até `MAX_OPCOES`.
 
-    A coluna em que nada passa de `DIFERENCA`, como uma alíquota, bateria em tudo e fica de fora.
+    Alíquota fica de fora, porque bateria em qualquer linha: é a coluna em que nada passa de
+    `DIFERENCA`, ou a de poucos valores que se repetem muito.
 
     `pedida` é a que a pessoa escolheu: vem sempre, mesmo sem parecer dinheiro ou sem bater. Se não
     seria candidata, não conta para `clara`. `lidos` são os `numeros` das bases, para quem chama
@@ -131,7 +155,7 @@ def valores(
     if not pedida and not all(candidatas):
         return Valores((), False)
     with abertos(con, a, b, pedida, lidos) as n, temporarias(con, *da_chave("chave")):
-        candidatas = [[c for c in cols if not lidas[c].irrisoria]
+        candidatas = [[c for c in cols if not lidas[c].aliquota]
                       for lidas, cols in zip((n.a, n.b), candidatas)]
         if not pedida and not all(candidatas):
             return Valores((), False)
