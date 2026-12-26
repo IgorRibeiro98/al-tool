@@ -8,7 +8,7 @@ import duckdb
 import pytest
 
 from altool.engine import cruzamento
-from altool.engine.cruzamento import Lado, Ligacao, descartadas, ligacoes
+from altool.engine.cruzamento import Descartadas, Lado, Ligacao, descartadas, ligacoes
 from altool.engine.data_store import DuckDBStore
 
 N = 120
@@ -126,6 +126,85 @@ def test_quantidade_quase_sempre_1_nao_condena_a_nota(con: duckdb.DuckDBPyConnec
     a = _lado(con, "a", ["qtd"], nota=nota, qtd=["1"] * (N - 1) + ["2.5"])
     b = _lado(con, "b", nf=nota)
     assert _pares(ligacoes(con, a, b)) == [("nota", "nf")]
+
+
+def _recusa(con: duckdb.DuckDBPyConnection, chave: list[str], **dinheiro: Sequence[object]) -> None:
+    """`chave` tem o valor da linha: some dos dois lados, e a nota continua sendo a ligação."""
+    nota = _notas(len(chave))
+    a = _lado(con, "a", list(dinheiro), chave=chave, nota=nota, **dinheiro)
+    b = _lado(con, "b", list(dinheiro), chave=chave, nf=nota, **dinheiro)
+    assert descartadas(con, a).com_valor == {"chave"}
+    assert _pares(ligacoes(con, a, b)) == [("nota", "nf")]
+
+
+@pytest.mark.parametrize("zero", ["0", ""])
+def test_imposto_quase_sempre_zero_na_chave(con: duckdb.DuckDBPyConnection, zero: str) -> None:
+    st = [f"{i}.37" if i % 13 == 0 else "0" for i in range(1000)]
+    chave = _juntas([f"000{x}" for x in _notas(1000)], [zero if x == "0" else x for x in st])
+    _recusa(con, chave, valor=_valores(1000), st=st)
+
+
+@pytest.mark.parametrize("vazio", ["", "0.00", None])
+def test_debito_e_credito_em_colunas_separadas(
+    con: duckdb.DuckDBPyConnection, vazio: str | None
+) -> None:
+    valor = _valores(400)
+    _recusa(con, _juntas(_notas(400), valor),
+            debito=[x if i % 2 else vazio for i, x in enumerate(valor)],
+            credito=[vazio if i % 2 else x for i, x in enumerate(valor)])
+
+
+def test_valor_vazio_em_parte_das_linhas(con: duckdb.DuckDBPyConnection) -> None:
+    valor = ["" if i % 10 == 0 else x for i, x in enumerate(_valores(400))]
+    _recusa(con, _juntas(_notas(400), valor), valor=valor)
+
+
+@pytest.mark.parametrize("valor,na_chave", [
+    ("{}.45678", "{},45678"), ("{}.45678000000001", "{},45678"), ("1{}.56", "1.{},56")])
+def test_valor_escrito_como_o_excel_brasileiro(
+    con: duckdb.DuckDBPyConnection, valor: str, na_chave: str
+) -> None:
+    numeros = range(200, 200 + N)
+    _recusa(con, _juntas(_notas(), [na_chave.format(x) for x in numeros]),
+            valor=[valor.format(x) for x in numeros])
+
+
+def test_copia_inteira_do_valor_nao_liga(con: duckdb.DuckDBPyConnection) -> None:
+    inteiros = [str(5000 + 7 * i) for i in range(N)]
+    _recusa(con, inteiros, valor=[f"{x}.00" for x in inteiros])
+
+
+def test_valor_colado_na_nota(con: duckdb.DuckDBPyConnection) -> None:
+    # Um terço dos valores é inteiro, e neles a chave não tem separador.
+    valor = [f"{5 + i}" if i % 3 == 0 else f"{5 + i},{i % 90 + 10}" for i in range(400)]
+    _recusa(con, [n + v for n, v in zip(_notas(400), valor)], valor=valor)
+
+
+def test_parte_com_zeros_a_esquerda(con: duckdb.DuckDBPyConnection) -> None:
+    ano, nota = ["2025"] * N, _notas()
+    chave = _juntas(ano, [f"00{x}" for x in nota])
+    a = _lado(con, "a", chave=chave, ano=ano, nota=nota)
+    b = _lado(con, "b", chave=chave, ano=ano, nf=nota)
+    assert descartadas(con, a).juntam == {"chave"}
+    assert _pares(ligacoes(con, a, b)) == [("nota", "nf")]
+
+
+def test_nota_data_e_periodo_ficam(con: duckdb.DuckDBPyConnection) -> None:
+    n = 1000
+    dinheiro: dict[str, Sequence[object]] = {
+        "valor": _valores(n),
+        "qtd": ["1" if i % 25 else "2.5" for i in range(n)],
+        "caixas": ["1" if i % 3 else str(i % 7) for i in range(n)],
+        "extra": ["0" if i % 25 else "1" for i in range(n)],
+        "raro": [None if i % 200 else "1" for i in range(n)],
+        "aliquota": ["12" if i % 5 else "18" for i in range(n)],
+        "icms": [f"{i % 40}.{i % 9}0" if i % 2 else "0" for i in range(n)],
+    }
+    a = _lado(con, "a", list(dinheiro), nota=_notas(n, 5000), serie=[f"{x}-1" for x in _notas(n)],
+              zero=[f"{x}-0" for x in _notas(n)],
+              data=[f"2025-12-{i % 28 + 1:02d}" for i in range(n)],
+              periodo=["2025-12" if i % 2 else "2025-11" for i in range(n)], **dinheiro)
+    assert descartadas(con, a) == Descartadas(frozenset(), frozenset())
 
 
 def test_copias_da_nota_nao_se_excluem(con: duckdb.DuckDBPyConnection) -> None:

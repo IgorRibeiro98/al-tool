@@ -17,18 +17,23 @@ from .sql_valores import valor_sql
 
 MIN_EM_COMUM = 100
 MIN_DO_MENOR = 0.5  # parte dos valores do lado menor que existe no outro
-AMOSTRA = 5_000  # linhas, no máximo
+AMOSTRA = 3_000  # linhas, no máximo
 MIN_DA_AMOSTRA = 0.95  # das linhas preenchidas, as que contêm o valor ou juntam outras colunas
-# Um valor que se repete mais que isso (quantidade 1, imposto 0) aparece numa nota por acaso.
-MAX_REPETIDO = 0.9
+MIN_DE_VALORES = 3  # diferentes, para um valor achado só em parte das linhas não ser acaso
 
 _SEPARADOR = r"[^\p{L}\p{N}]"
-_DUAS_CASAS = "printf('%.2f', round(numero, 2))"
-_CURTO = rf"regexp_replace({_DUAS_CASAS}, '\.?0+$', '')"  # 1234.50 → 1234.5
+_CURTO = r"regexp_replace(printf('%.2f', round(numero, 2)), '\.?0+$', '')"  # 1234.50 → 1234.5
+# Como a planilha escreveria um valor, sem o sinal: o texto dela; com duas casas; sem os zeros do
+# fim; com os 15 dígitos que o Excel mostra; e com milhar.
+_ESCRITAS = (
+    r"[regexp_replace(upper(trim(v)), '^[-(]|[-)]$', '', 'g'), printf('%.2f', round(numero, 2)), "
+    "valor, printf('%.15g', numero), format('{:,.2f}', round(numero, 2))]")
 
 
 @dataclass(frozen=True)
 class Lado:
+    """Uma base. `monetarias` é um subconjunto de `dinheiro`."""
+
     tabela: str
     colunas: tuple[str, ...]  # da planilha, na ordem dela; sem as do app
     dinheiro: frozenset[str]  # marcadas na base, ou que parecem dinheiro
@@ -111,32 +116,55 @@ def descartadas(con: duckdb.DuckDBPyConnection, lado: Lado) -> Descartadas:
 
     `período_nota_valor` contém o valor da linha. `período_nota` junta outras: contém, como partes,
     valores diferentes de duas ou mais colunas, e ao menos uma delas não é constante.
+
+    Um valor com centavos é achado mesmo colado no que vem antes ("100045,10"). Um inteiro colado,
+    não: "1000450" pode ser só um número.
     """
     if not lado.colunas:
         return Descartadas(frozenset(), frozenset())
-    with _temporarias(con, "_cz_cruas", "_cz_celulas", "_cz_textos", "_cz_partes", "_cz_colunas"):
+    with _temporarias(con, "_cz_cruas", "_cz_celulas", "_cz_colunas", "_cz_textos", "_cz_partes",
+                      "_cz_valores"):
         _amostrar(con, lado)
-        minimo = f">= {MIN_DA_AMOSTRA} * any_value(c.preenchidas)"
-        achadas = (
-            "SELECT x.rid, x.col, p.col AS parte, p.valor, x.texto = p.forma AS inteira "
-            "FROM temp._cz_textos x JOIN temp._cz_partes p "
-            "ON p.rid = x.rid AND p.col <> x.col AND contains(x.texto, p.forma)")
-        linhas = con.execute(
-            f"WITH achadas AS MATERIALIZED ({achadas}), "
-            "com_valor AS (SELECT x.col FROM achadas x "
-            "JOIN temp._cz_colunas p ON p.col = x.parte AND p.prova_valor "
-            "JOIN temp._cz_colunas c ON c.col = x.col "
-            f"GROUP BY x.col, x.parte HAVING count(DISTINCT x.rid) {minimo}), "
-            "juntas AS (SELECT x.col, x.rid FROM achadas x "
-            "JOIN temp._cz_colunas p ON p.col = x.parte WHERE NOT x.inteira "
-            "GROUP BY ALL HAVING min(x.valor) <> max(x.valor) AND bool_or(p.varia)), "
-            "juntam AS (SELECT x.col FROM juntas x JOIN temp._cz_colunas c ON c.col = x.col "
-            f"GROUP BY x.col HAVING count(*) {minimo}) "
-            "SELECT DISTINCT col, true FROM com_valor UNION ALL SELECT col, false FROM juntam"
-        ).fetchall()
-    return Descartadas(
-        com_valor=frozenset(lado.colunas[i] for i, valor in linhas if valor),
-        juntam=frozenset(lado.colunas[i] for i, valor in linhas if not valor))
+        com_valor, juntam = _com_valor(con), _que_juntam(con)
+    return Descartadas(com_valor=frozenset(lado.colunas[i] for i in com_valor),
+                       juntam=frozenset(lado.colunas[i] for i in juntam))
+
+
+def _com_valor(con: duckdb.DuckDBPyConnection) -> list[int]:
+    """As que contêm o valor de alguma coluna de dinheiro, nas linhas em que ela tem valor.
+
+    O valor mais comum e o zero estão numa nota por acaso ("123-1" e a quantidade 1): a coluna
+    precisa conter também os outros. E, se só contém os outros (débito e crédito em colunas
+    separadas, imposto quase sempre zero), eles precisam ser variados.
+    """
+    linhas = con.execute(
+        "WITH achados AS (SELECT DISTINCT x.col, x.rid, v.col AS parte, v.valor, v.comum, v.colado "
+        "FROM temp._cz_textos x JOIN temp._cz_valores v "
+        "ON v.rid = x.rid AND contains(x.texto, v.forma)), "
+        "achou AS (SELECT col, parte, colado, count(*) AS todas, "
+        "count(*) FILTER (NOT comum) AS raras, "
+        "count(DISTINCT valor) FILTER (NOT comum) AS variadas FROM achados GROUP BY ALL), "
+        "total AS (SELECT x.col, v.col AS parte, v.colado, count(*) AS todas, "
+        "count(*) FILTER (NOT v.comum) AS raras FROM temp._cz_textos x JOIN "
+        "(SELECT DISTINCT rid, col, comum, colado FROM temp._cz_valores) v ON v.rid = x.rid "
+        "GROUP BY ALL) "
+        "SELECT DISTINCT a.col FROM achou a JOIN total t USING (col, parte, colado) "
+        f"WHERE a.raras > 0 AND a.raras >= {MIN_DA_AMOSTRA} * t.raras "
+        f"AND (a.variadas >= {MIN_DE_VALORES} OR a.todas >= {MIN_DA_AMOSTRA} * t.todas)").fetchall()
+    return [int(i) for i, in linhas]
+
+
+def _que_juntam(con: duckdb.DuckDBPyConnection) -> list[int]:
+    linhas = con.execute(
+        "WITH juntas AS (SELECT x.col, x.rid FROM temp._cz_textos x "
+        "JOIN temp._cz_partes p ON p.rid = x.rid AND p.col <> x.col "
+        "AND contains(x.sem_zeros, p.forma) AND x.sem_zeros <> p.forma "
+        "JOIN temp._cz_colunas c ON c.col = p.col WHERE x.separada "
+        "GROUP BY ALL HAVING min(p.valor) <> max(p.valor) AND bool_or(c.varia)) "
+        "SELECT j.col FROM juntas j JOIN temp._cz_colunas c ON c.col = j.col "
+        f"GROUP BY j.col HAVING count(*) >= {MIN_DA_AMOSTRA} * any_value(c.preenchidas)"
+    ).fetchall()
+    return [int(i) for i, in linhas]
 
 
 def _amostrar(con: duckdb.DuckDBPyConnection, lado: Lado) -> None:
@@ -162,27 +190,35 @@ def _amostrar(con: duckdb.DuckDBPyConnection, lado: Lado) -> None:
     # Num WHERE acima, o DuckDB repetiria a normalização inteira em cada parte da condição.
     con.execute("DELETE FROM temp._cz_celulas WHERE texto IS NULL")
     con.execute(
-        "CREATE OR REPLACE TEMP TABLE _cz_colunas AS SELECT col, sum(n)::BIGINT AS preenchidas, "
-        "count(*) > 1 AS varia, "
-        f"bool_and(dinheiro) AND max(n) <= {MAX_REPETIDO} * sum(n) AS prova_valor "
-        "FROM (SELECT col, valor, any_value(dinheiro) AS dinheiro, count(*) AS n "
-        "FROM temp._cz_celulas GROUP BY col, valor) GROUP BY col")
-    # Sem separador não há parte: poupa quase todas as colunas.
+        "CREATE OR REPLACE TEMP TABLE _cz_colunas AS SELECT col, count(*) AS preenchidas, "
+        "min(valor) <> max(valor) AS varia, mode(valor) AS comum, "
+        f"count(*) FILTER (regexp_matches(texto, '{_SEPARADOR}')) >= {MIN_DA_AMOSTRA} * count(*) "
+        "AS separada FROM temp._cz_celulas GROUP BY col")
+    # Sem separador não há partes, mas o texto ainda pode ser o próprio valor.
     con.execute(
-        f"CREATE OR REPLACE TEMP TABLE _cz_textos AS SELECT rid, col, {_delimitado_sql('texto')} "
-        "AS texto FROM temp._cz_celulas WHERE col IN (SELECT col FROM temp._cz_celulas "
-        "WHERE NOT dinheiro GROUP BY col HAVING count(*) FILTER "
-        rf"(regexp_matches(texto, '{_SEPARADOR}')) >= {MIN_DA_AMOSTRA} * count(*))")
-    # Como a planilha escreveria: o texto dela e, em dinheiro, o número sem sinal, com ou sem os
-    # zeros do fim e com ponto ou vírgula. Só um traço, que é célula vazia, não é parte.
+        "CREATE OR REPLACE TEMP TABLE _cz_textos AS SELECT *, "
+        f"{_sem_zeros_sql('texto')} AS sem_zeros FROM (SELECT rid, col, c.separada, "
+        f"{_delimitado_sql('texto')} AS texto FROM temp._cz_celulas JOIN temp._cz_colunas c "
+        "USING (col) WHERE NOT dinheiro AND c.varia)")
+    # Só um traço, que é célula vazia, não é parte.
     con.execute(
-        "CREATE OR REPLACE TEMP TABLE _cz_partes AS "
-        f"SELECT rid, col, valor, {_delimitado_sql('forma')} AS forma FROM ("
+        "CREATE OR REPLACE TEMP TABLE _cz_partes AS SELECT rid, col, valor, "
+        f"{_sem_zeros_sql(_delimitado_sql('forma'))} AS forma FROM ("
         "SELECT rid, col, valor, unnest(list_distinct(CASE WHEN numero IS NULL "
-        "THEN [texto, upper(trim(v))] "
-        rf"ELSE [regexp_replace(upper(trim(v)), '^[-(]|[-)]$', '', 'g'), {_DUAS_CASAS}, "
-        f"replace({_DUAS_CASAS}, '.', ','), valor, replace(valor, '.', ',')] END)) AS forma "
-        rf"FROM temp._cz_celulas) WHERE regexp_matches(forma, '[\p{{L}}\p{{N}}]')")
+        f"THEN [texto, upper(trim(v))] ELSE {_ESCRITAS} END)) AS forma FROM temp._cz_celulas) "
+        rf"WHERE regexp_matches(forma, '[\p{{L}}\p{{N}}]')")
+    # Cada escrita, também com ponto e vírgula trocados. A com decimais entra de novo sem a marca
+    # do começo (`colado`): serve para achar o valor colado no que vem antes.
+    con.execute(
+        "CREATE OR REPLACE TEMP TABLE _cz_valores AS "
+        "SELECT rid, col, valor, comum, colado, CASE WHEN colado THEN forma[2:] ELSE forma END "
+        "AS forma FROM (SELECT rid, col, valor, comum, "
+        r"unnest(CASE WHEN centavos AND regexp_matches(forma, '^\d.*[.,]') "
+        f"THEN [false, true] ELSE [false] END) AS colado, {_delimitado_sql('forma')} AS forma "
+        "FROM (SELECT rid, col, valor, valor = '0' OR valor = comum AS comum, "
+        "round(numero, 2) <> trunc(numero) AS centavos, unnest(list_distinct(list_concat("
+        f"{_ESCRITAS}, [translate(e, '.,', ',.') FOR e IN {_ESCRITAS}]))) AS forma "
+        "FROM temp._cz_celulas JOIN temp._cz_colunas USING (col) WHERE numero IS NOT NULL))")
 
 
 def _delimitado_sql(texto: str) -> str:
@@ -193,6 +229,12 @@ def _delimitado_sql(texto: str) -> str:
     """
     marcado = rf"regexp_replace({texto}, '({_SEPARADOR})', chr(1) || '\1' || chr(1), 'g')"
     return f"(chr(1) || {marcado} || chr(1))"
+
+
+def _sem_zeros_sql(delimitado: str) -> str:
+    """Tira os zeros à esquerda dos pedaços só de dígitos, como a chave faz com a nota inteira."""
+    return (rf"regexp_replace({delimitado}, chr(1) || '0+(\d+)' || chr(1), "
+            r"chr(1) || '\1' || chr(1), 'g')")
 
 
 @contextmanager
