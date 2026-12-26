@@ -9,22 +9,10 @@ import pytest
 
 from altool.engine import cruzamento
 from altool.engine.conciliacao import KeyDef, conciliar_multichave
-from altool.engine.cruzamento import (
-    Contagem,
-    Descartadas,
-    Lado,
-    Ligacao,
-    OpcaoDeValor,
-    Valores,
-    contar,
-    descartadas,
-    ligacoes,
-    numeros,
-    perdidas,
-    protecoes,
-    valores,
-)
+from altool.engine.cruzamento import Descartadas, Ligacao, descartadas, ligacoes, protecoes
 from altool.engine.data_store import DuckDBStore
+from altool.engine.notas_da_chave import Contagem, Lado, contar, perdidas
+from altool.engine.valores_da_regra import OpcaoDeValor, Valores, numeros, valores
 
 N = 120
 
@@ -507,7 +495,8 @@ def _com_notas_divididas(
 ) -> tuple[Lado, Lado]:
     """1.000 notas que batem. As primeiras `deixam_de_bater` têm R$ 50 de B na divisão `resto`.
 
-    As últimas `divididas` estão nas mesmas duas divisões dos dois lados. `outra`: linha a mais de B.
+    As últimas `divididas` estão nas mesmas duas divisões dos dois lados. `outra`: mais uma linha
+    de B.
     """
     n = 1000
     nota, divisao = _notas(n), _divisoes(n)
