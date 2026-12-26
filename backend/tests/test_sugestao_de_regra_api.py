@@ -58,7 +58,8 @@ def test_pedir_e_acompanhar(api: TestClient, bases: tuple[int, int]) -> None:
     fim = _fim(api, r.json()["id"])
     assert (fim["estado"], fim["etapa"], fim["erro"]) == ("pronta", None, None)
     assert fim["proposta"]["bases"]["a"]["id"] == a
-    assert fim["proposta"]["valor"]["opcoes"][0]["batem"] == 120
+    valor = fim["proposta"]["valor"]
+    assert (valor["clara"], valor["naChave"], valor["opcoes"][0]["batem"]) == (True, False, 120)
 
 
 def test_com_a_chave_e_o_valor_escolhidos(api: TestClient, bases: tuple[int, int]) -> None:
@@ -66,6 +67,9 @@ def test_com_a_chave_e_o_valor_escolhidos(api: TestClient, bases: tuple[int, int
     pedido = {"a": [a], "b": [b], "chave": [["nota", "nota"]], "valor": ["montante", "icms_st"]}
     fim = _fim(api, api.post(ROTA, json=pedido).json()["id"])
     assert [x["principal"] for x in fim["proposta"]["chave"]] == [True]
+    com_valor = {**pedido, "chave": [["nota", "nota"], ["montante", "icms_st"]], "valor": None}
+    fim = _fim(api, api.post(ROTA, json=com_valor).json()["id"])
+    assert fim["proposta"]["valor"] == {"clara": False, "naChave": True, "opcoes": []}
     fim = _fim(api, api.post(ROTA, json={**pedido, "chave": [["x", "nota"]]}).json()["id"])
     assert (fim["estado"], fim["erro"]) == (
         "falhou", "Uma das colunas escolhidas não está mais na base. Procure de novo.")

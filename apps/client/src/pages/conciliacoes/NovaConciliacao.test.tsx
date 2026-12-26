@@ -2718,6 +2718,7 @@ describe("montar a regra pelos dados", () => {
         contagem: { notasA: 900, emComum: 890, linhasA: 1034, linhasB: 1024, perdidas: 0 },
         valor: {
             clara: true,
+            naChave: false,
             opcoes: [{ a: "valor", b: "vl_icms_st", tituloA: "Valor", tituloB: "VL_ICMS_ST", iguaisA: [], iguaisB: [], batem: 880, trocado: 0, inverter: false }],
         },
         cancelamento: { coluna: "cancelada", titulo: "Cancelada", valores: [{ valor: "N", linhas: 1000 }, { valor: "S", linhas: 24 }], cancelado: "S" },

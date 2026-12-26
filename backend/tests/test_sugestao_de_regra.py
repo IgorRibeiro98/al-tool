@@ -93,7 +93,7 @@ def test_proposta_inteira(c: Cenario) -> None:
             {"a": "divis_o", "b": "divis_o", "tituloA": "Divisão", "tituloB": "Divisão",
              "principal": False}],
         "contagem": {"notasA": 130, "emComum": 124, "linhasA": 124, "linhasB": 124, "perdidas": 1},
-        "valor": {"clara": True, "opcoes": [
+        "valor": {"clara": True, "naChave": False, "opcoes": [
             {"a": "montante", "b": "icms_st", "tituloA": "Montante", "tituloB": "ICMS ST",
              "iguaisA": [], "iguaisB": [], "batem": 122, "trocado": 0, "inverter": False}]},
         "cancelamento": {
@@ -394,7 +394,7 @@ def test_sem_coluna_de_dinheiro(c: Cenario) -> None:
     a, b = _simples(c, de_b={"ICMS ST": ["x"] * N})
     proposta = _montar(c, a, b)
     assert [x["a"] for x in proposta["chave"]] == ["nota_fiscal"]
-    assert proposta["valor"] == {"clara": False, "opcoes": []}
+    assert proposta["valor"] == {"clara": False, "naChave": False, "opcoes": []}
 
 
 def test_valor_pedido_vem_contado(c: Cenario) -> None:
@@ -421,6 +421,60 @@ def test_chave_trocada_refaz_a_conta(c: Cenario) -> None:
     com_divisao = _montar(c, a, b, chave=[("nota_fiscal", "n__da_nota"), ("divis_o", "divis_o")])
     assert com_divisao["contagem"]["perdidas"] == 1
     assert [x["principal"] for x in com_divisao["chave"]] == [True, False]
+
+
+def _com_a_nota_valor(c: Cenario) -> tuple[int, int]:
+    """Cada coluna da fiscal bate em metade das notas. "Nota valor" junta a nota ao valor."""
+    n = 1000
+    valores = _valores(n)
+
+    def ate(i: int, v: float) -> float:
+        return v if i < n // 2 else v + 50
+
+    a = _base(c, "CONTABIL", {
+        "Nota": _notas(n), "Montante": valores,
+        "Nota valor": [f"{x}_{v}" for x, v in zip(_notas(n), valores, strict=True)]})
+    b = _base(c, "FISCAL", {
+        "Nota": _notas(n), "ICMS": [ate(i, v) for i, v in enumerate(valores)],
+        "ICMS ST": [ate(n - 1 - i, v) for i, v in enumerate(valores)],
+        "Nota valor": [f"{x}_{ate(i, v)}" for i, (x, v) in enumerate(
+            zip(_notas(n), valores, strict=True))]})
+    return a, b
+
+
+def test_chave_com_o_valor_nao_prova_o_valor(c: Cenario) -> None:
+    a, b = _com_a_nota_valor(c)
+    proposta = _montar(c, a, b)
+    assert [x["a"] for x in proposta["chave"]] == ["nota"]
+    assert (proposta["valor"]["clara"], proposta["valor"]["naChave"]) == (False, False)
+    # Só as notas em que ela bate continuam em comum, e aí ela bate em todas.
+    valor = _montar(c, a, b, chave=[("nota_valor", "nota_valor")])["valor"]
+    assert (valor["clara"], valor["naChave"]) == (False, True)
+    assert valor["opcoes"][0]["batem"] == 500  # continua à escolha
+    escolhida = _montar(c, a, b, chave=[("nota_valor", "nota_valor")], valor=("montante", "icms"))
+    assert escolhida["valor"] == valor
+
+
+@pytest.mark.parametrize("chave,na_chave", [
+    ([("nota", "nota")], False),
+    ([("nota", "nota_valor")], True),  # basta um dos lados
+    ([("nota_valor", "nota")], True),
+    ([("nota", "nota"), ("nota_valor", "nota_valor")], True),  # e qualquer coluna dela
+    ([("nota", "nota"), ("montante", "icms")], True),  # a própria coluna de valor
+])
+def test_qualquer_coluna_da_chave_com_o_valor_avisa(
+    c: Cenario, chave: list[tuple[str, str]], na_chave: bool
+) -> None:
+    a, b = _com_a_nota_valor(c)
+    assert _montar(c, a, b, chave=chave)["valor"]["naChave"] is na_chave
+
+
+def test_chave_com_o_valor_pedido_que_nao_parece_dinheiro(c: Cenario) -> None:
+    inteiros = [str(10 * i + 10) for i in range(N)]
+    a, b = _simples(c, de_a={"Total": inteiros}, de_b={"Soma": inteiros})
+    chave = [("nota_fiscal", "n__da_nota"), ("total", "soma")]
+    assert not _montar(c, a, b, chave=chave)["valor"]["naChave"]
+    assert _montar(c, a, b, chave=chave, valor=("total", "soma"))["valor"]["naChave"]
 
 
 @pytest.mark.parametrize("pedido", [

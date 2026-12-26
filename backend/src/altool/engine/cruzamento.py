@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from math import log
 
@@ -207,6 +207,19 @@ def descartadas(con: duckdb.DuckDBPyConnection, lado: Lado) -> Descartadas:
             juntam |= fracas & _que_contem_outra(con)
     return Descartadas(com_valor=frozenset(lado.colunas[i] for i in com_valor),
                        juntam=frozenset(lado.colunas[i] for i in juntam))
+
+
+def tem_o_valor(
+    con: duckdb.DuckDBPyConnection, lado: Lado, colunas: Sequence[str], valor: str | None = None
+) -> bool:
+    """Se uma das `colunas` é de dinheiro ou contém o valor da linha: numa chave com ela, o valor
+    bate sempre. `valor` é a coluna que a pessoa escolheu, que pode não parecer dinheiro."""
+    dinheiro = lado.dinheiro | ({valor} if valor else set())
+    if dinheiro.intersection(colunas):
+        return True
+    # Só as que importam: a base pode ter mais de cem.
+    vistas = tuple(c for c in lado.colunas if c in colunas or c in dinheiro)
+    return bool(descartadas(con, replace(lado, colunas=vistas, dinheiro=dinheiro)).com_valor)
 
 
 def _com_valor(con: duckdb.DuckDBPyConnection) -> dict[int, bool]:

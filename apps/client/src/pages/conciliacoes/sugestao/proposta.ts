@@ -155,9 +155,10 @@ export function provaDoValor(opcao: OpcaoDeValor, inverter: boolean) {
 export const deMesmoConteudo = ({ iguaisA: a, iguaisB: b }: OpcaoDeValor) => (a.length + b.length > 0 ? `mesmo conteúdo em ${[...a, ...b].join(", ")}` : null);
 
 /** Por que nenhuma opção de valor vem marcada. As metades são as da busca: ver `engine/valores_da_regra.py`. */
-export function porQueEscolher({ valor: { clara, opcoes }, contagem }: Proposta): string | null {
+export function porQueEscolher({ valor: { clara, naChave, opcoes }, contagem }: Proposta): string | null {
     if (clara) return null;
     if (opcoes.length === 0) return "Nenhuma coluna de valor bate. Escolha as duas.";
+    if (naChave) return "A chave contém o valor: bater aqui não prova nada.";
     const primeira = Math.max(...opcoes.map(maisBate));
     if (primeira === 0) return null; // só há a que a pessoa escolheu, e ela já diz que não bate
     if (primeira * 2 < contagem.emComum) return "A que mais bate não chega à metade das notas em comum. Escolha a certa.";

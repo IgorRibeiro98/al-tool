@@ -70,7 +70,7 @@ const proposta = (campos: Partial<Proposta> = {}): Proposta => ({
     nome: "Razão × Livro",
     chave: [NOTA, PERIODO, DIVISAO],
     contagem: { notasA: 9_410, emComum: 9_350, linhasA: 9_700, linhasB: 9_800, perdidas: 18 },
-    valor: { clara: true, opcoes: [ST] },
+    valor: { clara: true, naChave: false, opcoes: [ST] },
     cancelamento: { coluna: "cancelada", titulo: "Cancelada", valores: [{ valor: "N", linhas: 9_000 }, { valor: "S", linhas: 1_548 }], cancelado: "S" },
     estorno: {
         estornoC: "estorno_c_",
@@ -83,7 +83,7 @@ const proposta = (campos: Partial<Proposta> = {}): Proposta => ({
     },
     ...campos,
 });
-const EM_DUVIDA = proposta({ valor: { clara: false, opcoes: [ST, AJUSTADO] } });
+const EM_DUVIDA = proposta({ valor: { clara: false, naChave: false, opcoes: [ST, AJUSTADO] } });
 
 const resposta = (data: unknown) => ({ data }) as never;
 const pronta = (p: Proposta): EstadoDaBusca => ({ estado: "pronta", etapa: null, proposta: p, erro: null });
@@ -326,7 +326,7 @@ describe("a proposta", () => {
     });
 
     it("o sinal vem como proposto, e trocá-lo troca a contagem", async () => {
-        respostas = [pronta(proposta({ valor: { clara: true, opcoes: [{ ...ST, batem: 1, trocado: 8_000, inverter: true }] } }))];
+        respostas = [pronta(proposta({ valor: { clara: true, naChave: false, opcoes: [{ ...ST, batem: 1, trocado: 8_000, inverter: true }] } }))];
         const { usuario } = await comProposta();
         expect(caixa("Inverter o sinal da fiscal")).toBeChecked();
         expect(radio("Montante = ICMS ST")).toHaveAccessibleDescription("bate em 8.000 notas, com o sinal trocado");
@@ -371,7 +371,7 @@ describe("outra coluna de valor", () => {
         expect(salvar()).toHaveAttribute("aria-disabled", "true");
         expect(screen.queryByText("Escolha a coluna de valor.")).toBeNull();
 
-        await act(async () => contando.responder(resposta(pronta(proposta({ valor: { clara: false, opcoes: [ST, AJUSTADO, FRETE] } })))));
+        await act(async () => contando.responder(resposta(pronta(proposta({ valor: { clara: false, naChave: false, opcoes: [ST, AJUSTADO, FRETE] } })))));
         expect(radio("Montante = Frete")).toBeChecked();
         expect(radio("Montante = Frete")).toHaveAccessibleDescription("não bate em nenhuma nota");
         expect(radio("Montante = Frete")).toHaveFocus();
@@ -381,7 +381,7 @@ describe("outra coluna de valor", () => {
     });
 
     it("sem opção nenhuma, a escolha já vem aberta", async () => {
-        respostas = [pronta(proposta({ valor: { clara: false, opcoes: [] } }))];
+        respostas = [pronta(proposta({ valor: { clara: false, naChave: false, opcoes: [] } }))];
         const { usuario } = await comProposta();
         expect(screen.getByText("Nenhuma coluna de valor bate. Escolha as duas.")).toBeInTheDocument();
         expect(screen.queryByRole("radio")).toBeNull();
@@ -413,8 +413,8 @@ describe("o valor durante e depois de uma contagem", () => {
         await escolher(usuario, "Valor na fiscal", "ICMS ST ajustado"); // está na lista da chave de antes
         expect(buscas()[2]).toEqual({ a: [1, 3], b: [2], chave: CHAVE.slice(0, 2), valor: ["montante", "icms_st_ajustado"] });
         const semDivisao = { chave: [NOTA, PERIODO] };
-        await act(async () => velha.responder(resposta(pronta(proposta({ ...semDivisao, valor: { clara: false, opcoes: [ST] } })))));
-        await act(async () => nova.responder(resposta(pronta(proposta({ ...semDivisao, valor: { clara: false, opcoes: [ST, { ...AJUSTADO, batem: 2 }] } })))));
+        await act(async () => velha.responder(resposta(pronta(proposta({ ...semDivisao, valor: { clara: false, naChave: false, opcoes: [ST] } })))));
+        await act(async () => nova.responder(resposta(pronta(proposta({ ...semDivisao, valor: { clara: false, naChave: false, opcoes: [ST, { ...AJUSTADO, batem: 2 }] } })))));
         expect(radio("Montante = ICMS ST ajustado")).toBeChecked();
         expect(radio("Montante = ICMS ST ajustado")).toHaveFocus();
         await usuario.click(salvar());
@@ -437,7 +437,7 @@ describe("o valor durante e depois de uma contagem", () => {
     const estorno = (soma: string, titulo: string) => ({ ...proposta().estorno!, soma, titulos: { ...proposta().estorno!.titulos, soma: titulo } });
 
     it("outra coluna da contábil conta o estorno de novo, com a soma dela", async () => {
-        const valor = { clara: false, opcoes: [ST, LIQUIDO] };
+        const valor = { clara: false, naChave: false, opcoes: [ST, LIQUIDO] };
         const contando = adiada();
         respostas = [pronta(proposta({ valor })), contando.promessa];
         const { usuario } = await comProposta();
@@ -454,10 +454,34 @@ describe("o valor durante e depois de uma contagem", () => {
     });
 
     it("sem estorno na proposta, trocar de opção não conta nada", async () => {
-        respostas = [pronta(proposta({ estorno: null, valor: { clara: false, opcoes: [ST, LIQUIDO] } }))];
+        respostas = [pronta(proposta({ estorno: null, valor: { clara: false, naChave: false, opcoes: [ST, LIQUIDO] } }))];
         const { usuario } = await comProposta();
         await usuario.click(radio("Líquido = ICMS ST"));
         expect(comecarBusca).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("a chave que contém o valor", () => {
+    const AVISO = "A chave contém o valor: bater aqui não prova nada.";
+    const comOValor = proposta({ valor: { clara: false, naChave: true, opcoes: [ST, AJUSTADO] } });
+
+    it("nada vem marcado, a tela diz por quê, e ainda dá para escolher e salvar", async () => {
+        respostas = [pronta(proposta()), pronta(comOValor)];
+        const { usuario } = await comProposta();
+        expect(radio("Montante = ICMS ST")).toBeChecked();
+        expect(screen.queryByText(AVISO)).toBeNull();
+        await escolher(usuario, "3ª coluna da chave, contábil", "Empresa");
+        expect(await screen.findByText(AVISO)).toBeInTheDocument();
+        expect(screen.getByRole("radiogroup", { name: "Coluna de valor" })).toHaveAccessibleDescription(AVISO);
+        for (const opcaoDeValor of screen.getAllByRole("radio")) expect(opcaoDeValor).not.toBeChecked();
+        await usuario.click(radio("Montante = ICMS ST"));
+        expect(screen.getByText(AVISO)).toBeInTheDocument();
+        await usuario.click(salvar());
+        expect(enviados()[0].valor.b).toBe("icms_st");
+    });
+
+    it("sem opção nenhuma, continua pedindo as duas colunas", () => {
+        expect(porQueEscolher(proposta({ valor: { clara: false, naChave: true, opcoes: [] } }))).toBe("Nenhuma coluna de valor bate. Escolha as duas.");
     });
 });
 
@@ -488,7 +512,7 @@ describe("mexer na chave", () => {
                         proposta({
                             chave: [NOTA, PERIODO, { ...DIVISAO, a: "empresa", tituloA: "Empresa" }],
                             contagem: { notasA: 10, emComum: 1, linhasA: 1, linhasB: 1, perdidas: 0 },
-                            valor: { clara: false, opcoes: [ST, { ...AJUSTADO, batem: 5, trocado: 1 }] },
+                            valor: { clara: false, naChave: false, opcoes: [ST, { ...AJUSTADO, batem: 5, trocado: 1 }] },
                         }),
                     ),
                 ),
@@ -808,7 +832,7 @@ describe("os textos", () => {
     });
 
     it("por que o valor não vem marcado", () => {
-        const com = (clara: boolean, ...opcoes: OpcaoDeValor[]) => porQueEscolher(proposta({ valor: { clara, opcoes } }));
+        const com = (clara: boolean, ...opcoes: OpcaoDeValor[]) => porQueEscolher(proposta({ valor: { clara, naChave: false, opcoes } }));
         expect(com(true, ST, AJUSTADO)).toBeNull();
         expect(com(false, opcao("frete", "Frete", 10))).toBe("A que mais bate não chega à metade das notas em comum. Escolha a certa.");
         expect(com(false, ST, AJUSTADO, { ...FRETE, batem: 3 })).toBe("Mais de uma opção bate em muitas notas. Escolha a certa.");

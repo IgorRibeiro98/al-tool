@@ -1029,6 +1029,9 @@ A proposta diz quantas notas em comum pela principal ficam sem par com a chave i
 - **Em dúvida** (todos os outros casos): nada vem marcado, e é preciso escolher para salvar. Aparecem
   até 5 opções, com a contagem de cada uma; colunas de conteúdo idêntico viram uma só. Se nenhuma bate,
   escolhem-se as duas colunas.
+- Se a pessoa põe na chave uma coluna de dinheiro ou que contém o valor da linha, mesmo que só de um dos
+  lados, o valor nunca é claro: as opções continuam à escolha, e o painel diz "A chave contém o valor:
+  bater aqui não prova nada."
 - "Inverter o sinal da fiscal" vem ligado quando mais notas batem com o sinal trocado.
 - A regra salva aceita diferença de R$ 1,00.
 

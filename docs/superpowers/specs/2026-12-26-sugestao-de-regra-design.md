@@ -75,7 +75,7 @@ As comparações usam a mesma normalização e a mesma leitura de valor da conci
 1. Para cada coluna que não é dinheiro, os valores distintos de cada lado.
 2. Os pares são ordenados pela parte do lado menor que existe no outro, com peso para quem tem mais valores em comum: uma coluna com 5 códigos coincide por acaso.
 3. É candidato o par com ao menos 100 valores em comum e 50% do lado menor. Sem nenhum, o app diz que não achou uma ligação e oferece criar a regra à mão.
-4. **Fica de fora a coluna que contém o valor da linha**, como uma chave pronta `período_divisão_nota_valor`.
+4. **Fica de fora a coluna que contém o valor da linha**, como uma chave pronta `período_divisão_nota_valor`. A pessoa ainda pode escolhê-la: o app aceita, e avisa (5.3).
 5. **Fica de fora também a coluna que junta outras**, como `período_divisão_nota`: numa amostra, o texto dela contém os valores de duas ou mais colunas da mesma linha. As partes entram separadas. Ela só é usada se não sobrar nenhum outro candidato.
 6. Em empate, vem a primeira na planilha.
 7. **O número da linha liga por acaso**, porque vai de 1 em diante nos dois lados. Por isso, se os valores da primeira ligação não a provam, entre as 5 primeiras ganha a que se prova: batem ao menos 10 notas e metade das que têm valor nos dois lados, e mais que o dobro da primeira, em notas e em parte.
@@ -102,7 +102,8 @@ A prova diz quantas notas deixam de ter par. No mês 1, período e divisão tira
 3. **Clara:** bate em ao menos metade das notas em comum, e a segunda bate em menos da metade do que a primeira. Vem preenchida.
 4. **Em dúvida:** qualquer outro caso. O campo vem vazio, com até 5 opções e a contagem de cada uma, e é preciso escolher para salvar. Colunas de conteúdo idêntico viram uma opção só, com os outros títulos ao lado.
 5. **Sinal:** "Inverter sinal" vem ligado se mais notas batem com o sinal trocado.
-6. A diferença aceita começa em R$ 1,00, como numa regra nova.
+6. **A chave que a pessoa montou contém o valor**, mesmo que só de um dos lados: nunca é clara. Todas as opções continuam à escolha, com a frase "A chave contém o valor: bater aqui não prova nada."
+7. A diferença aceita começa em R$ 1,00, como numa regra nova.
 
 ### 5.4 Cancelamento e estorno
 

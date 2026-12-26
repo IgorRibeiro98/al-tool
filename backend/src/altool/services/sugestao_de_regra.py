@@ -21,7 +21,7 @@ import duckdb
 from ..domain.estorno import ESTORNADO, marcar_estornos
 from ..domain.nomes_de_coluna import Coluna, dobrar
 from ..domain.periodo import normalizar_periodo, sem_o_periodo
-from ..engine.cruzamento import descartadas, escolher_principal, ligacoes, protecoes
+from ..engine.cruzamento import descartadas, escolher_principal, ligacoes, protecoes, tem_o_valor
 from ..engine.data_store import DuckDBStore
 from ..engine.notas_da_chave import Lado, Par, contar, perdidas
 from ..engine.pipeline import EstornoConfig, indicador_sql, linhas_de_estorno
@@ -150,6 +150,7 @@ class SugestaoDeRegra:
         base_a, base_b = (_ler_base(con, x) for x in cadastros)
         la, lb = base_a.lado, base_b.lado
         _exigir_colunas(la, lb, chave, valor)
+        na_chave = False  # a que o app propõe nunca contém o valor
         if chave is None:
             fora_a, fora_b = descartadas(con, la), descartadas(con, lb)
             achadas = ligacoes(con, la, lb, fora_a=fora_a, fora_b=fora_b)
@@ -166,6 +167,8 @@ class SugestaoDeRegra:
         else:
             andamento("Comparando os valores")
             achados = valores(con, la, lb, chave, valor)
+            na_chave = any(tem_o_valor(con, lado, [par[i] for par in chave], valor and valor[i])
+                           for i, lado in enumerate((la, lb)))
         contagem = contar(con, la, lb, chave)
         return {
             "bases": {"a": base_a.resumo, "b": base_b.resumo},
@@ -177,7 +180,8 @@ class SugestaoDeRegra:
                 "notasA": contagem.notas_a, "emComum": contagem.em_comum,
                 "linhasA": contagem.linhas_a, "linhasB": contagem.linhas_b,
                 "perdidas": perdidas(con, la, lb, chave) if len(chave) > 1 else 0},
-            "valor": {"clara": achados.clara,
+            # Com o valor na chave, só se comparam as notas em que ele já é o mesmo.
+            "valor": {"clara": achados.clara and not na_chave, "naChave": na_chave,
                       "opcoes": [_opcao(base_a, base_b, x) for x in achados.opcoes]},
             "cancelamento": _cancelamento(con, base_b),
             "estorno": _estorno(con, base_a, achados, valor),

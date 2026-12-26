@@ -23,8 +23,8 @@ export type Proposta = {
     /** A principal é a primeira. */
     chave: PartePropostaDaChave[];
     contagem: { notasA: number; emComum: number; linhasA: number; linhasB: number; perdidas: number };
-    /** `clara`: a primeira opção pode vir preenchida. */
-    valor: { clara: boolean; opcoes: OpcaoDeValor[] };
+    /** `clara`: a primeira opção pode vir preenchida. `naChave`: a chave da pessoa contém o valor, e bater com ela não prova nada. */
+    valor: { clara: boolean; naChave: boolean; opcoes: OpcaoDeValor[] };
     /** `cancelado`: nulo se não dá para saber qual dos valores é o de cancelada. */
     cancelamento: { coluna: string; titulo: string; valores: Array<{ valor: string; linhas: number }>; cancelado: string | null } | null;
     /** `comPar`: quantos documentos a etapa anularia com o estorno deles. */
