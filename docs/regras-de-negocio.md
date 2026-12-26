@@ -957,6 +957,142 @@ Só as regras de estorno e de cancelamento têm `ativa`. Com `ativa = false`:
 Quem aplica isso é a tela. A API só confere o pedido que diz o que a tela mostrou (ver 2.8.1): sem isso, um que cita
 uma regra inativa roda com ela.
 
+### 8.8 Sugestão de regra
+
+Em Nova conciliação, o app pode propor, a partir de duas bases, as chaves, a regra de conciliação e as
+etapas de cancelamento e estorno, com a prova de cada parte (`services/sugestao_de_regra.py`,
+`engine/cruzamento.py`, `engine/valores_da_regra.py`). Usa a mesma normalização e a mesma leitura de
+valor da conciliação. Procurar não grava nada, e as colunas criadas pelo app (`ABS`, `Inverter` e as
+cópias) ficam de fora.
+
+#### Quando o convite aparece
+
+Precisa de ao menos uma base lida marcada em cada lado. A busca só começa com o clique.
+
+| Situação | O que aparece |
+|----------|---------------|
+| Não há regra de conciliação ativa | botão **Montar regra pelos dados** e, ao lado, "Criar regra de conciliação" |
+| A escolhida não acha mais da metade das colunas dela nas bases | botão **Montar regra pelos dados** |
+| Nos outros casos | link "Montar outra pelos dados" |
+
+Havendo regra ativa, o convite só aparece com a etapa de conciliação marcada. Na conta da metade entram
+só as colunas sem nome igual, lembrado ou reconhecido (2.8.1).
+
+#### Qual base é usada
+
+Com várias marcadas, a do período mais novo que existe nos dois lados (havendo duas dele, a importada
+por último). Sem período em comum, a importada por último de cada lado, com o aviso de que podem ser de
+meses diferentes. Base ainda não lida fica de fora, e o painel diz.
+
+#### Coluna principal da chave
+
+1. Comparam-se os valores distintos de cada par de colunas. Ficam de fora as de dinheiro (as marcadas e
+   as que parecem) e as que, numa amostra das linhas, contêm o valor da linha, como
+   `período_divisão_nota_valor`.
+2. É candidato o par com ao menos 100 valores em comum e 50% do lado com menos valores. A ordem pesa a
+   parte coberta e a quantidade em comum; no empate, a ordem da planilha. Sem candidato, não há
+   proposta ("Nenhuma coluna liga estas duas bases. Crie a regra à mão.").
+3. Coluna que junta outras, como `período_divisão_nota`, só é usada se não houver outro candidato. O
+   mesmo vale para a que tem um valor em poucas linhas da amostra (prova fraca) e contém outra coluna
+   que varia.
+4. Fica a primeira ligação se ela se prova pelo valor: ao menos 10 notas batem, e são ao menos metade
+   das que têm valor nos dois lados. Se não, entre as 5 primeiras, outra que se prove toma o lugar
+   quando bate mais que o dobro, em notas e em parte. É o que afasta o número da linha.
+
+#### Colunas que protegem a chave
+
+São pares de colunas de poucos valores (até 200), como período e divisão, em que as duas bases
+concordam numa amostra das notas em comum. Com todas as escolhidas juntas, em relação à principal
+sozinha:
+
+- ao menos 99% das notas em comum e 99% das linhas com par, de cada lado, continuam;
+- quando o valor é claro, as notas em que ele bate não caem mais de 0,1%.
+
+Entram no máximo três. A de período é testada antes; depois vêm as de mesmo título nas duas bases e as
+de mais valores. Se os títulos são diferentes e a coluna não é de período, o par precisa concordar
+também nas linhas e nas notas em que o valor não é o mais comum.
+
+Coluna de data com dia nunca protege a chave, porque cada base pode lançar o mesmo documento em outro
+dia. O período continua valendo: mês e ano, o primeiro dia de cada mês ou, com "período" no título, o
+último dia de cada mês ou uma data só.
+
+A proposta diz quantas notas em comum pela principal ficam sem par com a chave inteira.
+
+#### Coluna de valor e sinal
+
+- Candidatas: as de dinheiro que não estão na chave, menos as que parecem alíquota (nada passa de
+  R$ 1,00, ou até 20 valores diferentes, nenhum acima de 100, com 10 linhas ou mais para cada um).
+- Para cada par, contam-se as notas em que a soma dos dois lados bate até R$ 1,00. Nota que soma zero
+  num dos lados não conta.
+- **Clara** (vem preenchida): a primeira bate em ao menos metade das notas em comum, e a segunda em
+  menos da metade do que a primeira.
+- **Em dúvida** (todos os outros casos): nada vem marcado, e é preciso escolher para salvar. Aparecem
+  até 5 opções, com a contagem de cada uma; colunas de conteúdo idêntico viram uma só. Se nenhuma bate,
+  escolhem-se as duas colunas.
+- "Inverter o sinal da fiscal" vem ligado quando mais notas batem com o sinal trocado.
+- A regra salva aceita diferença de R$ 1,00.
+
+#### Cancelamento e estorno
+
+- **Cancelamento:** a primeira coluna da fiscal, que não seja de dinheiro, com "canc" no título e 2 ou
+  3 valores (sem vírgula). Se um deles, e só um, é `S` ou `Sim`, vem marcado; senão, vem desmarcado, e
+  quem marca escolhe o valor. A prova diz quantas linhas saem da conta. Ao salvar, o "valor não
+  cancelado" é o mais comum entre os outros.
+- **Estorno:** colunas da contábil com "estorno" e com "doc" no título; havendo várias, o par com mais
+  documentos provados. A prova exige que o documento citado exista na base e que a etapa anule as duas
+  linhas (linha de valor zero não prova). Sem prova, vem desmarcado, com "Não há estornos nestas bases
+  para confirmar".
+
+#### O que a pessoa pode mudar
+
+- As colunas da chave podem ser trocadas; as de proteção, também tiradas ou acrescentadas.
+- A coluna de valor pode ser qualquer uma das duas bases, e o sinal pode ser ligado ou desligado.
+- Cancelamento e estorno só se marcam ou desmarcam: as colunas deles se trocam depois, em Regras.
+- Mudar a chave ou o valor refaz as contagens, e até elas chegarem não dá para salvar.
+
+#### Espera, cancelamento e mensagens
+
+- Uma busca por vez: uma nova cancela a anterior. Fechar o painel ou sair da tela cancela.
+- Com trabalho nas filas (leitura, conciliação, exportação, atribuição ou cópia de coluna), a busca
+  espera e diz "Esperando a conciliação em andamento terminar" ou "Esperando o trabalho em andamento
+  terminar". Se um começa no meio, ela termina com "Uma conciliação começou..." ou "Outro trabalho
+  começou..." (`services/buscas.py`).
+- Em andamento, o painel diz a etapa: procurando a ligação, conferindo período e divisão, comparando os
+  valores.
+- Na falha, oferece "Procurar de novo". Se o mesmo pedido falha duas vezes seguidas, a busca seguinte
+  recomeça sem a chave e o valor escolhidos.
+
+#### Salvar e usar
+
+- Cria as chaves, o par, a regra de conciliação e as etapas marcadas numa transação: tudo ou nada.
+  Conciliar continua sendo outro clique.
+- Chave com as mesmas colunas, na mesma ordem, e o mesmo tipo e subtipo é reaproveitada, assim como o
+  par dessas chaves. As regras são sempre novas, comuns, editáveis em Regras.
+- Se uma base foi excluída ou lida de novo depois da busca, ou está sendo lida, nada é criado (409,
+  `BASE_MUDOU`), e a tela pede para procurar de novo.
+- Em Nova conciliação, a etapa marcada no painel fica marcada com a regra nova; a desmarcada fica
+  desmarcada; a que a proposta não traz fica como estava.
+
+#### O que não é proposto
+
+Mapeamento do Comparativo, regra com mais de uma chave, linha do cabeçalho, correção de uma regra que
+já existe e marcação das colunas de dinheiro na base.
+
+#### Constantes
+
+| Constante | Valor | Onde |
+|-----------|-------|------|
+| `MIN_EM_COMUM` / `MIN_DO_MENOR` | 100 valores / 50% | `engine/cruzamento.py` |
+| `MAX_PRINCIPAIS` | 5 ligações | `engine/cruzamento.py` |
+| `MIN_BATIDAS` / `MIN_DA_PROVA` / `VEZES_A_PRIMEIRA` | 10 notas / 50% / 2 | `engine/cruzamento.py` |
+| `AMOSTRA` | até 3.000 linhas | `engine/cruzamento.py` |
+| `MAX_PROTECOES` / `MAX_VALORES` | 3 colunas / 200 valores | `engine/cruzamento.py` |
+| `MIN_MANTIDO` / `MAX_PERDA` | 99% / 0,1% | `engine/cruzamento.py` |
+| `MIN_CLARO` / `MAX_DA_SEGUNDA` | 50% / 50% | `engine/valores_da_regra.py` |
+| `MAX_OPCOES` / `DIFERENCA` | 5 opções / R$ 1,00 | `engine/valores_da_regra.py` |
+| `MAX_ALIQUOTAS` / `MIN_LINHAS_POR_ALIQUOTA` / `MAIOR_ALIQUOTA` | 20 / 10 / 100 | `engine/valores_da_regra.py` |
+| `_DIFERENCA_ACEITA` | R$ 1,00 | `services/sugestao_de_regra.py` |
+
 ---
 
 ## 9. Performance e Limites
@@ -1212,6 +1348,7 @@ Ver a seção 1.1.
 | 25/12/2026 | 1.7 | Quais regras servem para as bases marcadas (2.8.1) |
 | 25/12/2026 | 1.8 | A base de que sugerir copiar o formato, a de mesmo nome, fora o mês, primeiro; a coluna sem título só recebe a marca entre planilhas de mesmos títulos (1.6.1 e 1.7) |
 | 25/12/2026 | 1.9 | Atribuição: a coluna sem título só é usada quando é certo que é a escolhida (3.6) |
+| 26/12/2026 | 2.0 | Sugestão de regra: o app propõe chave, valor, cancelamento e estorno a partir das duas bases (8.8) |
 
 ---
 

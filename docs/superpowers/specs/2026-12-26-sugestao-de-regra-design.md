@@ -76,10 +76,10 @@ As comparações usam a mesma normalização e a mesma leitura de valor da conci
 2. Os pares são ordenados pela parte do lado menor que existe no outro, com peso para quem tem mais valores em comum: uma coluna com 5 códigos coincide por acaso.
 3. É candidato o par com ao menos 100 valores em comum e 50% do lado menor. Sem nenhum, o app diz que não achou uma ligação e oferece criar a regra à mão.
 4. **Fica de fora a coluna que contém o valor da linha**, como uma chave pronta `período_divisão_nota_valor`.
-5. **Fica de fora também a coluna que junta outras**, como `período_divisão_nota`: numa amostra, o texto dela contém os valores de duas ou mais colunas da mesma linha. As partes entram separadas. Só vale se não sobrar nenhum outro candidato.
+5. **Fica de fora também a coluna que junta outras**, como `período_divisão_nota`: numa amostra, o texto dela contém os valores de duas ou mais colunas da mesma linha. As partes entram separadas. Ela só é usada se não sobrar nenhum outro candidato.
 6. Em empate, vem a primeira na planilha.
 7. **O número da linha liga por acaso**, porque vai de 1 em diante nos dois lados. Por isso, se os valores da primeira ligação não a provam, entre as 5 primeiras ganha a que se prova: batem ao menos 10 notas e metade das que têm valor nos dois lados, e mais que o dobro da primeira, em notas e em parte.
-8. **Prova fraca não descarta:** um valor incomum achado em menos de 10 linhas da amostra não tira a coluna, a não ser que ela contenha também outra coluna que varia.
+8. **Prova fraca não descarta:** um valor incomum achado em menos de 10 linhas da amostra não tira a coluna, a não ser que ela contenha também outra coluna que varia: aí vale como a que junta outras.
 
 ### 5.2 Colunas que protegem a chave
 
@@ -93,7 +93,7 @@ Entra também o par de colunas com poucos valores, como período, empresa e divi
 
 Colunas de títulos diferentes precisam concordar também nas notas em que o valor não é o mais comum: duas quase sempre "0" concordam sem ter relação. O período não precisa.
 
-A prova diz quantas notas deixam de ter par. No mês 1, período e divisão tiram 26 de 22.811, e as que batem aumentam. Isso evita casar a mesma nota de outra divisão ou de outro mês. No máximo três, das de mais valores para as de menos; a de período entra sempre que concorda, mesmo com um valor só.
+A prova diz quantas notas deixam de ter par. No mês 1, período e divisão tiram 26 de 22.811, e as que batem aumentam. Isso evita casar a mesma nota de outra divisão ou de outro mês. No máximo três. A de período é testada antes, mesmo com um valor só; depois vêm as de mesmo título nas duas bases e as de mais valores.
 
 ### 5.3 Colunas de valor e sinal
 
@@ -106,15 +106,15 @@ A prova diz quantas notas deixam de ter par. No mês 1, período e divisão tira
 
 ### 5.4 Cancelamento e estorno
 
-- **Cancelamento:** coluna da fiscal com "canc" no título e 2 ou 3 valores. O valor de cancelada é `S` ou `Sim`, se houver; senão, a pessoa escolhe. A prova diz quantas linhas ficariam de fora.
-- **Estorno:** pelo título ("estorno" e "doc"), e com prova só se algum documento citado existe na base e a etapa de estorno anularia mesmo as duas linhas. Sem prova, vem **desmarcado**, com a frase "Não há estornos nestas bases para confirmar".
+- **Cancelamento:** coluna da fiscal com "canc" no título e 2 ou 3 valores. O valor de cancelada é `S` ou `Sim`, se houver; senão, a etapa vem desmarcada, e quem a marca escolhe o valor. A prova diz quantas linhas ficariam de fora.
+- **Estorno:** colunas da contábil, pelo título ("estorno" e "doc"), e com prova só se algum documento citado existe na base e a etapa de estorno anularia mesmo as duas linhas. Sem prova, vem **desmarcado**, com a frase "Não há estornos nestas bases para confirmar".
 
 ## 6. O que a pessoa vê
 
 Em Nova conciliação, com uma base lida de cada lado:
 
-- **Não há regra de conciliação ativa, ou a escolhida não acha mais da metade das colunas dela:** o botão **Montar regra pelos dados**, com destaque. "Criar regra" continua ao lado.
-- **Nos outros casos:** só um link discreto, "Montar outra pelos dados". Se a regra só tem nomes a confirmar, quem resolve é a memória da 1.1.0, e o app não empurra uma regra nova.
+- **Não há regra de conciliação ativa, ou a escolhida não acha mais da metade das colunas dela:** o botão **Montar regra pelos dados**, com destaque. Sem regra ativa, "Criar regra" continua ao lado.
+- **Nos outros casos:** só um link discreto, "Montar outra pelos dados", com a etapa de conciliação marcada. Se a regra só tem nomes a confirmar, quem resolve é a memória da 1.1.0, e o app não empurra uma regra nova.
 
 Qual regra vem escolhida continua como hoje, também quando só há uma.
 
@@ -125,9 +125,10 @@ Regra proposta para Razão 01/2030 × Livro 01/2030
 
 Chave       Nota Fiscal = Nº da nota          9.633 de 9.655 notas existem nas duas bases
             + Período = Período               separa meses
-            + Divisão = Divisão               separa a mesma nota em divisões diferentes
+            + Divisão = Divisão
+            As outras colunas evitam juntar notas diferentes de mesmo número.
 
-Valor       Montante =  ( escolha )           Duas colunas quase empatam:
+Valor       Montante =  ( escolha )           Mais de uma opção bate em muitas notas:
                         ( ) ICMS ST           bate em 6.924 notas
                         ( ) ICMS ST ajustado  bate em 7.010 notas
 
@@ -137,11 +138,11 @@ Valor       Montante =  ( escolha )           Duas colunas quase empatam:
 Nome da regra  [ Razão × Livro ]              [ Salvar e usar ]  [ Cancelar ]
 ```
 
-- Toda coluna pode ser trocada por outra da base, e as que protegem a chave podem ser tiradas ou acrescentadas.
+- As colunas da chave e do valor podem ser trocadas por outras da base, e as que protegem a chave podem ser tiradas ou acrescentadas. Cancelamento e estorno só se marcam ou desmarcam; as colunas deles se trocam depois, em Regras.
 - Trocar algo da chave refaz também o valor e o sinal, que dependem dela. O valor que a pessoa já escolheu continua escolhido, com a contagem nova. Enquanto refaz, não dá para salvar.
 - **Salvar e usar** cria as chaves, a ligação entre elas, a regra e as de cancelamento e estorno marcadas, **tudo ou nada**, e as deixa escolhidas em Nova conciliação. Conciliar continua sendo outro clique.
 - Chave ou par com as mesmas colunas e o mesmo subtipo é reaproveitado, e não duplicado.
-- As etapas de cancelamento e estorno em Nova conciliação ficam como na proposta: a desmarcada aqui fica desmarcada lá, mesmo que exista uma regra antiga. O resto (bases, nome, mapeamento) não se perde.
+- As etapas de cancelamento e estorno em Nova conciliação ficam como na proposta: a desmarcada aqui fica desmarcada lá, mesmo que exista uma regra antiga; a etapa que a proposta não traz fica como estava. O resto (bases, nome, mapeamento) não se perde.
 - Coluna sem título é dita pela letra, como no resto do app.
 
 ## 7. Erros e bordas
@@ -150,7 +151,7 @@ Nome da regra  [ Razão × Livro ]              [ Salvar e usar ]  [ Cancelar ]
 - **Base sendo lida de novo, excluída ou mudada** entre procurar e salvar: nada é criado, e a tela pede para procurar de novo.
 - **Nenhuma coluna de dinheiro num lado, ou nenhuma nota bate:** a chave é proposta, e o valor fica para escolher, sem opção recomendada.
 - **Contábil em que as linhas de uma nota se anulam:** notas de soma zero não contam como prova.
-- **Falha no meio:** a tela diz o que houve e oferece tentar de novo; "Criar regra" continua funcionando.
+- **Falha no meio:** a tela diz o que houve e oferece procurar de novo (na busca) ou tentar de novo (ao salvar); "Criar regra" continua funcionando.
 
 ## 8. Restrições
 
@@ -159,8 +160,8 @@ Nome da regra  [ Razão × Livro ]              [ Salvar e usar ]  [ Cancelar ]
 - O app roda sem internet, e nada sai do computador.
 - **Tempo:** a meta é 30 s para 39 mil × 429 mil linhas, na máquina de desenvolvimento e com 4 núcleos. Uma amostra pode servir para descartar candidatos, mas toda contagem mostrada é exata. Medido: 5,4 s nesse tamanho, e 10,3 s no mês 2, que tem menos linhas e mais colunas. Refazer as contas leva 2,7 s e 6,0 s.
 - **Memória:** cabe no limite de 1 GB que o app já usa. Medido: pico de 0,9 GB no processo inteiro.
-- **Um trabalho pesado por vez:** com uma leitura ou conciliação em andamento, a busca espera e diz isso. Uma conciliação criada durante a busca a cancela.
-- A CI roda `ruff`, `pytest`, `eslint` e o build, no Linux e no Windows.
+- **Um trabalho pesado por vez:** com um trabalho nas filas (leitura, conciliação, exportação, atribuição ou cópia de coluna), a busca espera e diz isso. Um que comece durante a busca a cancela.
+- A CI roda `ruff`, `pytest` e `mypy` no Linux e no Windows, e `eslint`, os testes das telas e o build no Linux.
 
 ## 9. Depois: o teste do Qwen
 
