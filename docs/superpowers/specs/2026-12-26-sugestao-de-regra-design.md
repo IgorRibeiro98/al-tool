@@ -89,7 +89,7 @@ Entra também o par de colunas com poucos valores, como período, empresa e divi
 - ao menos 99% das linhas com par, de cada lado, continuam com par (uma parte vazia tira a linha da chave);
 - as notas em que o valor bate não diminuem mais de 0,1%, quando a coluna de valor é clara.
 
-**Data com dia não protege a chave**, em nenhum dos lados e com qualquer título: cada base pode lançar o mesmo documento em outro dia, e as duas só parecem concordar. No mês 2, uma data assim criava 22 divergências. O período fica quando é mês e ano, ou uma data só em todas as linhas.
+**Data com dia não protege a chave**, em nenhum dos lados e com qualquer título: cada base pode lançar o mesmo documento em outro dia, e as duas só parecem concordar. No mês 2, uma data assim criava 22 divergências. É coluna de datas a que tem ao menos 95% dos valores diferentes assim, em qualquer escrita comum; um número de 8 dígitos, como 20300105, só se todos têm um ano entre 1990 e 2100. O período fica: mês e ano, o primeiro dia de cada mês, ou, com "período" no título, uma data só em todas as linhas.
 
 Colunas de títulos diferentes precisam concordar também nas notas em que o valor não é o mais comum: duas quase sempre "0" concordam sem ter relação. O período não precisa.
 

@@ -738,14 +738,18 @@ def test_periodo_constante_entra(con: duckdb.DuckDBPyConnection) -> None:
     assert protecoes(con, a, b, NOTA) == [("periodo", "competencia")]
 
 
-def _por_dia(escrita: str) -> list[str]:
-    return [escrita.format(d=i % 28 + 1) for i in range(N)]
+def _por_dia(escrita: str, dias: int = 28) -> list[str]:
+    return [escrita.format(d=i % dias + 1) for i in range(N)]
 
 
 @pytest.mark.parametrize("de_a,de_b", [
     ("2030-01-{d:02d}", "2030-01-{d:02d}"),
     ("{d:02d}/01/2030", "{d}.1.2030"),
     ("2030-01-{d:02d} 08:30:00", "{d:02d}/01/2030 00:00"),
+    ("203001{d:02d}", "203001{d:02d}"),
+    ("{d:02d}/01/30", "{d:02d}/01/30"),
+    ("2030/01/{d:02d}", "2030/01/{d:02d}"),
+    ("{d:02d}-01-2030", "{d:02d}-01-2030"),
 ])
 @pytest.mark.parametrize("titulo", ["data", "periodo"])
 def test_data_nao_protege_a_chave(
@@ -758,11 +762,49 @@ def test_data_nao_protege_a_chave(
 
 @pytest.mark.parametrize("com_data", ["a", "b"])
 def test_basta_um_lado_ser_data(con: duckdb.DuckDBPyConnection, com_data: str) -> None:
-    datas = _por_dia("2030-01-{d:02d}")
-    com_texto = [*datas[:-1], "A CONFIRMAR"]  # as outras 119 linhas concordam
+    datas = _por_dia("2030-01-{d:02d}", 5)
+    com_texto = [*datas[:-1], "A CONFIRMAR"]  # um de 6 valores; as outras 119 linhas concordam
     a = _lado(con, "a", nota=_notas(), data=datas if com_data == "a" else com_texto)
     b = _lado(con, "b", nf=_notas(), data=datas if com_data == "b" else com_texto)
     assert protecoes(con, a, b, NOTA) == []
+
+
+@pytest.mark.parametrize("dias,entra", [(19, False), (18, True)])
+def test_um_texto_solto_nao_esconde_a_data(
+    con: duckdb.DuckDBPyConnection, dias: int, entra: bool
+) -> None:
+    data = [*_por_dia("2030-01-{d:02d}", dias)[:-1], "A CONFIRMAR"]
+    a, b = _lado(con, "a", nota=_notas(), data=data), _lado(con, "b", nf=_notas(), data=data)
+    assert protecoes(con, a, b, NOTA) == ([("data", "data")] if entra else [])
+
+
+@pytest.mark.parametrize("numeros,entra", [
+    ([f"203001{d:02d}" for d in range(1, 29)], False),
+    ([*(f"203001{d:02d}" for d in range(1, 29)), "45120107"], True),  # o ano 4512 não existe ainda
+    ([f"203013{d:02d}" for d in range(1, 29)], True),  # nem o mês 13
+])
+def test_numero_de_8_digitos_so_e_data_se_todos_podem_ser(
+    con: duckdb.DuckDBPyConnection, numeros: list[str], entra: bool
+) -> None:
+    lote = [numeros[i % len(numeros)] for i in range(N)]
+    a, b = _lado(con, "a", nota=_notas(), lote=lote), _lado(con, "b", nf=_notas(), lote=lote)
+    assert protecoes(con, a, b, NOTA) == ([("lote", "lote")] if entra else [])
+
+
+@pytest.mark.parametrize("escrita", ["2030-{m:02d}-01", "01/{m:02d}/2030", "2030{m:02d}01"])
+def test_primeiro_dia_de_varios_meses_e_periodo(
+    con: duckdb.DuckDBPyConnection, escrita: str
+) -> None:
+    def de(k: int) -> list[str]:
+        return [f"{k}-{i % k}" for i in range(N)]
+
+    # O período vem antes das outras, com qualquer título.
+    mes, outras = [escrita.format(m=i % 3 + 1) for i in range(N)], {k: de(len(k)) for k in (
+        "setor", "regiao", "carteira")}
+    a = _lado(con, "a", nota=_notas(), mes_a=mes, **outras)
+    b = _lado(con, "b", nf=_notas(), mes_b=mes, **outras)
+    assert protecoes(con, a, b, NOTA) == [
+        ("mes_a", "mes_b"), ("carteira", "carteira"), ("regiao", "regiao")]
 
 
 @pytest.mark.parametrize("periodo", [
@@ -770,6 +812,7 @@ def test_basta_um_lado_ser_data(con: duckdb.DuckDBPyConnection, com_data: str) -
     ["01/2030" if i % 2 else "02/2030" for i in range(N)],
     ["2030-01-01"] * N,
     ["01/01/2030"] * N,
+    ["2030-01-31"] * N,
 ])
 def test_periodo_de_mes_ou_constante_fica(
     con: duckdb.DuckDBPyConnection, periodo: list[str]
