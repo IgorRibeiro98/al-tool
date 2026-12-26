@@ -30,6 +30,7 @@ class OpcaoDeValor:
     iguais_b: tuple[str, ...]
     batem: int  # notas em que a soma dos dois lados bate
     trocado: int  # idem, com o sinal de B trocado
+    com_valor: int  # notas em comum em que nenhum dos dois lados soma zero
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,7 @@ class _Lida:
     posicao: int
     soma: object  # das linhas embaralhadas; diferente, o conteúdo também é
     grupo: str  # a primeira coluna de conteúdo idêntico, que pode ser ela
+    irrisoria: bool  # nenhum valor passa de `DIFERENCA`: bateria com qualquer outra assim
 
 
 @dataclass(frozen=True)
@@ -93,13 +95,14 @@ def _ler(
             valor_ou_zero_sql(f'"{c}"', ponto_milhar=usa_milhar(con, lado, c)) + f" AS n{i}"
             for i, c in enumerate(colunas)) + f' FROM "{lado.tabela}"')
         somas = con.execute("SELECT " + ", ".join(
-            f"sum(hash(rid, n{i}))" for i in range(len(colunas)))
+            f"sum(hash(rid, n{i})), coalesce(max(abs(n{i})), 0)" for i in range(len(colunas)))
             + f" FROM temp.{tabela}").fetchone() or ()
-        for i, (c, soma) in enumerate(zip(colunas, somas, strict=True)):
+        for i, (c, soma, maior) in enumerate(
+                zip(colunas, somas[::2], somas[1::2], strict=True)):
             # A soma igual só aponta; quem decide é a comparação linha a linha.
             grupo = next((d for d, x in lidas.items() if x.grupo == d and x.soma == soma
                           and _iguais(con, x, tabela, i)), c)
-            lidas[c] = _Lida(tabela, i, soma, grupo)
+            lidas[c] = _Lida(tabela, i, soma, grupo, maior <= DIFERENCA)
     return lidas
 
 
@@ -116,8 +119,10 @@ def valores(
 ) -> Valores:
     """Os pares de colunas de valor em que mais notas batem, até `MAX_OPCOES`.
 
-    `pedida` é a que a pessoa escolheu: vem sempre, mesmo sem parecer dinheiro ou sem bater. Sem
-    parecer dinheiro, não conta para `clara`. `lidos` são os `numeros` das bases, para quem chama
+    A coluna em que nada passa de `DIFERENCA`, como uma alíquota, bateria em tudo e fica de fora.
+
+    `pedida` é a que a pessoa escolheu: vem sempre, mesmo sem parecer dinheiro ou sem bater. Se não
+    seria candidata, não conta para `clara`. `lidos` são os `numeros` das bases, para quem chama
     mais de uma vez.
     """
     na_chave = {x for x, _ in chave}, {y for _, y in chave}
@@ -126,6 +131,10 @@ def valores(
     if not pedida and not all(candidatas):
         return Valores((), False)
     with abertos(con, a, b, pedida, lidos) as n, temporarias(con, *da_chave("chave")):
+        candidatas = [[c for c in cols if not lidas[c].irrisoria]
+                      for lidas, cols in zip((n.a, n.b), candidatas)]
+        if not pedida and not all(candidatas):
+            return Valores((), False)
         em_comum = ligar(con, a, b, chave, "chave").em_comum
         # Uma coluna por conteúdo; a pedida fala pelas idênticas a ela.
         grupos_a, grupos_b = (
@@ -136,11 +145,11 @@ def valores(
     a_pedida: OpcaoDeValor | None = None
     for ga in grupos_a:
         for gb in grupos_b:
-            batem, trocado = notas[ga[0], gb[0]]
+            batem, trocado, com_valor = notas[ga[0], gb[0]]
             e_a_pedida = pedida is not None and pedida[0] in ga and pedida[1] in gb
             x, y = pedida if pedida and e_a_pedida else (ga[0], gb[0])
             opcao = OpcaoDeValor(x, y, tuple(c for c in ga if c != x),
-                                 tuple(c for c in gb if c != y), batem, trocado)
+                                 tuple(c for c in gb if c != y), batem, trocado, com_valor)
             if e_a_pedida:
                 a_pedida = opcao
             if max(batem, trocado) and ga[0] in candidatas[0] and gb[0] in candidatas[1]:
@@ -184,8 +193,9 @@ def abertos(
 def _bater(
     con: duckdb.DuckDBPyConnection, lidos: Numeros, nome: str,
     colunas_a: Sequence[str], colunas_b: Sequence[str],
-) -> dict[Par, tuple[int, int]]:
-    """Em quantas notas de `ligar` cada par de colunas bate: com o mesmo sinal e com o trocado.
+) -> dict[Par, tuple[int, int, int]]:
+    """Em quantas notas de `ligar` cada par de colunas bate, com o mesmo sinal e com o trocado, e
+    quantas têm valor nos dois lados.
 
     As somas e a diferença são as do motor. A nota que soma zero num dos lados não prova nada.
     """
@@ -208,15 +218,17 @@ def _bater(
                 f"CASE WHEN abs({r}) > {EPSILON!r} THEN {r} END AS {r}"
                 for do_lado in refs for r in do_lado.values())
             + f" FROM {somas[0]}" + "".join(f" JOIN {t} USING (g)" for t in somas[1:]))
-        achadas: dict[Par, tuple[int, int]] = {}
+        achadas: dict[Par, tuple[int, int, int]] = {}
         for ca in colunas_a:
             ra = refs[0][ca]
             linha = con.execute("SELECT " + ", ".join(
                 f"count(*) FILTER (abs({ra} - {refs[1][cb]}) <= {_LIMITE}), "
-                f"count(*) FILTER (abs({ra} + {refs[1][cb]}) <= {_LIMITE})" for cb in colunas_b)
+                f"count(*) FILTER (abs({ra} + {refs[1][cb]}) <= {_LIMITE}), "
+                f"count({ra} + {refs[1][cb]})" for cb in colunas_b)
                 + " FROM temp._cz_somas").fetchone() or ()
             for k, cb in enumerate(colunas_b):
-                achadas[ca, cb] = (int(linha[2 * k]), int(linha[2 * k + 1]))
+                batem, trocado, com_valor = linha[3 * k:3 * k + 3]
+                achadas[ca, cb] = (int(batem), int(trocado), int(com_valor))
     return achadas
 
 

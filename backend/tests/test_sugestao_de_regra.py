@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from cenario import Cenario
 
+from altool.services import sugestao_de_regra
 from altool.services.keys import KeysService
 from altool.services.sugestao_de_regra import SemProposta, SugestaoDeRegra
 
@@ -57,15 +58,17 @@ def _simples(c: Cenario, *, de_a: dict | None = None, de_b: dict | None = None) 
 
 def _inteira(c: Cenario) -> tuple[int, int]:
     """130 notas na A; na B faltam as 5 últimas, a 0 está em outra divisão, com valor zero, e a 1
-    e a 2 têm outro valor. A linha 3 da A cita o documento da 2, e a 4, um que não existe."""
+    e a 2 têm outro valor. Na A, a linha 3 estorna a 2, e a 4 cita um documento que não existe."""
     n = 130
     estorno: list[object] = [None] * n
     estorno[3], estorno[4] = "0050002", "999999"
+    montante = _valores(n)
+    montante[3] = -montante[2]
     a = _base(c, "CONTABIL", {
         "Período": ["01/2030"] * n, "Divisão": _divisoes(n), "Nº doc.": _notas(n, 50000),
-        "Estorno c/": estorno, "Nota Fiscal": _notas(n), "Montante": _valores(n)}, nome="Razão")
+        "Estorno c/": estorno, "Nota Fiscal": _notas(n), "Montante": montante}, nome="Razão")
     m = n - 5
-    valores = _valores(m)
+    valores = montante[:m]
     valores[0], valores[1], valores[2] = 0, valores[1] + 50, valores[2] + 50
     b = _base(c, "FISCAL", {
         "Período": ["01/2030"] * m, "Divisão": ["99RJ", *_divisoes(m)[1:]],
@@ -167,22 +170,52 @@ def test_valor_cancelado_desconhecido_fica_nulo(c: Cenario, celulas: list[str]) 
 
 
 def _com_estorno(c: Cenario, *citados: str, **de_a: Sequence[object]) -> dict[str, Any] | None:
+    """A linha i cita `citados[i]`; as 0 e 1 anulam a 7 e a 8, de documentos 50007 e 50008."""
+    valores = _valores()
+    valores[0], valores[1] = -valores[7], -valores[8]
     a, b = _simples(c, de_a={
         "Estorno c/": [*citados, *[None] * (N - len(citados))],
-        "Nº doc.": _notas(inicio=50000), **de_a})
+        "Nº doc.": _notas(inicio=50000), "Montante": valores, **de_a})
     achado: dict[str, Any] | None = _montar(c, a, b)["estorno"]
     return achado
 
 
-def test_estorno_sem_prova_vem_desmarcado(c: Cenario) -> None:
+def _prova(achado: dict[str, Any] | None) -> tuple[int, int, bool]:
+    assert achado
+    return achado["citados"], achado["comPar"], achado["marcada"]
+
+
+@pytest.mark.parametrize("citados,prova", [
     # Zero é "sem documento", como na etapa; o repetido conta uma vez.
-    achado = _com_estorno(c, "999999", "0999999", "0", "888888")
-    assert achado and (achado["citados"], achado["comPar"], achado["marcada"]) == (2, 0, False)
+    (("999999", "0999999", "0", "888888"), (2, 0, False)),
+    (("50009",), (1, 0, False)),  # existe, mas os valores não se anulam
+    (("50000", "50001"), (2, 0, False)),  # cada linha cita a si mesma
+])
+def test_estorno_sem_prova_vem_desmarcado(
+    c: Cenario, citados: tuple[str, ...], prova: tuple[int, int, bool]
+) -> None:
+    assert _prova(_com_estorno(c, *citados)) == prova
 
 
 def test_estorno_com_prova_vem_marcado(c: Cenario) -> None:
-    achado = _com_estorno(c, "050007", "50008", "999999")
-    assert achado and (achado["citados"], achado["comPar"], achado["marcada"]) == (3, 2, True)
+    assert _prova(_com_estorno(c, "050007", "50008", "999999")) == (3, 2, True)
+
+
+def test_codigo_que_coincide_nao_e_estorno(c: Cenario) -> None:
+    # O motivo 1 "existe" no item 1, também em linhas de valor zero, que se anulam sozinhas.
+    a, b = _simples(c, de_a={
+        "Motivo estorno": ["1" if i % 4 == 0 else None for i in range(N)],
+        "Item doc.": [str(i % 3 + 1) for i in range(N)],
+        "Montante": [0 if i % 5 == 0 else v for i, v in enumerate(_valores())]})
+    assert _prova(_montar(c, a, b)["estorno"]) == (1, 0, False)
+
+
+def test_estornos_que_citam_o_mesmo_que_falta_nao_provam(c: Cenario) -> None:
+    # Os dois se anulam, e a etapa os tira; mas o documento citado não está na base.
+    valores = _valores()
+    valores[1] = -valores[0]
+    achado = _com_estorno(c, "999999", "999999", **{"Montante": valores})
+    assert _prova(achado) == (1, 0, False)
 
 
 def test_estorno_escolhe_o_documento_citado(c: Cenario) -> None:
@@ -199,7 +232,20 @@ def test_estorno_precisa_das_tres_colunas(c: Cenario) -> None:
     assert _montar(c, a, b)["estorno"] is None
 
 
-def test_soma_do_estorno_sem_valor_claro_e_a_primeira_de_dinheiro(c: Cenario) -> None:
+def test_soma_do_estorno_segue_o_valor(c: Cenario) -> None:
+    quase = [v + 9 * (i < 10) for i, v in enumerate(_valores())]
+    a = _base(c, "CONTABIL", {
+        "Nota": _notas(), "Estorno c/": [None] * N, "Nº doc.": _notas(inicio=50000),
+        "Taxa": [round(3 + i / 100, 2) for i in range(N)], "Montante": _valores(),
+        "Total": quase})
+    b = _base(c, "FISCAL", {"Nota": _notas(), "ICMS ST": _valores(), "ICMS ST ajustado": quase})
+    proposta = _montar(c, a, b)
+    assert not proposta["valor"]["clara"]
+    assert proposta["estorno"]["soma"] == proposta["valor"]["opcoes"][0]["a"] == "montante"
+    assert _montar(c, a, b, valor=("total", "icms_st"))["estorno"]["soma"] == "total"
+
+
+def test_soma_do_estorno_sem_opcoes_e_a_primeira_de_dinheiro(c: Cenario) -> None:
     achado = _com_estorno(c, "50007", **{"Montante": [v + 5000 for v in _valores()],
                                          "Outro": [v + 9000 for v in _valores()]})
     assert achado and achado["soma"] == "montante"
@@ -249,6 +295,69 @@ def test_periodo_mais_novo_em_comum(c: Cenario) -> None:
     de_dezembro = [_vazia(c, t, "12/2029") for t in ("CONTABIL", "FISCAL")]
     achadas = sugestao.escolher_bases([a1, de_dezembro[0]], [b1, de_dezembro[1]])
     assert (achadas.a, achadas.b) == (a1, b1)  # o mais novo, e não o importado por último
+
+
+def test_base_marcada_e_nao_lida_e_dita(c: Cenario) -> None:
+    a, b = _vazia(c, "CONTABIL", "01/2030"), _vazia(c, "FISCAL", "01/2030")
+    novas = [int(x["id"]) for x in c.bases.create_bases([
+        {"tipo": "CONTABIL", "nome": "Razão", "periodo": "02/2030"},
+        {"tipo": "FISCAL", "nome": "Livro", "periodo": "02/2030"}])]
+    escolher = _sugestao(c).escolher_bases
+    usou = "A busca usou as bases de 01/2030. "
+    assert escolher([a, novas[0]], [b]).aviso == (
+        usou + 'A base "Razão, 02/2030" ainda não foi lida e ficou de fora.')
+    assert escolher([a, novas[0]], [b, novas[1]]).aviso == (
+        usou + "2 bases marcadas ainda não foram lidas e ficaram de fora.")
+    outra = _vazia(c, "FISCAL", "03/2030")
+    assert escolher([a, novas[0]], [outra]).aviso == (
+        "As bases podem ser de meses diferentes. "
+        'A base "Razão, 02/2030" ainda não foi lida e ficou de fora.')
+
+
+def test_base_lida_de_novo_no_meio_da_busca(
+    c: Cenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b = _simples(c)
+    original, reler = sugestao_de_regra.parecem_dinheiro, [b]
+
+    def relendo(*args: Any) -> list[str]:
+        achadas = original(*args)
+        if reler:
+            c.ingerir(reler.pop())
+        return achadas
+
+    monkeypatch.setattr(sugestao_de_regra, "parecem_dinheiro", relendo)
+    proposta = _montar(c, a, b)
+    assert not reler and proposta["contagem"]["emComum"] == N
+    assert proposta["bases"]["b"]["leituras"] == 1  # a que foi usada; salvar vê que mudou
+
+
+def test_tabela_que_sumiu(c: Cenario) -> None:
+    a, b = _simples(c)
+    with c.store.tx() as tx:
+        tx.execute("UPDATE bases SET tabela_sqlite='base_9_v9' WHERE id=?", (b,))
+    with pytest.raises(SemProposta) as erro:
+        _montar(c, a, b)
+    assert str(erro.value) == "Uma das bases mudou durante a busca. Procure de novo."
+
+
+@pytest.mark.parametrize("nome,periodo,sem", [
+    ("Razão 01/2030", "01/2030", "Razão"), ("Livro_012030", "01/2030", "Livro"),
+    ("01-2030 - Razão", "01/2030", "Razão"), ("Razão (01/2030) SP", "01/2030", "Razão SP"),
+    ("Razão_01_2030_SP", "01/2030", "Razão SP"), ("Razão - SP 01/2030", "01/2030", "Razão - SP"),
+    ("01/2030", "01/2030", "01/2030"), ("Razão_02/2030_", "01/2030", "Razão_02/2030_"),
+    ("Razão 01/2030", None, "Razão 01/2030"),
+])
+def test_nome_da_regra_sem_o_mes(
+    c: Cenario, nome: str, periodo: str | None, sem: str
+) -> None:
+    a, b = _simples(c)
+    with c.store.tx() as tx:
+        tx.execute("UPDATE bases SET nome=?, periodo=? WHERE id=?", (nome, periodo, a))
+        tx.execute("UPDATE bases SET nome='Livro' WHERE id=?", (b,))
+    proposta = _montar(c, a, b, chave=[("nota_fiscal", "n__da_nota")])
+    assert proposta["nome"] == f"{sem} × Livro"
+    assert proposta["bases"]["a"]["nome"] == nome
 
 
 def test_so_usa_base_ja_lida(c: Cenario) -> None:

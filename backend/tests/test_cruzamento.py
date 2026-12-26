@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
 
@@ -393,6 +394,12 @@ def _principal(con: duckdb.DuckDBPyConnection, a: Lado, b: Lado) -> tuple[str, s
     return par
 
 
+def _batem(con: duckdb.DuckDBPyConnection, a: Lado, b: Lado) -> dict[tuple[str, str], int]:
+    """Por ligação, as notas que batem na melhor coluna de valor."""
+    return {x.par: max((max(v.batem, v.trocado) for v in valores(con, a, b, [x.par]).opcoes),
+                       default=0) for x in ligacoes(con, a, b)}
+
+
 def _embaralhar(celulas: Sequence[str]) -> list[str]:
     """As mesmas, em outra ordem, sempre a mesma; o tamanho não é múltiplo de 7."""
     return [celulas[i * 7 % len(celulas)] for i in range(len(celulas))]
@@ -446,6 +453,89 @@ def test_sem_valor_que_bata_a_ordem_nao_muda(
     assert _principal(con, a, b) == ligacoes(con, a, b)[0].par == ("lote", "lote")
 
 
+def test_poucas_batidas_nao_trocam_a_nota(con: duckdb.DuckDBPyConnection) -> None:
+    # Os valores não têm relação: pelo cliente, uma nota bate por acaso, e pela nota, nenhuma.
+    n = 150
+    cliente = [str(70000 + i % 120) for i in range(n)]
+    a = _lado(con, "a", ["valor"], nota=_notas(n), cliente=cliente, valor=_valores(n))
+    outros = [f"{50000 + 13 * i}.10" for i in range(n)]
+    outros[119] = _valores(n)[119]
+    b = _lado(con, "b", ["total"], nf=[*_notas(119), "7777", *_notas(n - 120, 1120)],
+              cliente=cliente, total=outros)
+    assert _batem(con, a, b) == {("nota", "nf"): 0, ("cliente", "cliente"): 1}
+    assert _principal(con, a, b) == ("nota", "nf")
+
+
+def test_valores_pequenos_sem_relacao_nao_trocam_a_nota(con: duckdb.DuckDBPyConnection) -> None:
+    n = 2000
+    sorteio = random.Random(1)
+
+    def pequenos() -> list[str]:
+        return [f"{sorteio.uniform(1, 60):.2f}" for _ in range(n)]
+
+    a = _lado(con, "a", ["valor"], nota=_notas(500, 90000) * 4, seq=_notas(n, 1), valor=pequenos())
+    b = _lado(con, "b", ["total"], nf=_notas(500, 90000) * 4, linha=_notas(n, 801),
+              total=pequenos())
+    batem = _batem(con, a, b)
+    assert list(batem) == [("nota", "nf"), ("seq", "linha")]
+    assert batem["seq", "linha"] > 2 * batem["nota", "nf"]
+    assert _principal(con, a, b) == ("nota", "nf")
+
+
+def test_imposto_quase_sempre_zero_ganha_do_numero_da_linha(
+    con: duckdb.DuckDBPyConnection
+) -> None:
+    n = 1000
+    imposto = [f"{40 + 3 * i}.10" if i % 34 == 0 else "0" for i in range(n)]
+    seq = _notas(n, 1)
+    a = _lado(con, "a", ["valor"], seq=seq, nota=_notas(n, 90000), valor=imposto)
+    b = _lado(con, "b", ["total"], linha=seq, nf=_embaralhar(_notas(n, 90000)),
+              total=_embaralhar(imposto))
+    assert _batem(con, a, b)["nota", "nf"] == 30
+    assert ligacoes(con, a, b)[0].par == ("seq", "linha")
+    assert _principal(con, a, b) == ("nota", "nf")
+
+
+def test_duas_sequencias_antes_da_nota(con: duckdb.DuckDBPyConnection) -> None:
+    n = 600
+    a = _lado(con, "a", ["valor"], seq=_notas(2 * n, 1), item=_notas(2 * n, 2),
+              nota=_notas(n, 90000) * 2, valor=_valores(n) + ["0"] * n)
+    b = _lado(con, "b", ["total"], linha=_notas(1201, 1), ordem=_notas(1201, 2),
+              nf=_embaralhar([*_notas(n, 90000) * 2, "9"]),
+              total=_embaralhar([*_valores(n), *["0"] * n, "3.33"]))
+    assert _pares(ligacoes(con, a, b)).index(("nota", "nf")) == 4
+    assert _principal(con, a, b) == ("nota", "nf")
+
+
+def test_aliquota_nao_e_valor_nem_prova(con: duckdb.DuckDBPyConnection) -> None:
+    # 0,18 e 0,12 batem até R$ 1,00 em qualquer linha.
+    n = 603
+    valor = [*_valores(201), *["0"] * 402]
+    a = _lado(con, "a", ["aliq", "valor"], seq=_notas(n, 1), nota=_notas(201, 90000) * 3,
+              aliq=["0.18"] * (n - 1) + [None], valor=valor)
+    b = _lado(con, "b", ["aliq", "total"], linha=_notas(n, 1),
+              nf=(_notas(201, 90000) * 3)[::-1], aliq=["0.12"] * n, total=valor[::-1])
+    assert ligacoes(con, a, b)[0].par == ("seq", "linha")
+    assert _principal(con, a, b) == ("nota", "nf")
+    assert [(x.a, x.b) for x in valores(con, a, b, [NOTA]).opcoes] == [("valor", "total")]
+    so_aliquota = [replace(x, dinheiro=frozenset(["aliq"])) for x in (a, b)]
+    assert valores(con, *so_aliquota, [NOTA]) == Valores((), False)
+    com = valores(con, a, b, [NOTA], ("aliq", "aliq"))
+    assert [(x.a, x.b, x.batem) for x in com.opcoes] == [
+        ("valor", "total", 201), ("aliq", "aliq", 201)]
+    assert com.clara
+
+
+@pytest.mark.parametrize("maior,e_valor", [("1.00", False), ("-1.00", False), ("1.01", True)])
+def test_valor_passa_de_um_real(
+    con: duckdb.DuckDBPyConnection, maior: str, e_valor: bool
+) -> None:
+    valor = ["0.50"] * (N - 1) + [maior]
+    a = _lado(con, "a", ["valor"], nota=_notas(), valor=valor)
+    b = _lado(con, "b", ["total"], nf=_notas(), total=valor)
+    assert bool(valores(con, a, b, [NOTA]).opcoes) == e_valor
+
+
 def test_so_os_primeiros_sao_contados_e_uma_vez(
     con: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -456,13 +546,13 @@ def test_so_os_primeiros_sao_contados_e_uma_vez(
         return valores(*args, **pedido)  # type: ignore[arg-type]
 
     monkeypatch.setattr(cruzamento, "valores", contando)
-    a = _lado(con, "a", ["v"], x=_notas(), y=_notas(), v=_valores())
+    a = _lado(con, "a", ["v"], x=_notas(), y=_notas(), k=_notas(), v=_valores())
     b = _lado(con, "b", ["v"], z=_notas(), w=_notas(), v=_valores())
     achadas = ligacoes(con, a, b)
-    assert len(achadas) == 4
+    assert len(achadas) == 6
     with numeros(con, a, b) as lidos:
         escolher_principal(con, a, b, achadas, lidos)
-        assert contados == [[x.par] for x in achadas[:3]]
+        assert contados == [[x.par] for x in achadas[:5]]
         contados.clear()
         escolher_principal(con, a, b, achadas[:1], lidos)
         assert contados == [[achadas[0].par]]
@@ -730,8 +820,8 @@ def test_identicas_viram_uma_opcao(con: duckdb.DuckDBPyConnection) -> None:
     b = _lado(con, "b", ["total", "quase", "igual"], nf=[*nota[:-3], "7", "8", "9"], total=valor,
               quase=trocados, igual=valor)
     v = valores(con, a, b, [NOTA])
-    assert v.opcoes == (OpcaoDeValor("valor", "total", ("copia",), ("igual",), N, 0),
-                        OpcaoDeValor("valor", "quase", ("copia",), (), N, 0))
+    assert v.opcoes == (OpcaoDeValor("valor", "total", ("copia",), ("igual",), N, 0, N),
+                        OpcaoDeValor("valor", "quase", ("copia",), (), N, 0, N))
     assert not v.clara
 
 
@@ -740,7 +830,8 @@ def test_mesma_soma_nao_e_o_mesmo_conteudo(con: duckdb.DuckDBPyConnection) -> No
     b = _lado(con, "b", ["x", "y"], nf=[n for n in _notas() for _ in "12"],
               x=["10.5", "20"] * N, y=["20", "10.5"] * N)
     assert valores(con, a, b, [NOTA]).opcoes == (
-        OpcaoDeValor("valor", "x", (), (), N, 0), OpcaoDeValor("valor", "y", (), (), N, 0))
+        OpcaoDeValor("valor", "x", (), (), N, 0, N),
+        OpcaoDeValor("valor", "y", (), (), N, 0, N))
 
 
 def test_ilegivel_nao_e_igual_a_vazio(con: duckdb.DuckDBPyConnection) -> None:
@@ -754,7 +845,7 @@ def test_sinal_trocado(con: duckdb.DuckDBPyConnection) -> None:
     a = _lado(con, "a", ["valor"], nota=_notas(), valor=[f"-{x}" for x in _valores()])
     b = _lado(con, "b", ["total"], nf=_notas(), total=_valores())
     assert valores(con, a, b, [NOTA]) == Valores(
-        (OpcaoDeValor("valor", "total", (), (), batem=0, trocado=N),), True)
+        (OpcaoDeValor("valor", "total", (), (), batem=0, trocado=N, com_valor=N),), True)
 
 
 @pytest.mark.parametrize("total,bate", [("101.00", True), ("101.01", False), ("99.00", True)])
@@ -770,9 +861,10 @@ def test_a_pedida_vem_nas_opcoes_mesmo_fora_das_5(con: duckdb.DuckDBPyConnection
     b = _lado(con, "b", list(colunas), nf=_notas(200), qtd=["1"] * 200, **colunas)
     v = valores(con, a, b, [NOTA])
     assert [x.b for x in v.opcoes] == ["v0", "v1", "v2", "v3", "v4"]
-    for pedida, batem in ((("valor", "v5"), 80), (("valor", "v6"), 0), (("obs", "qtd"), 0)):
+    for pedida, batem, com_valor in (
+            (("valor", "v5"), 80, 200), (("valor", "v6"), 0, 200), (("obs", "qtd"), 0, 0)):
         com = valores(con, a, b, [NOTA], pedida)
-        assert com.opcoes == (*v.opcoes, OpcaoDeValor(*pedida, (), (), batem, 0))
+        assert com.opcoes == (*v.opcoes, OpcaoDeValor(*pedida, (), (), batem, 0, com_valor))
         with numeros(con, a, b) as lidos:
             assert valores(con, a, b, [NOTA], pedida, lidos=lidos) == com
     assert valores(con, a, b, [NOTA], ("valor", "v2")) == v
@@ -783,7 +875,7 @@ def test_a_pedida_fora_dos_lidos_nao_os_desfaz(con: duckdb.DuckDBPyConnection) -
     b = _lado(con, "b", ["total"], nf=_notas(), total=_valores(), texto=[*_valores(N - 1), "?"])
     pedidas = (("valor", "texto"), ("copia", "total"), ("copia", "texto"), None)
     esperados = [valores(con, a, b, [NOTA], p) for p in pedidas]
-    assert esperados[1].opcoes == (OpcaoDeValor("copia", "total", ("valor",), (), N, 0),)
+    assert esperados[1].opcoes == (OpcaoDeValor("copia", "total", ("valor",), (), N, 0, N),)
     with numeros(con, a, b) as lidos:
         for _ in range(2):
             assert [valores(con, a, b, [NOTA], p, lidos=lidos) for p in pedidas] == esperados
@@ -794,7 +886,7 @@ def test_a_pedida_fala_pelas_identicas(con: duckdb.DuckDBPyConnection) -> None:
     a = _lado(con, "a", ["valor"], nota=_notas(), valor=_valores())
     b = _lado(con, "b", ["x", "y"], nf=_notas(), x=_valores(), y=_valores())
     assert valores(con, a, b, [NOTA], ("valor", "y")) == Valores(
-        (OpcaoDeValor("valor", "y", (), ("x",), N, 0),), True)
+        (OpcaoDeValor("valor", "y", (), ("x",), N, 0, N),), True)
 
 
 def test_a_pedida_que_nao_parece_dinheiro_nao_tira_a_clareza(
@@ -819,6 +911,15 @@ def test_coluna_da_chave_nao_e_valor(con: duckdb.DuckDBPyConnection) -> None:
     assert [(x.a, x.b) for x in valores(con, a, b, [NOTA]).opcoes] == [("valor", "total")]
 
 
+def test_com_valor_nos_dois_lados(con: duckdb.DuckDBPyConnection) -> None:
+    a = _lado(con, "a", ["valor"], nota=["1", "2", "3", "4", "5"],
+              valor=["50.00", "0", "70.00", "80.00", "9.00"])
+    b = _lado(con, "b", ["total"], nf=["1", "2", "3", "4", "6"],
+              total=["50.00", "60.00", None, "81.50", "9.00"])
+    [opcao] = valores(con, a, b, [NOTA]).opcoes
+    assert (opcao.batem, opcao.com_valor) == (1, 2)
+
+
 def test_nota_de_soma_zero_nao_e_prova(con: duckdb.DuckDBPyConnection) -> None:
     # As linhas da nota se anulam em A, e B é zero ou quase.
     a = _lado(con, "a", ["valor"], nota=_notas() * 2, valor=["10.10"] * N + ["-10.10"] * N)
@@ -840,7 +941,7 @@ def test_mais_colunas_do_que_uma_leitura(con: duckdb.DuckDBPyConnection) -> None
     a = _lado(con, "a", ["valor"], nota=_notas(), valor=_valores())
     b = _lado(con, "b", list(colunas), nf=_notas(), **colunas)
     assert valores(con, a, b, [NOTA]).opcoes == (
-        OpcaoDeValor("valor", "igual_2", (), ("total", "igual"), N, 0),)
+        OpcaoDeValor("valor", "igual_2", (), ("total", "igual"), N, 0, N),)
 
 
 @pytest.mark.parametrize("inverter", [False, True])

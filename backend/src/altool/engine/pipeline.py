@@ -48,7 +48,7 @@ class ConciliacaoResult:
 
 # ------------------------------------------------------------------ estorno
 
-def documento_sql(ref: str) -> str:
+def _documento_sql(ref: str) -> str:
     return f"NULLIF({parte_sql(ref)}, '0')"
 
 
@@ -57,27 +57,33 @@ def coluna_de_referencia(
 ) -> tuple[str, str]:
     """(referência, documento). "Estorno c/" é a menos preenchida; empate mantém `col_a`."""
     n_a, n_b = con.execute(
-        f"""SELECT count({documento_sql(f'"{col_a}"')}), count({documento_sql(f'"{col_b}"')}) """
+        f"""SELECT count({_documento_sql(f'"{col_a}"')}), count({_documento_sql(f'"{col_b}"')}) """
         f'FROM "{tabela}"'
     ).fetchone() or (0, 0)
     return (col_b, col_a) if n_b < n_a else (col_a, col_b)
 
 
-def marcas_de_estorno(
+def linhas_de_estorno(
     con: duckdb.DuckDBPyConnection, cfg: EstornoConfig, tabela: str
-) -> tuple[Marcas, list[Aviso]]:
+) -> list[LinhaEstorno]:
+    """Só as envolvidas: citam alguém ou são citadas. Valor ilegível fica fora da soma."""
     ref, doc = coluna_de_referencia(con, tabela, cfg.col_a, cfg.col_b)
     q = f'"{cfg.col_soma}"'
     pm = usa_ponto_milhar(con, tabela, cfg.col_soma)
-    # Só as linhas envolvidas: citam alguém ou são citadas. Valor ilegível fica fora da soma.
-    linhas = [LinhaEstorno(*r) for r in con.execute(
-        f"""WITH t AS (SELECT rowid AS id, {documento_sql(f'"{ref}"')} AS ref, """
-        f"""{documento_sql(f'"{doc}"')} AS doc, """
+    return [LinhaEstorno(*r) for r in con.execute(
+        f"""WITH t AS (SELECT rowid AS id, {_documento_sql(f'"{ref}"')} AS ref, """
+        f"""{_documento_sql(f'"{doc}"')} AS doc, """
         f"CAST(round(COALESCE({valor_sql(q, ponto_milhar=pm)}, 0) * 100) AS BIGINT) AS centavos "
         f'FROM "{tabela}" WHERE NOT {ilegivel_sql(q, ponto_milhar=pm)}) '
         "SELECT id, ref, doc, centavos FROM t "
         "WHERE ref IS NOT NULL OR doc IN (SELECT ref FROM t WHERE ref IS NOT NULL) ORDER BY id"
     ).fetchall()]
+
+
+def marcas_de_estorno(
+    con: duckdb.DuckDBPyConnection, cfg: EstornoConfig, tabela: str
+) -> tuple[Marcas, list[Aviso]]:
+    linhas = linhas_de_estorno(con, cfg, tabela)
     marcas = marcar_estornos(linhas)
     sobras = [ln for ln in linhas if marcas.get(ln.id) == SEM_PAR]
     if not sobras:
