@@ -1,6 +1,6 @@
 # Sugestão de regra: o app monta a regra a partir dos dados
 
-Data: 26/12/2026. Situação: aguardando aprovação do usuário.
+Data: 26/12/2026. Situação: aprovado pelo usuário em 26/12/2026. Plano: `docs/superpowers/plans/2026-12-26-sugestao-de-regra.md`.
 
 O repositório é público. Os nomes de base e de coluna dos exemplos são inventados; as contagens foram medidas em dois meses reais.
 
