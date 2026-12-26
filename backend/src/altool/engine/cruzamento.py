@@ -6,7 +6,7 @@ As contagens são exatas e usam a chave do motor (`sql_chaves`). A amostra só d
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from math import log
 
@@ -38,6 +38,8 @@ MAX_DA_SEGUNDA = 0.5  # do que a primeira bate; a partir daí, é quase empate
 MAX_OPCOES = 5
 DIFERENCA = 1.00  # em reais, numa nota que bate
 
+# O motor arredonda a diferença na sexta casa; a folga faz o mesmo, sem arredondar cada par.
+_LIMITE = repr(DIFERENCA + EPSILON / 2)
 _COLUNAS_POR_VEZ = 15  # com 60 valores numa consulta só, a leitura demora o triplo
 _SEPARADOR = r"[^\p{L}\p{N}]"
 _CURTO = r"regexp_replace(printf('%.2f', round(numero, 2)), '\.?0+$', '')"  # 1234.50 → 1234.5
@@ -103,17 +105,21 @@ class Valores:
 
 
 @dataclass(frozen=True)
-class _Lidas:
-    partes: tuple[tuple[str, tuple[str, ...]], ...]  # (tabela, colunas): a coluna i está em `n{i}`
-    identicas: Mapping[str, int]  # coluna → grupo de conteúdo idêntico
+class _Lida:
+    """Uma coluna de valor já lida: está em `n{posicao}` da tabela temporária."""
+
+    tabela: str
+    posicao: int
+    soma: object  # das linhas embaralhadas; diferente, o conteúdo também é
+    grupo: str  # a primeira coluna de conteúdo idêntico, que pode ser ela
 
 
 @dataclass(frozen=True)
 class Numeros:
     """As colunas de valor dos dois lados já lidas; ver `numeros`."""
 
-    a: _Lidas
-    b: _Lidas
+    a: Mapping[str, _Lida]
+    b: Mapping[str, _Lida]
 
 
 def ligacoes(
@@ -331,8 +337,27 @@ def contar(
         return _ligar(con, a, b, chave, "chave")
 
 
+def perdidas(
+    con: duckdb.DuckDBPyConnection, a: Lado, b: Lado, chave: Sequence[Par]
+) -> int:
+    """Notas em comum pela principal, que é `chave[0]`, que ficam sem par com a `chave` inteira.
+
+    A diferença entre duas `contar` não serve: nela, a nota em duas divisões conta duas vezes.
+    """
+    with _temporarias(con, *_da_chave("so"), *_da_chave("com")):
+        so = _ligar(con, a, b, chave[:1], "so")
+        _ligar(con, a, b, chave, "com")
+        return so.em_comum - _mantidas(con)
+
+
+def _mantidas(con: duckdb.DuckDBPyConnection) -> int:
+    """Das notas em comum em "so", as que ainda têm par em "com"."""
+    return _um(con, "SELECT count(DISTINCT s.g) FROM temp._cz_so_a s "
+                    "SEMI JOIN temp._cz_com_a USING (rid)")
+
+
 def _da_chave(nome: str) -> tuple[str, ...]:
-    """As tabelas de `_ligar`: as linhas com par de cada lado (rid, g) e as que ela usa."""
+    """As tabelas de `_ligar`, por lado: as linhas com par (rid, g) e a chave de todas."""
     return tuple(f"_cz_{nome}_{x}" for x in ("a", "b", "ka", "kb", "g"))
 
 
@@ -353,10 +378,7 @@ def _ligar(
     for x in "ab":
         con.execute(f"CREATE OR REPLACE TEMP TABLE _cz_{nome}_{x} AS SELECT rid, g "
                     f"FROM temp._cz_{nome}_k{x} JOIN temp._cz_{nome}_g USING (chave)")
-    notas_a = _um(con, f"SELECT count(DISTINCT chave) FROM temp._cz_{nome}_ka")
-    for x in "ab":
-        con.execute(f"DROP TABLE temp._cz_{nome}_k{x}")
-    return Contagem(notas_a, *(
+    return Contagem(_um(con, f"SELECT count(DISTINCT chave) FROM temp._cz_{nome}_ka"), *(
         _um(con, f"SELECT count(*) FROM temp._cz_{nome}_{x}") for x in "gab"))
 
 
@@ -366,42 +388,52 @@ def numeros(
 ) -> Iterator[Numeros]:
     """Lê as colunas de dinheiro, e a `pedida`, uma vez só para várias chamadas de `valores` e
     `protecoes`: é a parte cara, e não depende da chave."""
-    lados = [(lado, x, [c for c in lado.colunas
-                        if c in lado.dinheiro or (pedida and c == pedida[i])])
-             for i, (lado, x) in enumerate(((a, "a"), (b, "b")))]
-    with _temporarias(con, *(t for _, x, colunas in lados for t, _ in _em_partes(x, colunas))):
-        yield Numeros(*(_ler(con, lado, _em_partes(x, colunas)) for lado, x, colunas in lados))
+    de_a, de_b = ([c for c in lado.colunas
+                   if c in lado.dinheiro or (pedida and c == pedida[i])]
+                  for i, lado in enumerate((a, b)))
+    with _lendo(con, a, b, de_a, de_b, Numeros({}, {})) as n:
+        yield n
 
 
-def _em_partes(x: str, colunas: Sequence[str]) -> tuple[tuple[str, tuple[str, ...]], ...]:
-    return tuple((f"_cz_n{x}{i}", tuple(colunas[i:i + _COLUNAS_POR_VEZ]))
-                 for i in range(0, len(colunas), _COLUNAS_POR_VEZ))
+@contextmanager
+def _lendo(
+    con: duckdb.DuckDBPyConnection, a: Lado, b: Lado, de_a: Sequence[str], de_b: Sequence[str],
+    antes: Numeros,
+) -> Iterator[Numeros]:
+    """`antes`, que continua como está, mais as colunas `de_a` e `de_b`."""
+    partes_a, partes_b = (
+        {f"_cz_n{x}{len(ja) + i}": colunas[i:i + _COLUNAS_POR_VEZ]
+         for i in range(0, len(colunas), _COLUNAS_POR_VEZ)}
+        for x, ja, colunas in (("a", antes.a, de_a), ("b", antes.b, de_b)))
+    with _temporarias(con, *partes_a, *partes_b):
+        yield Numeros(_ler(con, a, partes_a, antes.a), _ler(con, b, partes_b, antes.b))
 
 
 def _ler(
-    con: duckdb.DuckDBPyConnection, lado: Lado, partes: tuple[tuple[str, tuple[str, ...]], ...]
-) -> _Lidas:
-    parecidas: dict[object, list[tuple[str, str, int]]] = {}
-    for tabela, colunas in partes:
-        ref = [(c, f'"{c}"') for c in colunas]
+    con: duckdb.DuckDBPyConnection, lado: Lado, partes: Mapping[str, Sequence[str]],
+    antes: Mapping[str, _Lida],
+) -> dict[str, _Lida]:
+    lidas = dict(antes)
+    for tabela, colunas in partes.items():
         con.execute(f"CREATE OR REPLACE TEMP TABLE {tabela} AS SELECT rowid AS rid, " + ", ".join(
-            f"{valor_ou_zero_sql(r, ponto_milhar=_usa_milhar(con, lado, c))} AS n{i}"
-            for i, (c, r) in enumerate(ref)) + f' FROM "{lado.tabela}"')
+            valor_ou_zero_sql(f'"{c}"', ponto_milhar=_usa_milhar(con, lado, c)) + f" AS n{i}"
+            for i, c in enumerate(colunas)) + f' FROM "{lado.tabela}"')
         somas = con.execute("SELECT " + ", ".join(
             f"sum(hash(rid, n{i}))" for i in range(len(colunas)))
-            + f" FROM temp.{tabela}").fetchone()
-        for i, (c, soma) in enumerate(zip(colunas, somas or (), strict=True)):
-            parecidas.setdefault(soma, []).append((c, tabela, i))
-    # A soma igual só aponta; quem decide é a comparação linha a linha.
-    identicas: dict[str, int] = {}
-    for (c, tabela, i), *outras in parecidas.values():
-        identicas[c] = len(identicas)
-        for d, outra, j in outras:
-            iguais = con.execute(
-                f"SELECT bool_and(x.n{i} IS NOT DISTINCT FROM y.n{j}) "
-                f"FROM temp.{tabela} x JOIN temp.{outra} y USING (rid)").fetchone()
-            identicas[d] = identicas[c] if iguais and iguais[0] else len(identicas)
-    return _Lidas(partes, identicas)
+            + f" FROM temp.{tabela}").fetchone() or ()
+        for i, (c, soma) in enumerate(zip(colunas, somas, strict=True)):
+            # A soma igual só aponta; quem decide é a comparação linha a linha.
+            grupo = next((d for d, x in lidas.items() if x.grupo == d and x.soma == soma
+                          and _iguais(con, x, tabela, i)), c)
+            lidas[c] = _Lida(tabela, i, soma, grupo)
+    return lidas
+
+
+def _iguais(con: duckdb.DuckDBPyConnection, lida: _Lida, tabela: str, i: int) -> bool:
+    iguais = con.execute(
+        f"SELECT bool_and(x.n{lida.posicao} IS NOT DISTINCT FROM y.n{i}) "
+        f"FROM temp.{lida.tabela} x JOIN temp.{tabela} y USING (rid)").fetchone()
+    return bool(iguais and iguais[0])
 
 
 def _usa_milhar(con: duckdb.DuckDBPyConnection, lado: Lado, coluna: str) -> bool:
@@ -465,10 +497,10 @@ def _ao_menos(n: int, parte: float, total: int) -> bool:
     return n >= parte * total - 1e-6
 
 
-def _por_conteudo(lidas: _Lidas, colunas: Sequence[str]) -> list[list[str]]:
-    grupos: dict[int, list[str]] = {}
+def _por_conteudo(lidas: Mapping[str, _Lida], colunas: Sequence[str]) -> list[list[str]]:
+    grupos: dict[str, list[str]] = {}
     for c in colunas:
-        grupos.setdefault(lidas.identicas[c], []).append(c)
+        grupos.setdefault(lidas[c].grupo, []).append(c)
     return list(grupos.values())
 
 
@@ -476,10 +508,14 @@ def _por_conteudo(lidas: _Lidas, colunas: Sequence[str]) -> list[list[str]]:
 def _abertos(
     con: duckdb.DuckDBPyConnection, a: Lado, b: Lado, pedida: Par | None, lidos: Numeros | None
 ) -> Iterator[Numeros]:
-    """Os `lidos`, ou outros se não há ou se falta neles a `pedida`."""
-    serve = lidos and (not pedida or (
-        pedida[0] in lidos.a.identicas and pedida[1] in lidos.b.identicas))
-    with nullcontext(lidos) if lidos and serve else numeros(con, a, b, pedida) as n:
+    """Os `lidos`, com a `pedida` se falta neles; sem eles, lê tudo."""
+    if lidos is None:
+        with numeros(con, a, b, pedida) as n:
+            yield n
+        return
+    faltam = [[pedida[i]] if pedida and pedida[i] not in lidas else []
+              for i, lidas in enumerate((lidos.a, lidos.b))]
+    with _lendo(con, a, b, faltam[0], faltam[1], lidos) as n:
         yield n
 
 
@@ -493,39 +529,54 @@ def _bater(
     """
     somas: list[str] = []
     refs: list[dict[str, str]] = [{}, {}]
-    partes = [(x, i, tabela, [(j, c) for j, c in enumerate(cols) if c in pedidas])
-              for i, (x, lidas, pedidas) in enumerate((("a", lidos.a, colunas_a),
-                                                       ("b", lidos.b, colunas_b)))
-              for tabela, cols in lidas.partes]
-    with _temporarias(con, "_cz_somas", *(f"{t}_s" for _, _, t, _ in partes)):
-        for x, i, tabela, cols in partes:
-            if not cols:
-                continue
-            campos = []
-            for j, c in cols:
-                refs[i][c] = f"{x}{len(refs[i])}"
-                campos.append(f"round(sum(n{j}), 6) AS {refs[i][c]}")
+    partes: dict[tuple[int, str], list[str]] = {}
+    for i, (lidas, colunas) in enumerate(((lidos.a, colunas_a), (lidos.b, colunas_b))):
+        for c in colunas:
+            refs[i][c] = f"{'ab'[i]}{len(refs[i])}"
+            partes.setdefault((i, lidas[c].tabela), []).append(
+                f"round(sum(n{lidas[c].posicao}), 6) AS {refs[i][c]}")
+    with _temporarias(con, "_cz_somas", *(f"{t}_s" for _, t in partes)):
+        for (i, tabela), campos in partes.items():
             con.execute(
                 f"CREATE OR REPLACE TEMP TABLE {tabela}_s AS SELECT g, {', '.join(campos)} "
-                f"FROM temp.{tabela} JOIN temp._cz_{nome}_{x} USING (rid) GROUP BY g")
+                f"FROM temp.{tabela} JOIN temp._cz_{nome}_{'ab'[i]} USING (rid) GROUP BY g")
             somas.append(f"temp.{tabela}_s")
         con.execute(
             "CREATE OR REPLACE TEMP TABLE _cz_somas AS SELECT " + ", ".join(
                 f"CASE WHEN abs({r}) > {EPSILON!r} THEN {r} END AS {r}"
                 for do_lado in refs for r in do_lado.values())
             + f" FROM {somas[0]}" + "".join(f" JOIN {t} USING (g)" for t in somas[1:]))
-        # O motor arredonda a diferença na sexta casa; a folga faz o mesmo, sem arredondar cada par.
-        limite = repr(DIFERENCA + EPSILON / 2)
         achadas: dict[Par, tuple[int, int]] = {}
         for ca in colunas_a:
             ra = refs[0][ca]
             linha = con.execute("SELECT " + ", ".join(
-                f"count(*) FILTER (abs({ra} - {refs[1][cb]}) <= {limite}), "
-                f"count(*) FILTER (abs({ra} + {refs[1][cb]}) <= {limite})" for cb in colunas_b)
+                f"count(*) FILTER (abs({ra} - {refs[1][cb]}) <= {_LIMITE}), "
+                f"count(*) FILTER (abs({ra} + {refs[1][cb]}) <= {_LIMITE})" for cb in colunas_b)
                 + " FROM temp._cz_somas").fetchone() or ()
             for k, cb in enumerate(colunas_b):
                 achadas[ca, cb] = (int(linha[2 * k]), int(linha[2 * k + 1]))
     return achadas
+
+
+def _notas_que_batem(
+    con: duckdb.DuckDBPyConnection, lidos: Numeros, valor: OpcaoDeValor
+) -> int:
+    """Das notas em comum em "so", as que batem em "com": todo o valor delas está em grupos que
+    batem. O grupo que soma zero nos dois lados, ou num lado sem par, não ajuda nem atrapalha.
+    """
+    def somas(x: str, lida: _Lida) -> str:
+        return (f"(SELECT s.g, k.chave, coalesce(round(sum(n{lida.posicao}), 6), 0) AS soma "
+                f"FROM temp._cz_so_{x} s JOIN temp.{lida.tabela} USING (rid) "
+                f"JOIN temp._cz_com_k{x} k USING (rid) GROUP BY ALL)")
+
+    diferenca = "va + vb" if valor.trocado > valor.batem else "va - vb"
+    return _um(con, "SELECT count(*) FROM (SELECT g FROM ("
+                    "SELECT g, coalesce(a.soma, 0) AS va, coalesce(b.soma, 0) AS vb "
+                    f"FROM {somas('a', lidos.a[valor.a])} a "
+                    f"FULL JOIN {somas('b', lidos.b[valor.b])} b USING (g, chave)) "
+                    f"WHERE abs(va) > {EPSILON!r} OR abs(vb) > {EPSILON!r} GROUP BY g "
+                    f"HAVING bool_and(abs(va) > {EPSILON!r} AND abs(vb) > {EPSILON!r} "
+                    f"AND abs({diferenca}) <= {_LIMITE}))")
 
 
 def protecoes(
@@ -557,25 +608,26 @@ def protecoes(
 
         def serve(conjunto: list[Par]) -> bool:
             com = _ligar(con, a, b, [principal, *conjunto], "com")
-            notas = _um(con, "SELECT count(DISTINCT s.g) FROM temp._cz_so_a s "
-                             "SEMI JOIN temp._cz_com_a USING (rid)")
-            if not (_ao_menos(notas, MIN_MANTIDO, so.em_comum)
+            if not (_ao_menos(_mantidas(con), MIN_MANTIDO, so.em_comum)
                     and _ao_menos(com.linhas_a, MIN_MANTIDO, so.linhas_a)
                     and _ao_menos(com.linhas_b, MIN_MANTIDO, so.linhas_b)):
                 return False
-            if clara is None:
-                return True
-            depois = _bater(con, n, "com", [clara.a], [clara.b])[clara.a, clara.b]
-            sinal = int(clara.trocado > clara.batem)
-            return _ao_menos(depois[sinal], 1 - MAX_PERDA, _que_batem(clara))
+            return clara is None or _ao_menos(
+                _notas_que_batem(con, n, clara), 1 - MAX_PERDA, _que_batem(clara))
 
+        recusados: list[list[Par]] = []
         for so_periodo in (True, False):
             for par, periodo in candidatas:
                 if len(escolhidas) == (1 if so_periodo else MAX_PROTECOES):
                     break
-                livre = not any(par[0] == x or par[1] == y for x, y in escolhidas)
-                if livre and (periodo or not so_periodo) and serve([*escolhidas, par]):
+                conjunto = [*escolhidas, par]
+                if (any(par[0] == x or par[1] == y for x, y in escolhidas)
+                        or (so_periodo and not periodo) or conjunto in recusados):
+                    continue
+                if serve(conjunto):
                     escolhidas.append(par)
+                else:
+                    recusados.append(conjunto)
     return escolhidas
 
 
@@ -626,7 +678,8 @@ def _que_concordam(
         for lado, x, colunas in ((a, "a", cols_a), (b, "b", cols_b)):
             con.execute(
                 f"CREATE OR REPLACE TEMP TABLE _cz_c{x} AS SELECT g, col, "
-                f"{parte_sql('v')} AS valor, sum(n) AS linhas FROM (SELECT g, col, v, count(*) AS n FROM ("
+                f"{parte_sql('v')} AS valor, sum(n) AS linhas "
+                "FROM (SELECT g, col, v, count(*) AS n FROM ("
                 f'{_celulas_sql(colunas)}, g FROM "{lado.tabela}" t JOIN temp._cz_so_{x} s '
                 "ON s.rid = t.rowid JOIN temp._cz_so_g USING (g) "
                 f"WHERE hash(_cz_so_g.chave) % {passo} = 0) GROUP BY ALL) GROUP BY ALL")

@@ -65,8 +65,10 @@ def usa_ponto_milhar(con: duckdb.DuckDBPyConnection, tabela: str, coluna: str) -
     t = _limpo(f'"{coluna}"')
     d = rf"regexp_replace({t}, '{v.SINAL}', '\1\2\3')"
     row = con.execute(
-        f"SELECT COALESCE(bool_or(regexp_full_match({d}, '(\\d{{1,3}}(\\.\\d{{3}})+|\\d*),\\d+')), false) "
-        f"AND NOT COALESCE(bool_or(regexp_full_match({d}, '\\d*\\.(\\d{{1,2}}|\\d{{4,}})')), false) "
+        "SELECT COALESCE(bool_or("
+        f"regexp_full_match({d}, '(\\d{{1,3}}(\\.\\d{{3}})+|\\d*),\\d+')), false) "
+        "AND NOT COALESCE(bool_or("
+        f"regexp_full_match({d}, '\\d*\\.(\\d{{1,2}}|\\d{{4,}})')), false) "
         f'FROM "{tabela}"'
     ).fetchone()
     return bool(row and row[0])
