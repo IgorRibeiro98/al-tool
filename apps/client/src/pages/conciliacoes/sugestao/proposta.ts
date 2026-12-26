@@ -124,7 +124,7 @@ export const sumida = ({ planilha }: ColunasDoLado) => (planilha ? "Não está m
 const comPeriodo = ({ nome, periodo }: BaseDaProposta) => (periodo && !nome.includes(periodo) ? `${nome} ${periodo}` : nome);
 export const tituloDaProposta = ({ bases }: Proposta) => `Regra proposta para ${comPeriodo(bases.a)} × ${comPeriodo(bases.b)}`;
 
-/** "9.633 de 9.655 notas existem nas duas bases" */
+/** "9.350 de 9.410 notas existem nas duas bases" */
 export function provaDaPrincipal({ emComum, notasA }: Proposta["contagem"]) {
     if (emComum === 0) return "Nenhuma nota existe nas duas bases";
     return `${inteiro(emComum)} de ${inteiro(notasA)} ${notasA === 1 ? "nota" : "notas"} ${emComum === 1 ? "existe" : "existem"} nas duas bases`;

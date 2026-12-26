@@ -58,7 +58,7 @@ const opcao = (b: string, tituloB: string, batem: number, campos: Partial<OpcaoD
     ...campos,
 });
 const ST = opcao("icms_st", "ICMS ST", 9_024, { trocado: 1_200 });
-const CONV = opcao("icms_st_ajustado", "ICMS ST ajustado", 7_010);
+const AJUSTADO = opcao("icms_st_ajustado", "ICMS ST ajustado", 6_400);
 const FRETE = opcao("frete", "Frete", 0);
 const NOTA = { a: "nota_fiscal", b: "n__da_nota", tituloA: "Nota Fiscal", tituloB: "Nº da nota", principal: true };
 const PERIODO = { a: "per_odo", b: "per_odo", tituloA: "Período", tituloB: "Período", principal: false };
@@ -69,7 +69,7 @@ const proposta = (campos: Partial<Proposta> = {}): Proposta => ({
     aviso: null,
     nome: "Razão × Livro",
     chave: [NOTA, PERIODO, DIVISAO],
-    contagem: { notasA: 9_655, emComum: 9_633, linhasA: 9_700, linhasB: 9_800, perdidas: 26 },
+    contagem: { notasA: 9_410, emComum: 9_350, linhasA: 9_700, linhasB: 9_800, perdidas: 18 },
     valor: { clara: true, opcoes: [ST] },
     cancelamento: { coluna: "cancelada", titulo: "Cancelada", valores: [{ valor: "N", linhas: 9_000 }, { valor: "S", linhas: 1_548 }], cancelado: "S" },
     estorno: {
@@ -83,7 +83,7 @@ const proposta = (campos: Partial<Proposta> = {}): Proposta => ({
     },
     ...campos,
 });
-const EM_DUVIDA = proposta({ valor: { clara: false, opcoes: [ST, CONV] } });
+const EM_DUVIDA = proposta({ valor: { clara: false, opcoes: [ST, AJUSTADO] } });
 
 const resposta = (data: unknown) => ({ data }) as never;
 const pronta = (p: Proposta): EstadoDaBusca => ({ estado: "pronta", etapa: null, proposta: p, erro: null });
@@ -290,10 +290,10 @@ describe("a proposta", () => {
         expect(screen.getByText("A busca usou as bases de 01/2030.")).toBeInTheDocument();
         expect(campo("Coluna principal, contábil")).toHaveTextContent("Nota Fiscal");
         expect(campo("Coluna principal, fiscal")).toHaveTextContent("Nº da nota");
-        expect(screen.getByText("9.633 de 9.655 notas existem nas duas bases")).toBeInTheDocument();
+        expect(screen.getByText("9.350 de 9.410 notas existem nas duas bases")).toBeInTheDocument();
         expect(screen.getByText("separa meses")).toBeInTheDocument();
         expect(screen.getByText("As outras colunas evitam juntar notas diferentes de mesmo número.")).toBeInTheDocument();
-        expect(screen.getByText("26 notas deixam de ter par com as colunas que protegem a chave.")).toBeInTheDocument();
+        expect(screen.getByText("18 notas deixam de ter par com as colunas que protegem a chave.")).toBeInTheDocument();
         expect(radio("Montante = ICMS ST")).toBeChecked();
         expect(radio("Montante = ICMS ST")).toHaveAccessibleDescription("bate em 9.024 notas");
         expect(caixa("Cancelamento")).toBeChecked();
@@ -371,7 +371,7 @@ describe("outra coluna de valor", () => {
         expect(salvar()).toHaveAttribute("aria-disabled", "true");
         expect(screen.queryByText("Escolha a coluna de valor.")).toBeNull();
 
-        await act(async () => contando.responder(resposta(pronta(proposta({ valor: { clara: false, opcoes: [ST, CONV, FRETE] } })))));
+        await act(async () => contando.responder(resposta(pronta(proposta({ valor: { clara: false, opcoes: [ST, AJUSTADO, FRETE] } })))));
         expect(radio("Montante = Frete")).toBeChecked();
         expect(radio("Montante = Frete")).toHaveAccessibleDescription("não bate em nenhuma nota");
         expect(radio("Montante = Frete")).toHaveFocus();
@@ -414,7 +414,7 @@ describe("o valor durante e depois de uma contagem", () => {
         expect(buscas()[2]).toEqual({ a: [1, 3], b: [2], chave: CHAVE.slice(0, 2), valor: ["montante", "icms_st_ajustado"] });
         const semDivisao = { chave: [NOTA, PERIODO] };
         await act(async () => velha.responder(resposta(pronta(proposta({ ...semDivisao, valor: { clara: false, opcoes: [ST] } })))));
-        await act(async () => nova.responder(resposta(pronta(proposta({ ...semDivisao, valor: { clara: false, opcoes: [ST, { ...CONV, batem: 2 }] } })))));
+        await act(async () => nova.responder(resposta(pronta(proposta({ ...semDivisao, valor: { clara: false, opcoes: [ST, { ...AJUSTADO, batem: 2 }] } })))));
         expect(radio("Montante = ICMS ST ajustado")).toBeChecked();
         expect(radio("Montante = ICMS ST ajustado")).toHaveFocus();
         await usuario.click(salvar());
@@ -477,7 +477,7 @@ describe("mexer na chave", () => {
         });
         expect(campo("3ª coluna da chave, contábil")).toHaveTextContent("Empresa");
         expect(campo("3ª coluna da chave, contábil")).toHaveFocus();
-        expect(screen.queryByText(/9\.633/)).toBeNull(); // a contagem era de outra chave
+        expect(screen.queryByText(/9\.350/)).toBeNull(); // a contagem era de outra chave
         await usuario.click(salvar());
         expect(salvarSugestao).not.toHaveBeenCalled();
 
@@ -488,7 +488,7 @@ describe("mexer na chave", () => {
                         proposta({
                             chave: [NOTA, PERIODO, { ...DIVISAO, a: "empresa", tituloA: "Empresa" }],
                             contagem: { notasA: 10, emComum: 1, linhasA: 1, linhasB: 1, perdidas: 0 },
-                            valor: { clara: false, opcoes: [ST, { ...CONV, batem: 5, trocado: 1 }] },
+                            valor: { clara: false, opcoes: [ST, { ...AJUSTADO, batem: 5, trocado: 1 }] },
                         }),
                     ),
                 ),
@@ -809,10 +809,10 @@ describe("os textos", () => {
 
     it("por que o valor não vem marcado", () => {
         const com = (clara: boolean, ...opcoes: OpcaoDeValor[]) => porQueEscolher(proposta({ valor: { clara, opcoes } }));
-        expect(com(true, ST, CONV)).toBeNull();
+        expect(com(true, ST, AJUSTADO)).toBeNull();
         expect(com(false, opcao("frete", "Frete", 10))).toBe("A que mais bate não chega à metade das notas em comum. Escolha a certa.");
-        expect(com(false, ST, CONV, { ...FRETE, batem: 3 })).toBe("Mais de uma opção bate em muitas notas. Escolha a certa.");
-        expect(com(false, { ...ST, batem: 9_000 }, { ...CONV, batem: 4_500 })).toBe("Mais de uma opção bate em muitas notas. Escolha a certa.");
+        expect(com(false, ST, AJUSTADO, { ...FRETE, batem: 3 })).toBe("Mais de uma opção bate em muitas notas. Escolha a certa.");
+        expect(com(false, { ...ST, batem: 9_000 }, { ...AJUSTADO, batem: 4_500 })).toBe("Mais de uma opção bate em muitas notas. Escolha a certa.");
         expect(com(false, FRETE)).toBeNull();
     });
 });
