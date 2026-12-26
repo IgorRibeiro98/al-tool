@@ -2778,8 +2778,8 @@ describe("montar a regra pelos dados", () => {
         });
 
         it.each([
-            { so: "estorno", outra: "Marcar estornos", vazio: fiscal, cheio: contabil, busca: "?a=2", manda: { basesContabeis: [2], basesFiscais: [] }, linhas: "marcar estornos em 1.034 linhas contábeis", naoUsa: "Só marcar estornos não usa a base fiscal." },
-            { so: "cancelamento", outra: "Separar notas canceladas", vazio: contabil, cheio: fiscal, busca: "?b=5", manda: { basesContabeis: [], basesFiscais: [5] }, linhas: "separar notas canceladas em 1.024 linhas fiscais", naoUsa: "Só separar notas canceladas não usa a base contábil." },
+            { so: "estorno", outra: "Marcar estornos", vazio: fiscal, cheio: contabil, busca: "?a=2", manda: { basesContabeis: [2], basesFiscais: [] }, linhas: "marcar estornos em 1.034 linhas contábeis", naoUsa: "Só marcar estornos não usa a base fiscal. Marque uma base para montar a regra de conciliação pelos dados." },
+            { so: "cancelamento", outra: "Separar notas canceladas", vazio: contabil, cheio: fiscal, busca: "?b=5", manda: { basesContabeis: [], basesFiscais: [5] }, linhas: "separar notas canceladas em 1.024 linhas fiscais", naoUsa: "Só separar notas canceladas não usa a base contábil. Marque uma base para montar a regra de conciliação pelos dados." },
         ])("sem regra de conciliação e só com a de $so, dá para marcar o outro lado, que não vai no pedido", async ({ so, outra, vazio, cheio, busca, manda, linhas, naoUsa }) => {
             servidor.conciliacao = [];
             servidor[so === "estorno" ? "cancelamento" : "estorno"] = [];
@@ -2840,9 +2840,61 @@ describe("montar a regra pelos dados", () => {
             expect(naoE(nomesDe(LIVRO_11, tres), razao({}))).toBe(true);
             expect(naoE(nomesDe(LIVRO_11, tres), razao({ situacao: "reconhecida" }))).toBe(false);
             expect(naoE(nomesDe(LIVRO_11, tres), razao({ regras: ["estorno"] }))).toBe(false);
-            expect(naoE(nomesDe(LIVRO_11, tres), razao({ coluna: "de_outra_regra" }))).toBe(false);
+            // O servidor diz a coluna de origem, que pode não ser a da regra.
+            expect(naoE(nomesDe(LIVRO_11, tres), razao({ coluna: "a_origem" }))).toBe(true);
             expect(naoEDestasBases(undefined, daRegra)).toBe(false);
             expect(naoEDestasBases(conferencia(razao({})), undefined)).toBe(false);
+        });
+
+        it.each([
+            ["ABS", "abs_valor", "abs_vl_icms_st"],
+            ["Inverter", "inverter_a_valor", "inverter_vl_icms_st"],
+        ])("a coluna de valor %s que falta conta, pela origem", (_, a, b) => {
+            const semTodas = (nota: string, valor: string) => [nota, valor].map(faltando);
+            const daRegra = (chaveA: string[], chaveB: string[]): ConfigConciliacao => ({
+                id: 10,
+                base_contabil_id: 2,
+                base_fiscal_id: 5,
+                chaves_contabil: { CHAVE_1: chaveA },
+                chaves_fiscal: { CHAVE_1: chaveB },
+                coluna_conciliacao_contabil: a,
+                coluna_conciliacao_fiscal: b,
+            });
+            const conferencia = (...bases: NomesDaBase[]): ConferenciaDeNomes => ({ bases, impedimentos: [] });
+            const simples = daRegra(["nota"], ["n_nota"]);
+            expect(naoEDestasBases(conferencia(nomesDe(RAZAO_11, semTodas("nota", "valor")), nomesDe(LIVRO_11, semTodas("n_nota", "vl_icms_st"))), simples)).toBe(true);
+            // Só os valores faltam: metade.
+            expect(naoEDestasBases(conferencia(nomesDe(RAZAO_11, [faltando("valor")]), nomesDe(LIVRO_11, [faltando("vl_icms_st")])), simples)).toBe(false);
+            // Com a origem também na chave, as duas são uma: faltam três de quatro, e não de seis.
+            const comAOrigem = daRegra(["nota", "valor"], ["n_nota", "vl_icms_st"]);
+            expect(naoEDestasBases(conferencia(nomesDe(RAZAO_11, semTodas("nota", "valor")), nomesDe(LIVRO_11, [faltando("n_nota")])), comAOrigem)).toBe(true);
+        });
+
+        it("enquanto os nomes são conferidos de novo, o destaque fica como estava", async () => {
+            const nenhuma = { bases: [nomesDe(RAZAO_11, [faltando("nota")]), nomesDe(LIVRO_11, ["n_nota", "periodo", "vl_icms_st"].map(faltando))], impedimentos: [] };
+            vi.mocked(conferirNomes).mockResolvedValue(resposta(nenhuma));
+            servidor.conciliacao = [...servidor.conciliacao, { ...regra(11, "Outra regra"), ...chaves }];
+            const { usuario } = await abrir("?a=2&b=5");
+            await escolher(usuario, "Regra de conciliação", "Razão x Livro");
+            await waitFor(() => expect(convite(MONTAR)).toBeInTheDocument());
+
+            const nova = adiada();
+            vi.mocked(conferirNomes).mockReturnValue(nova.promessa);
+            await usuario.click(opcao(fiscal(), /^10\/2025/));
+            expect(convite(MONTAR)).toBeInTheDocument();
+            await act(async () => nova.responder(resposta(NADA_MUDOU)));
+            await waitFor(() => expect(convite(OUTRA)).toBeInTheDocument());
+
+            // O elo também espera, e de outra regra não se sabe nada.
+            const terceira = adiada();
+            vi.mocked(conferirNomes).mockReturnValue(terceira.promessa);
+            await usuario.click(opcao(contabil(), /^10\/2025/));
+            expect(convite(OUTRA)).toBeInTheDocument();
+            await act(async () => terceira.responder(resposta(nenhuma)));
+            await waitFor(() => expect(convite(MONTAR)).toBeInTheDocument());
+            vi.mocked(conferirNomes).mockReturnValue(adiada().promessa);
+            await escolher(usuario, "Regra de conciliação", "Outra regra");
+            expect(convite(OUTRA)).toBeInTheDocument();
         });
 
         it("só um nome a confirmar: o elo, e o painel dos nomes continua", async () => {
@@ -2981,8 +3033,12 @@ describe("montar a regra pelos dados", () => {
                 expect(escolhaDe("Regra de conciliação")).toHaveTextContent("Regra montada");
             });
 
-            it("o nome já escolhido para a regra dela não se perde", async () => {
+            it.each([
+                ["não se perde", false],
+                ["não se perde nem se a tela não conferia os nomes ao salvar, também depois de sair e voltar", true],
+            ])("o nome já escolhido para a regra dela %s", async (_, semConferir) => {
                 semCancelamento();
+                if (semConferir) servidor.estorno = [regra(20, "Por documento", 1), regra(21, "Por valor", 1)];
                 const situacao: ColunaComOutroNome = { ...VALOR, coluna: "situacao", titulo: "Situação", papel: "cancelamento", regras: ["cancelamento"], dinheiro: false };
                 vi.mocked(conferirNomes).mockResolvedValue(resposta({ ...NOMES, bases: [nomesDe(LIVRO_11, [VALOR, situacao])] }));
                 vi.mocked(getBaseColumns).mockResolvedValue(
@@ -2992,6 +3048,12 @@ describe("montar a regra pelos dados", () => {
                 const antes = await painelDosNomes();
                 await escolherColuna(usuario, antes, "VL_ICMS_ST", "Valor do ICMS ST");
                 await escolherColuna(usuario, antes, "Situação", "Status");
+                if (semConferir) {
+                    await usuario.click(etapa("Marcar estornos"));
+                    await sairEVoltar(usuario, () => usuario.click(within(contabil()).getByRole("button", { name: "Importar base contábil" })));
+                    expect(rodape()).toBe("Falta escolher a regra de estorno.");
+                    semPainel();
+                }
                 await montar(usuario);
                 await waitFor(() => expect(vi.mocked(conferirNomes).mock.lastCall![0].configConciliacaoId).toBe(77));
                 const depois = await painelDosNomes();

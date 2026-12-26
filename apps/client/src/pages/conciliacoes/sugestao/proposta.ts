@@ -1,4 +1,4 @@
-import { quantasLinhas, type Lado } from "@/lib/bases";
+import { quantasLinhas } from "@/lib/bases";
 import { inteiro } from "@/lib/formato";
 import { contem } from "@/lib/texto";
 import type { ConferenciaDeNomes } from "@/services/nomesService";
@@ -91,21 +91,23 @@ export function paraSalvar({ bases, cancelamento, estorno }: Proposta, lida: Lid
     };
 }
 
+/** O nome interno da coluna que o app cria a partir de outra. Os mesmos de `colunas_valor.py`. */
+const PREFIXOS_DAS_DERIVADAS = ["abs_", "inverter_a_", "inverter_"];
+
 /** A regra escolhida não acha mais da metade das colunas dela nestas bases. */
 export function naoEDestasBases(nomes: ConferenciaDeNomes | undefined, regra: ConfigConciliacao | undefined): boolean {
     if (!nomes || !regra) return false;
-    const doLado = (chaves: ConfigConciliacao["chaves_contabil"], valor: string | null) => new Set([...Object.values(chaves ?? {}).flat(), ...(valor ? [valor] : [])]);
-    const dela: Record<Lado, Set<string>> = {
-        a: doLado(regra.chaves_contabil, regra.coluna_conciliacao_contabil),
-        b: doLado(regra.chaves_fiscal, regra.coluna_conciliacao_fiscal),
+    const doLado = (chaves: ConfigConciliacao["chaves_contabil"], valor: string | null) => {
+        const dela = new Set([...Object.values(chaves ?? {}).flat(), ...(valor ? [valor] : [])]);
+        // A conferência fala da origem da ABS e da Inverter: com a origem também na regra, as duas são uma coluna só.
+        return [...dela].filter((c) => !PREFIXOS_DAS_DERIVADAS.some((p) => c.startsWith(p) && dela.has(c.slice(p.length)))).length;
     };
+    const total = doLado(regra.chaves_contabil, regra.coluna_conciliacao_contabil) + doLado(regra.chaves_fiscal, regra.coluna_conciliacao_fiscal);
     const faltam = nomes.bases.flatMap(({ lado, colunas }) =>
-        colunas
-            .filter((c) => c.situacao === "escolher" && c.regras.includes("conciliacao") && dela[lado].has(c.coluna))
-            .map((c) => `${lado} ${c.coluna}`),
+        colunas.filter((c) => c.situacao === "escolher" && c.regras.includes("conciliacao")).map((c) => `${lado} ${c.coluna}`),
     );
     // A que falta em duas bases do mesmo lado é uma só.
-    return new Set(faltam).size * 2 > dela.a.size + dela.b.size;
+    return new Set(faltam).size * 2 > total;
 }
 
 // ---------------------------------------------------------------- textos

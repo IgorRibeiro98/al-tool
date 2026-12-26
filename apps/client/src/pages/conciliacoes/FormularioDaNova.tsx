@@ -10,8 +10,6 @@ import { naoCriou, novoIdentificador } from "@/lib/envio";
 import { createConciliacao, type FaltaDeColuna, type PedidoDeConciliacao } from "@/services/conciliacaoService";
 import type { NomeConfirmado, QueServem } from "@/services/nomesService";
 import { COPIAS_DE_FORMATO } from "../bases/formato";
-import { oTipo } from "../regras/tipos";
-import { useReler } from "../regras/useRegras";
 import { AvisosDaNova } from "./AvisosDaNova";
 import { basesDoLado, podeUsar } from "./basesDaNova";
 import {
@@ -38,9 +36,10 @@ import { agrupar, jaValem, naLinha, noPainel, ondeFica, porConferir, type GrupoD
 import { montarPedido, oQueMudaOResultado } from "./pedido";
 import { RegrasDaNova } from "./RegrasDaNova";
 import { RodapeDaNova, type Recusa } from "./RodapeDaNova";
-import { PainelDaSugestao, type RegraParaUsar } from "./sugestao/PainelDaSugestao";
+import { PainelDaSugestao } from "./sugestao/PainelDaSugestao";
 import { naoEDestasBases } from "./sugestao/proposta";
-import { DO_LADO, motivoDoLado, oQueVaiAcontecer, PASSOS, problemasDe } from "./textosDaNova";
+import { useRegraSalva } from "./sugestao/useRegraSalva";
+import { DO_LADO, MARQUE_PARA_MONTAR, motivoDoLado, oQueVaiAcontecer, PASSOS, problemasDe } from "./textosDaNova";
 import { useNomes, useQueServem } from "./useNomes";
 import { recarregarSeAtrasada, telaAtrasada } from "./useNova";
 
@@ -92,10 +91,14 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
     const [faltas, setFaltas] = useState<Falta[]>([]);
     const [recusa, setRecusa] = useState<Recusa | null>(null);
     const [nomesEscolhidos, setNomesEscolhidos] = useState<NomesEscolhidos>(state?.nova?.nomes ?? {});
+    /** As etapas cuja regra pedia a coluna de cada resposta em `nomesEscolhidos`. */
+    const [quemPedia, setQuemPedia] = useState(state?.nova?.quemPedia ?? {});
     /** As bases que tinham nomes por conferir quando a pessoa clicou em Conciliar. */
     const [cobradas, setCobradas] = useState<number[]>([]);
     const [nomesRecusados, setNomesRecusados] = useState<NomesRecusados | null>(null);
     const [tentou, setTentou] = useState(false);
+    /** O que a última conferência de nomes disse da regra de conciliação: se ela não é das bases. */
+    const [conferida, setConferida] = useState<{ regra?: number; naoE: boolean } | null>(null);
     /** O painel que monta a regra pelos dados está aberto. */
     const [montando, setMontando] = useState(false);
     /** A regra montada nele, até a pessoa mudar alguma coisa. */
@@ -172,45 +175,26 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
         setMontada(null);
     };
 
-    const reler = useReler();
-    // O painel chama a de quando a pessoa clicou, e a tela pode ter mudado até a resposta chegar.
-    const escolherASalva = useRef<(salva: RegraParaUsar) => void>(() => {});
-    useEffect(() => {
-        escolherASalva.current = (salva) => {
-            const decidiu = (etapa: EtapaConciliacao) => salva[etapa] !== undefined;
-            const todas = ETAPAS.map((e) => e.id);
-            mudar({
-                // Da desmarcada, a regra de antes fica no campo.
-                ...Object.fromEntries(todas.filter(decidiu).map((etapa) => [etapa, salva[etapa] ?? escolha[etapa]])),
-                etapas: todas.filter((etapa) => (decidiu(etapa) ? salva[etapa] != null : etapas.includes(etapa))),
-            });
-            // As respostas às perguntas das regras de antes não servem. Ficam as das etapas em que nada mudou.
-            const ficam = nomes?.bases.flatMap((b) => b.colunas.filter((c) => !c.regras.some(decidiu)).map((c) => ondeFica(b.baseId, c.coluna))) ?? [];
-            setNomesEscolhidos((antes) => Object.fromEntries(Object.entries(antes).filter(([onde]) => ficam.includes(onde))));
+    const usarASalva = useRegraSalva({
+        escolha,
+        mudar,
+        aoEscolher: ({ conciliacao }, decidiu) => {
+            // As respostas às perguntas das regras de antes não servem. Ficam as das etapas em que nada mudou. Sem a
+            // conferência de agora, vale quem pedia a coluna quando a pessoa respondeu.
+            const pedem = { ...quemPedia };
+            nomes?.bases.forEach((b) => b.colunas.forEach((c) => (pedem[ondeFica(b.baseId, c.coluna)] = c.regras)));
+            setNomesEscolhidos((antes) => Object.fromEntries(Object.entries(antes).filter(([onde]) => pedem[onde] && !pedem[onde].some(decidiu))));
             setCobradas([]);
-            setMontada(salva.conciliacao);
-        };
+            setMontada(conciliacao);
+        },
     });
-    /** Rejeita se a tela não puder usar a regra. */
-    const usarASalva = async (salva: RegraParaUsar) => {
-        // `vigente` descarta a que não está na lista.
-        const valem = await Promise.all(
-            PASSOS.map(async ({ id: etapa }) => {
-                const lista = await reler(oTipo(etapa));
-                return salva[etapa] == null || lista.some((r) => r.id === salva[etapa] && (r.ativa == null || !!r.ativa));
-            }),
-        );
-        void cache.invalidateQueries({ queryKey: [oTipo("chaves").chave] });
-        if (valem.includes(false)) throw new Error("a regra salva não está entre as ativas");
-        escolherASalva.current(salva);
-    };
 
     // Sair para corrigir uma regra e voltar não pode perder nada: as bases ficam no endereço, e o resto, na entrada
     // do histórico. Em texto, para o efeito só agir quando algo muda de verdade.
     const mexeuNasBases = LADOS.some((lado) => escolhida[lado] !== inicial.escolha[lado]);
     const busca = mexeuNasBases ? comAsBases(inicial.busca, escolhida) : inicial.busca;
     const trocadas = ETAPAS.map((e) => e.id).filter((etapa) => seguida.escolha[etapa] !== escolhida[etapa]);
-    const guardada = JSON.stringify({ ...paraGuardar({ ...escolhida, nome: escrito ?? "" }, regras, marcadas), nomes: nomesEscolhidos, tocadas, trocadas });
+    const guardada = JSON.stringify({ ...paraGuardar({ ...escolhida, nome: escrito ?? "" }, regras, marcadas), nomes: nomesEscolhidos, quemPedia, tocadas, trocadas });
     useEffect(() => {
         navegar({ search: busca }, { replace: true, state: { nova: JSON.parse(guardada) } });
     }, [busca, guardada, navegar]);
@@ -301,7 +285,9 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
     };
 
     const escolherNome = (grupo: GrupoDeNomes, coluna: string, usar: string) => {
-        fixar(grupo.colunas.find((c) => c.coluna === coluna)?.regras ?? []);
+        const pedem = grupo.colunas.find((c) => c.coluna === coluna)?.regras ?? [];
+        fixar(pedem);
+        setQuemPedia((antes) => ({ ...antes, ...Object.fromEntries(grupo.bases.map((b) => [ondeFica(b.id, coluna), pedem])) }));
         setNomesEscolhidos((antes) => ({ ...antes, ...Object.fromEntries(grupo.bases.map((b) => [ondeFica(b.id, coluna), usar])) }));
         setNomesRecusados(null);
         setRecusa(null);
@@ -342,40 +328,47 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
     const enviada = envio.isPending || envio.isSuccess;
 
     const lida = (b: Base) => !!b.tabela_sqlite && !lendo(b);
+    const semRegra = ativas(regras, "conciliacao").length === 0;
+    // Até a conferência de agora chegar, vale a anterior da mesma regra: o convite não vai e volta.
+    if (nomes && !deAntes && etapas.includes("conciliacao")) {
+        const agora = { regra: escolha.conciliacao, naoE: naoEDestasBases(nomes, regras.conciliacao.find((r) => r.id === escolha.conciliacao)) };
+        if (agora.regra !== conferida?.regra || agora.naoE !== conferida?.naoE) setConferida(agora);
+    }
     const convite = LADOS.every((l) => marcadas[l].some(lida)) && {
-        destaque:
-            ativas(regras, "conciliacao").length === 0 ||
-            naoEDestasBases(deAntes ? undefined : nomes, regras.conciliacao.find((r) => r.id === escolha.conciliacao)),
+        destaque: semRegra || (!!conferida?.naoE && conferida.regra === escolha.conciliacao),
         travado: gravandoNomes || copiandoFormato || enviada,
         aoAceitar: () => setMontando(true),
     };
 
-    const lado = (qual: Lado) => (
-        <LadoDaNova
-            lado={qual}
-            titulo={`${id}-${qual}`}
-            bases={basesDoLado(bases, qual)}
-            marcadas={marcadas[qual]}
-            aoMarcar={(i, sim) => mudar({ [qual]: sim ? [...escolhida[qual], i] : escolhida[qual].filter((outra) => outra !== i) })}
-            semUso={motivoDoLado(etapas, qual)}
-            // Sem regra de conciliação, as bases dos dois lados servem para montar uma.
-            apagaSemUso={ativas(regras, "conciliacao").length > 0}
-            problema={visiveis[qual]}
-            impedimento={impedimento(qual)}
-            faltas={dasRegras(faltas, escolha).filter((f) => f.lado === qual)}
-            grupos={grupos[qual]}
-            nomes={{
-                escolhidos: nomesEscolhidos,
-                cobradas,
-                esperando: deAntes || copiandoFormato,
-                recusados: noLugar ?? null,
-                aoEscolher: escolherNome,
-                aoConfirmar: confirmarNomes,
-                regras: etapas.flatMap((tipo) => (escolha[tipo] ? [{ tipo, id: escolha[tipo] }] : [])),
-            }}
-            formato={{ travada: gravandoNomes || enviada, aoMudar: formatoMudou }}
-        />
-    );
+    const lado = (qual: Lado) => {
+        const motivo = motivoDoLado(etapas, qual);
+        return (
+            <LadoDaNova
+                lado={qual}
+                titulo={`${id}-${qual}`}
+                bases={basesDoLado(bases, qual)}
+                marcadas={marcadas[qual]}
+                aoMarcar={(i, sim) => mudar({ [qual]: sim ? [...escolhida[qual], i] : escolhida[qual].filter((outra) => outra !== i) })}
+                semUso={motivo && semRegra ? `${motivo} ${MARQUE_PARA_MONTAR}` : motivo}
+                // Sem regra de conciliação, as bases dos dois lados servem para montar uma.
+                apagaSemUso={!semRegra}
+                problema={visiveis[qual]}
+                impedimento={impedimento(qual)}
+                faltas={dasRegras(faltas, escolha).filter((f) => f.lado === qual)}
+                grupos={grupos[qual]}
+                nomes={{
+                    escolhidos: nomesEscolhidos,
+                    cobradas,
+                    esperando: deAntes || copiandoFormato,
+                    recusados: noLugar ?? null,
+                    aoEscolher: escolherNome,
+                    aoConfirmar: confirmarNomes,
+                    regras: etapas.flatMap((tipo) => (escolha[tipo] ? [{ tipo, id: escolha[tipo] }] : [])),
+                }}
+                formato={{ travada: gravandoNomes || enviada, aoMudar: formatoMudou }}
+            />
+        );
+    };
 
     return (
         <>

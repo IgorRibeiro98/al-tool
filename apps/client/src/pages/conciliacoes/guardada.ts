@@ -18,6 +18,8 @@ export type Guardada = {
     bases: Record<Lado, BaseDoJob[]>;
     /** Os nomes de coluna escolhidos e ainda não gravados. */
     nomes?: NomesEscolhidos;
+    /** As etapas cuja regra pedia a coluna de cada um deles. */
+    quemPedia?: Record<string, EtapaConciliacao[]>;
     /** As etapas cuja regra não segue mais as bases. Sem isto (entrada de antes de elas seguirem), nenhuma segue. */
     tocadas?: EtapaConciliacao[];
     /** As etapas em que a tela mostrava outra regra, e não a de `decisoes`, porque segue as bases. */
