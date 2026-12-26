@@ -1024,7 +1024,8 @@ A proposta diz quantas notas em comum pela principal ficam sem par com a chave i
 - Candidatas: as de dinheiro que não estão na chave, menos as que parecem alíquota (nada passa de
   R$ 1,00, ou até 20 valores diferentes, nenhum acima de 100, com 10 linhas ou mais para cada um).
 - Para cada par, contam-se as notas em que a soma dos dois lados bate até R$ 1,00. Nota que soma zero
-  num dos lados não conta.
+  num dos lados não conta. A contagem é de antes das etapas: inclui as notas que o cancelamento tira
+  depois. Na base de demonstração, 2.441 na proposta são 2.424 conciliadas e 17 canceladas.
 - **Clara** (vem preenchida): a primeira bate em ao menos metade das notas em comum, e a segunda em
   menos da metade do que a primeira.
 - **Em dúvida** (todos os outros casos): nada vem marcado, e é preciso escolher para salvar. Aparecem
@@ -1052,7 +1053,9 @@ A proposta diz quantas notas em comum pela principal ficam sem par com a chave i
 - As colunas da chave podem ser trocadas; as de proteção, também tiradas ou acrescentadas.
 - A coluna de valor pode ser qualquer uma das duas bases, e o sinal pode ser ligado ou desligado.
 - Cancelamento e estorno só se marcam ou desmarcam: as colunas deles se trocam depois, em Regras.
-- Mudar a chave ou o valor refaz as contagens, e até elas chegarem não dá para salvar.
+- Mudar a chave refaz as contagens. Escolher outro valor só as refaz se o par ainda não foi contado, ou
+  se há estorno na proposta e a coluna da contábil é outra: a soma do estorno a segue. Até as contagens
+  chegarem, não dá para salvar.
 
 #### Espera, cancelamento e mensagens
 
