@@ -23,6 +23,9 @@ export function motivoDoLado(etapas: EtapaConciliacao[], lado: Lado): string | n
     return usaLado(etapas, lado) ? null : `Só ${verboDe(etapas[0])} não usa a ${DO_LADO[lado].base}.`;
 }
 
+/** Sem regra de conciliação, a base do lado que nenhuma etapa usa ainda serve para isto. */
+export const MARQUE_PARA_MONTAR = "Marque uma base para montar a regra de conciliação pelos dados.";
+
 /** Com mais de uma marcada de um lado, quais são: numa lista comprida, nem todas estão à vista. */
 export function basesJuntas(bases: Base[]): string {
     const meses = cadaPeriodo(bases.flatMap((b) => b.periodoChave ?? []));

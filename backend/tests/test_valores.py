@@ -7,7 +7,14 @@ import pytest
 from cenario import Cenario
 
 from altool.domain.valores import esta_vazio, ler_valor
-from altool.engine.sql_valores import ilegivel_sql, usa_ponto_milhar, valor_sql, vazio_sql
+from altool.engine.sql_valores import (
+    ilegivel_sql,
+    usa_ponto_milhar,
+    usam_ponto_milhar,
+    valor_ou_zero_sql,
+    valor_sql,
+    vazio_sql,
+)
 
 NBSP = "\u00a0"
 CASOS = [
@@ -49,6 +56,16 @@ def test_ponto_milhar(texto: str, esperado: float) -> None:
     assert _sql(valor_sql("x", ponto_milhar=True), texto) == esperado
 
 
+@pytest.mark.parametrize("texto", [
+    *(t for t, _ in CASOS), *VAZIOS, "-1.234", "1.234,5", "-1.234.567,8", "1234.567", "12.34", "-5.",
+    "1234.567,8", "1.23,4", "1_000", "nan", "inf", "1e400", "-0", "- 5", "5-", "\u0661"])
+@pytest.mark.parametrize("milhar", [False, True])
+def test_valor_ou_zero_e_o_mesmo_valor(texto: str | None, milhar: bool) -> None:
+    lido = _sql(valor_sql("x", ponto_milhar=milhar), texto)
+    esperado = 0.0 if lido is None and esta_vazio(texto) else lido
+    assert _sql(valor_ou_zero_sql("x", ponto_milhar=milhar), texto) == esperado
+
+
 @pytest.mark.parametrize("coluna,esperado", [
     (["1.234", "5,50"], True), (["1.234", "-1.005,50"], True), (["1.234", "5.5"], False),
     (["1.234"], False), (["10.125", "5,50", "87.35"], False), ([], False), ([None], False),
@@ -70,6 +87,27 @@ def _concilia(tmp_path, a: list, b: list) -> tuple[Cenario, int]:  # type: ignor
 
 OK = ("01_Conciliado", "Conciliado")
 ILEGIVEL = ("04_Não Avaliado", "Valor ilegível")
+
+
+def test_usam_ponto_milhar_diz_o_mesmo_de_cada_coluna() -> None:
+    escritas = [
+        ["1.234", "87,35"], ["1.234,56"], ["(1.234,56)"], ["1.234,56-"], ["R$ 1.234,00"],
+        ["-1.234,5", None], ["1,234.56"], ["1,234"], ["1,234", "2.5"], ["1.234"], ["1.234", "87.35"],
+        ["1.234,56", "87.35"], ["87.35", "3"], ["a, b"], ["a, b", "1.234"], [",50"], ["5,"],
+        ["1\u00a0234,56"], ["1.5E-2", "2,5"], ["", None, "-"], [None], ["1，5"], ["1.234.567"],
+    ]
+    con = duckdb.connect()
+    colunas = [f"c{i}" for i in range(len(escritas))]
+    con.execute(f"CREATE TABLE t ({', '.join(f'{c} VARCHAR' for c in colunas)})")
+    for linha in range(3):
+        con.execute(f"INSERT INTO t VALUES ({', '.join('?' * len(colunas))})",
+                    [x[linha] if linha < len(x) else None for x in escritas])
+    uma_a_uma = [c for c in colunas if usa_ponto_milhar(con, "t", c)]
+    assert usam_ponto_milhar(con, "t", colunas) == uma_a_uma
+    assert 0 < len(uma_a_uma) < len(colunas)
+    assert usam_ponto_milhar(con, "t", []) == []
+    con.execute("DELETE FROM t")
+    assert usam_ponto_milhar(con, "t", colunas) == []
 
 
 def test_milhar_br_concilia(tmp_path) -> None:  # type: ignore[no-untyped-def]

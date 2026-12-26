@@ -27,7 +27,7 @@ SEM_MEMORIA = (
     "disco e tente de novo. Se continuar, divida o arquivo em partes menores, por exemplo por mês.")
 
 
-def _faltou_memoria(erro: Exception) -> bool:
+def faltou_memoria(erro: Exception) -> bool:
     """O DuckDB usa o disco quando a memória acaba; com o disco cheio, a falha é de gravação."""
     return isinstance(erro, duckdb.OutOfMemoryException) or (
         isinstance(erro, duckdb.IOException) and "could not write" in str(erro).lower())
@@ -79,20 +79,20 @@ def process_pending_once(store: MetadataStore, table: str, process: JobProcessor
         mark(store, table, int(job["id"]), "DONE")
     except Exception as e:
         mark(store, table, int(job["id"]), "FAILED",
-             SEM_MEMORIA if _faltou_memoria(e) else str(e) or "erro")
+             SEM_MEMORIA if faltou_memoria(e) else str(e) or "erro")
     return True
 
 
 INTERROMPIDO = "Interrompido: o aplicativo foi fechado durante a execução. Rode novamente."
-_FILAS = ("ingest_jobs", "jobs_conciliacao", "export_jobs", "atribuicao_runs",
-          "atribuicao_export_jobs", "derived_column_jobs")
+FILAS = ("ingest_jobs", "jobs_conciliacao", "export_jobs", "atribuicao_runs",
+         "atribuicao_export_jobs", "derived_column_jobs")
 
 
 def recuperar_interrompidos(store: MetadataStore) -> int:
     """Ao abrir o app, nada pode estar em execução: o que ficou RUNNING foi interrompido."""
     n = 0
     with store.tx() as con:
-        for fila in _FILAS:
+        for fila in FILAS:
             n += con.execute(
                 f"UPDATE {fila} SET status='FAILED', erro=?, updated_at=datetime('now') "
                 "WHERE status='RUNNING'", (INTERROMPIDO,)).rowcount

@@ -130,7 +130,7 @@ class KeysService:
             limpar(con)
 
     def create_key(
-        self, *, nome: str, base_tipo: str, base_subtipo: str, columns: list[str],
+        self, *, nome: str, base_tipo: str, base_subtipo: str | None, columns: list[str],
         descricao: str | None = None,
     ) -> dict[str, Any]:
         with self._store.tx() as con:
