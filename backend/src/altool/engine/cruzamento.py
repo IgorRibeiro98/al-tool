@@ -51,6 +51,7 @@ MAX_PERDA = 0.001  # das notas que batem
 NOTAS_NA_AMOSTRA = 2_000  # mais ou menos
 MIN_MANTIDO_NA_AMOSTRA = 0.95  # abaixo de `MIN_MANTIDO`: a amostra só descarta o que passa longe
 MIN_DE_DATAS = 0.95  # dos valores diferentes, para a coluna ser de datas
+MIN_DE_DATAS_CURTAS = 10  # diferentes, como "05.01.30": com menos, são códigos
 ANOS = range(1990, 2101)  # de uma data; "10.01.0100" é um código
 MIN_FORA_DO_COMUM = 0.5  # das notas com um valor que não é o mais comum, as que concordam
 
@@ -499,12 +500,13 @@ def _dia(texto: str) -> date | None:
         return None
 
 
-def _dias(vistos: frozenset[str]) -> list[date]:
-    """Dos valores, os que são uma data com dia."""
+def _dias(vistos: frozenset[str], *, poucas: bool = False) -> list[date]:
+    """Dos valores, os que são uma data com dia. `poucas`: as curtas valem mesmo sem ser dez."""
     dias = {x: _dia(x) for x in vistos}
     # Um código também se escreve assim. Se um deles não pode ser data, nenhum é.
     numeros = all(int(x[:4]) in ANOS for x in vistos if _8_DIGITOS.fullmatch(x))
-    pares = all(dias[x] for x in vistos if _3_PARES.fullmatch(x))
+    curtas = [x for x in vistos if _3_PARES.fullmatch(x)]
+    pares = (poucas or len(curtas) >= MIN_DE_DATAS_CURTAS) and all(dias[x] for x in curtas)
     return [dia for x, dia in dias.items() if dia and (numeros or not _8_DIGITOS.fullmatch(x))
             and (pares or not _3_PARES.fullmatch(x))]
 
@@ -515,8 +517,9 @@ def _e_data(titulo: str, vistos: frozenset[str]) -> bool:
     O período escrito como o primeiro dia do mês continua sendo período. Escrito como o último, ou
     como um dia só, precisa do título.
     """
-    dias = _dias(vistos)
-    if "periodo" in dobrar(titulo) and (
+    periodo = "periodo" in dobrar(titulo)
+    dias = _dias(vistos, poucas=periodo)
+    if periodo and (
             len(vistos) == 1 or all((x + timedelta(days=1)).day == 1 for x in dias)):
         return False
     return ao_menos(len(dias), MIN_DE_DATAS, len(vistos)) and any(x.day != 1 for x in dias)

@@ -799,6 +799,8 @@ def test_numero_de_8_digitos_so_e_data_se_todos_podem_ser(
     ["1000-01-10", "1000-01-11", "1000-02-10"],
     ["10.01.10", "10.01.11", "10.13.10"],  # o mês 13 não existe: nenhum é data
     ["10-01-10", "10-01-11", "32-01-10"],
+    ["10.01.10", "10.02.10", "11.01.10"],  # todos existem, mas são poucos
+    ["10-01-10", "10-02-10", "11-01-10"],
 ])
 def test_codigo_de_tres_partes_nao_e_data(
     con: duckdb.DuckDBPyConnection, codigos: list[str]
@@ -809,8 +811,29 @@ def test_codigo_de_tres_partes_nao_e_data(
     assert protecoes(con, a, b, NOTA) == [("divisao", "divisao")]
 
 
-def test_codigo_que_termina_em_0001_nao_e_periodo(con: duckdb.DuckDBPyConnection) -> None:
-    divisao = [f"01.0{i % 2 + 1}.0001" for i in range(N)]
+@pytest.mark.parametrize("escrita", ["{:02d}.01.30", "{:02d}-01-30"])
+@pytest.mark.parametrize("dias,entra", [(9, True), (10, False)])
+def test_data_curta_precisa_de_dez_valores(
+    con: duckdb.DuckDBPyConnection, escrita: str, dias: int, entra: bool
+) -> None:
+    dia = [escrita.format(i % dias + 1) for i in range(N)]
+    a, b = _lado(con, "a", nota=_notas(), emissao=dia), _lado(con, "b", nf=_notas(), emissao=dia)
+    assert protecoes(con, a, b, NOTA) == ([("emissao", "emissao")] if entra else [])
+
+
+def test_periodo_no_titulo_com_poucas_datas_curtas_nao_entra(
+    con: duckdb.DuckDBPyConnection
+) -> None:
+    dia = [f"{i % 3 + 5:02d}.01.30" for i in range(N)]
+    a, b = _lado(con, "a", nota=_notas(), periodo=dia), _lado(con, "b", nf=_notas(), periodo=dia)
+    assert protecoes(con, a, b, NOTA) == []
+
+
+@pytest.mark.parametrize("codigo", ["01.0{}.0001", "01.0{}.10", "01-0{}-10"])
+def test_codigo_como_primeiro_dia_do_mes_nao_e_periodo(
+    con: duckdb.DuckDBPyConnection, codigo: str
+) -> None:
+    divisao = [codigo.format(i % 2 + 1) for i in range(N)]
     mes = ["01/2030"] * N
     a = _lado(con, "a", nota=_notas(), divisao=divisao, periodo=mes)
     b = _lado(con, "b", nf=_notas(), divisao=divisao, periodo=mes)

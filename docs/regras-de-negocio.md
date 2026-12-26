@@ -1014,7 +1014,8 @@ também nas linhas e nas notas em que o valor não é o mais comum.
 
 Coluna de data com dia nunca protege a chave, porque cada base pode lançar o mesmo documento em outro
 dia. O período continua valendo: mês e ano, o primeiro dia de cada mês ou, com "período" no título, o
-último dia de cada mês ou uma data só.
+último dia de cada mês ou uma data só. Com ano de dois dígitos e ponto ou traço (`05.01.30`), só é data
+com ao menos 10 valores diferentes, ou com "período" no título: um código de divisão tem a mesma forma.
 
 A proposta diz quantas notas em comum pela principal ficam sem par com a chave inteira.
 
@@ -1090,6 +1091,7 @@ já existe e marcação das colunas de dinheiro na base.
 | `MIN_BATIDAS` / `MIN_DA_PROVA` / `VEZES_A_PRIMEIRA` | 10 notas / 50% / 2 | `engine/cruzamento.py` |
 | `AMOSTRA` | até 3.000 linhas | `engine/cruzamento.py` |
 | `MAX_PROTECOES` / `MAX_VALORES` | 3 colunas / 200 valores | `engine/cruzamento.py` |
+| `MIN_DE_DATAS_CURTAS` | 10 valores | `engine/cruzamento.py` |
 | `MIN_MANTIDO` / `MAX_PERDA` | 99% / 0,1% | `engine/cruzamento.py` |
 | `MIN_CLARO` / `MAX_DA_SEGUNDA` | 50% / 50% | `engine/valores_da_regra.py` |
 | `MAX_OPCOES` / `DIFERENCA` | 5 opções / R$ 1,00 | `engine/valores_da_regra.py` |
