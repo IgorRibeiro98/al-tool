@@ -27,7 +27,8 @@ export function EscolhaDeRegra({ rotulo, regras, escolhida, aoEscolher, opcional
             open={aberta && !travada}
             onOpenChange={(abrir) => setAberta(abrir && !travada)}
             value={atual ? String(atual.id) : opcional ? NENHUMA : ""}
-            onValueChange={(valor) => aoEscolher(valor === NENHUMA ? undefined : Number(valor))}
+            // Quando a escolhida entra na lista junto com a escolha, o Radix avisa um valor vazio, que ninguém escolheu.
+            onValueChange={(valor) => valor && aoEscolher(valor === NENHUMA ? undefined : Number(valor))}
             disabled={desabilitada}
         >
             <SelectTrigger

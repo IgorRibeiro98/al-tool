@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ELO } from "@/components/razonete/estilo";
 import { Opcao } from "@/components/razonete/Opcao";
+import { buttonVariants } from "@/components/ui/button";
 import { ETAPAS } from "@/lib/etapas";
 import { cn } from "@/lib/utils";
 import { enderecoDaRegra } from "../regras/tipos";
@@ -13,6 +14,14 @@ import { useGravandoNomes } from "./gravandoNomes";
 import { Problema } from "./Problema";
 import { PASSOS, type Problemas } from "./textosDaNova";
 
+/** Para montar a regra de conciliação pelos dados das bases marcadas. */
+export type Convite = {
+    /** Não há regra, ou a escolhida não é destas bases. */
+    destaque: boolean;
+    travado: boolean;
+    aoAceitar: () => void;
+};
+
 type RegrasDaNovaProps = {
     regras: Regras;
     escolha: Escolha;
@@ -20,10 +29,14 @@ type RegrasDaNovaProps = {
     porServir: EtapaConciliacao[];
     aoMudar: (campos: Partial<Escolha>) => void;
     problemas: Problemas;
+    /** Nulo sem uma base lida em cada lado. */
+    convite: Convite | null;
+    /** A regra de conciliação escolhida acabou de ser montada pelos dados. */
+    montada: boolean;
 };
 
 /** O que fazer com as bases e com qual regra. */
-export function RegrasDaNova({ regras, escolha, porServir, aoMudar, problemas }: RegrasDaNovaProps) {
+export function RegrasDaNova({ regras, escolha, porServir, aoMudar, problemas, convite, montada }: RegrasDaNovaProps) {
     const id = useId();
     const travada = useGravandoNomes();
     const marcar = (etapa: EtapaConciliacao, sim: boolean) =>
@@ -37,6 +50,10 @@ export function RegrasDaNova({ regras, escolha, porServir, aoMudar, problemas }:
                 const problema = problemas[etapa];
                 const serviu = marcada && porServir.includes(etapa) ? opcoes.find((r) => r.id === escolha[etapa]) : undefined;
                 const doPasso = `${id}-${etapa}`;
+                const vazia = opcoes.length === 0;
+                const daMontada = etapa === "conciliacao" && marcada && montada ? opcoes.find((r) => r.id === escolha[etapa]) : undefined;
+                const recado = daMontada ? "Regra salva e escolhida" : serviu && "Todas as colunas desta regra existem nestas bases";
+                const oferta = etapa === "conciliacao" && (vazia || marcada) ? convite : null;
                 return (
                     <div key={etapa}>
                         <Opcao
@@ -44,21 +61,12 @@ export function RegrasDaNova({ regras, escolha, porServir, aoMudar, problemas }:
                             detalhe={detalhe}
                             marcada={marcada}
                             aoMudar={(sim) => marcar(etapa, sim)}
-                            desabilitada={opcoes.length === 0}
+                            desabilitada={vazia}
                             travada={travada}
-                            explicadaPor={opcoes.length === 0 ? `${doPasso}-motivo` : undefined}
+                            explicadaPor={vazia ? `${doPasso}-motivo` : undefined}
                         />
                         <div className="pl-9 pr-2.5 pt-0.5">
-                            {opcoes.length === 0 ? (
-                                <p className="text-[13px] leading-5">
-                                    <span id={`${doPasso}-motivo`}>
-                                        {regras[etapa].length > 0 ? `Nenhuma regra de ${regra} está ativa.` : `Ainda não há regra de ${regra}.`}
-                                    </span>{" "}
-                                    <Link to={enderecoDaRegra(etapa, "nova")} state={DE_NOVA_CONCILIACAO} className={cn(ELO, "inline-flex min-h-7 items-center")}>
-                                        Criar regra de {regra}
-                                    </Link>
-                                </p>
-                            ) : (
+                            {!vazia && (
                                 <div data-problema={problema && ""}>
                                     <span id={`${doPasso}-rotulo`} className="mb-0.5 block text-[13px] leading-5 text-muted-foreground">
                                         Regra de {regra}
@@ -72,11 +80,11 @@ export function RegrasDaNova({ regras, escolha, porServir, aoMudar, problemas }:
                                         erro={problema && `${doPasso}-erro`}
                                     />
                                     {/* Sempre na tela, como em `NomesConferidos`. O nome é para quem não vê a regra trocar. */}
-                                    <p role="status" className={cn("text-pretty text-[13px] leading-5", serviu && "mt-1")}>
-                                        {serviu && (
+                                    <p id={`${doPasso}-recado`} role="status" className={cn("text-pretty text-[13px] leading-5", recado && "mt-1")}>
+                                        {recado && (
                                             <>
-                                                <span className="sr-only">{nomeDaRegra(serviu)}. </span>
-                                                <span>Todas as colunas desta regra existem nestas bases</span>
+                                                <span className="sr-only">{nomeDaRegra((daMontada ?? serviu)!)}. </span>
+                                                <span>{recado}</span>
                                             </>
                                         )}
                                     </p>
@@ -84,6 +92,36 @@ export function RegrasDaNova({ regras, escolha, porServir, aoMudar, problemas }:
                                         <Problema id={`${doPasso}-erro`} className="mt-1.5 font-semibold">
                                             {problema}
                                         </Problema>
+                                    )}
+                                </div>
+                            )}
+                            {/* Um lugar só, com regra ou sem: o botão que abriu o painel recebe o foco de volta. */}
+                            {(vazia || oferta) && (
+                                <div className="flex flex-wrap items-center gap-x-3 text-[13px] leading-5">
+                                    {vazia && (
+                                        <span id={`${doPasso}-motivo`} className={cn(oferta && "basis-full")}>
+                                            {regras[etapa].length > 0 ? `Nenhuma regra de ${regra} está ativa.` : `Ainda não há regra de ${regra}.`}
+                                        </span>
+                                    )}
+                                    {oferta && (
+                                        <button
+                                            type="button"
+                                            aria-disabled={oferta.travado || undefined}
+                                            // Com o painel aberto, o leitor não anuncia o recado: diz ao devolver o foco.
+                                            aria-describedby={daMontada && `${doPasso}-recado`}
+                                            onClick={() => !oferta.travado && oferta.aoAceitar()}
+                                            className={cn(
+                                                oferta.destaque ? cn(buttonVariants({ size: "sm" }), "my-1") : cn(ELO, "inline-flex min-h-7 items-center"),
+                                                "aria-disabled:cursor-default aria-disabled:opacity-50",
+                                            )}
+                                        >
+                                            {oferta.destaque ? "Montar regra pelos dados" : "Montar outra pelos dados"}
+                                        </button>
+                                    )}
+                                    {vazia && (
+                                        <Link to={enderecoDaRegra(etapa, "nova")} state={DE_NOVA_CONCILIACAO} className={cn(ELO, "inline-flex min-h-7 items-center")}>
+                                            Criar regra de {regra}
+                                        </Link>
                                     )}
                                 </div>
                             )}

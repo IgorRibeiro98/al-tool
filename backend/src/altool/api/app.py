@@ -25,12 +25,14 @@ from ..services import retroativo
 from ..services.atribuicoes import AtribuicaoService
 from ..services.avisos import AvisosService
 from ..services.bases import BasesService
+from ..services.buscas import Buscas
 from ..services.conciliacoes import ConciliacaoService
 from ..services.configs import ConfigsService
 from ..services.jobs import SEM_MEMORIA, JobWorker, recuperar_interrompidos
 from ..services.keys import KeysService
 from ..services.licensing import LicensingService
 from ..services.maintenance import MaintenanceService
+from ..services.sugestao_de_regra import SugestaoDeRegra
 from .routers.atribuicoes import router as atribuicoes_router
 from .routers.bases import router as bases_router
 from .routers.conciliacoes import router as conciliacoes_router
@@ -40,6 +42,7 @@ from .routers.keys import keys_pairs_router, keys_router
 from .routers.license import router as license_router
 from .routers.maintenance import router as maintenance_router
 from .routers.nomes_de_coluna import router as nomes_de_coluna_router
+from .routers.sugestao_de_regra import router as sugestao_de_regra_router
 
 
 def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = None) -> FastAPI:
@@ -54,6 +57,8 @@ def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = No
     conciliacoes = ConciliacaoService(store, data, configs)
     atribuicoes = AtribuicaoService(store, data, keys)
     maintenance = MaintenanceService(store, data)
+    sugestao = SugestaoDeRegra(store, data, keys, configs)
+    buscas = Buscas(store, data, sugestao)
     worker = JobWorker(store, [
         ("ingest_jobs", lambda row: bases.process_ingest(int(row["base_id"]))),
         ("jobs_conciliacao", conciliacoes.process),
@@ -75,6 +80,7 @@ def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = No
             yield
         finally:
             fechando.set()
+            buscas.parar()
             antigos.join(timeout=2.0)
             worker.stop()
 
@@ -89,6 +95,8 @@ def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = No
     app.state.conciliacoes = conciliacoes
     app.state.atribuicoes = atribuicoes
     app.state.maintenance = maintenance
+    app.state.sugestao = sugestao
+    app.state.buscas = buscas
     app.state.worker = worker
 
     @app.exception_handler(duckdb.OutOfMemoryException)
@@ -122,6 +130,7 @@ def create_app(store: MetadataStore | None = None, data: DuckDBStore | None = No
     app.include_router(keys_pairs_router, prefix="/api")
     app.include_router(maintenance_router, prefix="/api")
     app.include_router(nomes_de_coluna_router, prefix="/api")
+    app.include_router(sugestao_de_regra_router, prefix="/api")
     app.include_router(debug_router, prefix="/api")
     for r in ALL_CONFIG_ROUTERS:
         app.include_router(r, prefix="/api")

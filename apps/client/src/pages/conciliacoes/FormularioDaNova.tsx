@@ -36,7 +36,10 @@ import { agrupar, jaValem, naLinha, noPainel, ondeFica, porConferir, type GrupoD
 import { montarPedido, oQueMudaOResultado } from "./pedido";
 import { RegrasDaNova } from "./RegrasDaNova";
 import { RodapeDaNova, type Recusa } from "./RodapeDaNova";
-import { DO_LADO, motivoDoLado, oQueVaiAcontecer, PASSOS, problemasDe } from "./textosDaNova";
+import { PainelDaSugestao } from "./sugestao/PainelDaSugestao";
+import { naoEDestasBases } from "./sugestao/proposta";
+import { useRegraSalva } from "./sugestao/useRegraSalva";
+import { DO_LADO, MARQUE_PARA_MONTAR, motivoDoLado, oQueVaiAcontecer, PASSOS, problemasDe } from "./textosDaNova";
 import { useNomes, useQueServem } from "./useNomes";
 import { recarregarSeAtrasada, telaAtrasada } from "./useNova";
 
@@ -88,10 +91,18 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
     const [faltas, setFaltas] = useState<Falta[]>([]);
     const [recusa, setRecusa] = useState<Recusa | null>(null);
     const [nomesEscolhidos, setNomesEscolhidos] = useState<NomesEscolhidos>(state?.nova?.nomes ?? {});
+    /** As etapas cuja regra pedia a coluna de cada resposta em `nomesEscolhidos`. */
+    const [quemPedia, setQuemPedia] = useState(state?.nova?.quemPedia ?? {});
     /** As bases que tinham nomes por conferir quando a pessoa clicou em Conciliar. */
     const [cobradas, setCobradas] = useState<number[]>([]);
     const [nomesRecusados, setNomesRecusados] = useState<NomesRecusados | null>(null);
     const [tentou, setTentou] = useState(false);
+    /** O que a última conferência de nomes disse da regra de conciliação: se ela não é das bases. */
+    const [conferida, setConferida] = useState<{ regra?: number; naoE: boolean } | null>(null);
+    /** O painel que monta a regra pelos dados está aberto. */
+    const [montando, setMontando] = useState(false);
+    /** A regra montada nele, até a pessoa mudar alguma coisa. */
+    const [montada, setMontada] = useState<number | null>(null);
 
     // Uma base marcada pode ter sido excluída, ou a leitura dela ter falhado, com a tela aberta.
     const doLado = (lado: Lado) => escolhida[lado].flatMap((i) => bases.find((b) => b.id === i && podeUsar(b)) ?? []);
@@ -161,14 +172,29 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
         setCobradas((antes) => antes.filter((i) => nova.a.includes(i) || nova.b.includes(i)));
         setNomesRecusados(null);
         setRecusa(null);
+        setMontada(null);
     };
+
+    const usarASalva = useRegraSalva({
+        escolha,
+        mudar,
+        aoEscolher: ({ conciliacao }, decidiu) => {
+            // As respostas às perguntas das regras de antes não servem. Ficam as das etapas em que nada mudou. Sem a
+            // conferência de agora, vale quem pedia a coluna quando a pessoa respondeu.
+            const pedem = { ...quemPedia };
+            nomes?.bases.forEach((b) => b.colunas.forEach((c) => (pedem[ondeFica(b.baseId, c.coluna)] = c.regras)));
+            setNomesEscolhidos((antes) => Object.fromEntries(Object.entries(antes).filter(([onde]) => pedem[onde] && !pedem[onde].some(decidiu))));
+            setCobradas([]);
+            setMontada(conciliacao);
+        },
+    });
 
     // Sair para corrigir uma regra e voltar não pode perder nada: as bases ficam no endereço, e o resto, na entrada
     // do histórico. Em texto, para o efeito só agir quando algo muda de verdade.
     const mexeuNasBases = LADOS.some((lado) => escolhida[lado] !== inicial.escolha[lado]);
     const busca = mexeuNasBases ? comAsBases(inicial.busca, escolhida) : inicial.busca;
     const trocadas = ETAPAS.map((e) => e.id).filter((etapa) => seguida.escolha[etapa] !== escolhida[etapa]);
-    const guardada = JSON.stringify({ ...paraGuardar({ ...escolhida, nome: escrito ?? "" }, regras, marcadas), nomes: nomesEscolhidos, tocadas, trocadas });
+    const guardada = JSON.stringify({ ...paraGuardar({ ...escolhida, nome: escrito ?? "" }, regras, marcadas), nomes: nomesEscolhidos, quemPedia, tocadas, trocadas });
     useEffect(() => {
         navegar({ search: busca }, { replace: true, state: { nova: JSON.parse(guardada) } });
     }, [busca, guardada, navegar]);
@@ -225,6 +251,7 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
             return;
         }
         enviando.current = true;
+        setMontando(false);
         // Uma resposta que chegue agora não pode trocar a regra que foi no pedido, e de que a recusa vai falar.
         setEnvioFeito({ bases: basesDeAgora, regras: Object.fromEntries(etapas.map((etapa) => [etapa, escolha[etapa]])) });
         setTentou(false);
@@ -258,7 +285,9 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
     };
 
     const escolherNome = (grupo: GrupoDeNomes, coluna: string, usar: string) => {
-        fixar(grupo.colunas.find((c) => c.coluna === coluna)?.regras ?? []);
+        const pedem = grupo.colunas.find((c) => c.coluna === coluna)?.regras ?? [];
+        fixar(pedem);
+        setQuemPedia((antes) => ({ ...antes, ...Object.fromEntries(grupo.bases.map((b) => [ondeFica(b.id, coluna), pedem])) }));
         setNomesEscolhidos((antes) => ({ ...antes, ...Object.fromEntries(grupo.bases.map((b) => [ondeFica(b.id, coluna), usar])) }));
         setNomesRecusados(null);
         setRecusa(null);
@@ -298,62 +327,93 @@ export function FormularioDaNova({ ultima, de, semDe, ...daLista }: FormularioDa
     };
     const enviada = envio.isPending || envio.isSuccess;
 
-    const lado = (qual: Lado) => (
-        <LadoDaNova
-            lado={qual}
-            titulo={`${id}-${qual}`}
-            bases={basesDoLado(bases, qual)}
-            marcadas={marcadas[qual]}
-            aoMarcar={(i, sim) => mudar({ [qual]: sim ? [...escolhida[qual], i] : escolhida[qual].filter((outra) => outra !== i) })}
-            semUso={motivoDoLado(etapas, qual)}
-            problema={visiveis[qual]}
-            impedimento={impedimento(qual)}
-            faltas={dasRegras(faltas, escolha).filter((f) => f.lado === qual)}
-            grupos={grupos[qual]}
-            nomes={{
-                escolhidos: nomesEscolhidos,
-                cobradas,
-                esperando: deAntes || copiandoFormato,
-                recusados: noLugar ?? null,
-                aoEscolher: escolherNome,
-                aoConfirmar: confirmarNomes,
-                regras: etapas.flatMap((tipo) => (escolha[tipo] ? [{ tipo, id: escolha[tipo] }] : [])),
-            }}
-            formato={{ travada: gravandoNomes || enviada, aoMudar: formatoMudou }}
-        />
-    );
+    const lida = (b: Base) => !!b.tabela_sqlite && !lendo(b);
+    const semRegra = ativas(regras, "conciliacao").length === 0;
+    // Até a conferência de agora chegar, vale a anterior da mesma regra: o convite não vai e volta. Se
+    // nenhuma vai chegar, `nomes` fica vazio, e não vale nenhuma.
+    if (nomes && !deAntes && etapas.includes("conciliacao")) {
+        const agora = { regra: escolha.conciliacao, naoE: naoEDestasBases(nomes, regras.conciliacao.find((r) => r.id === escolha.conciliacao)) };
+        if (agora.regra !== conferida?.regra || agora.naoE !== conferida?.naoE) setConferida(agora);
+    }
+    const convite = LADOS.every((l) => marcadas[l].some(lida)) && {
+        destaque: semRegra || (!!nomes && !!conferida?.naoE && conferida.regra === escolha.conciliacao),
+        travado: gravandoNomes || copiandoFormato || enviada,
+        aoAceitar: () => setMontando(true),
+    };
+
+    const lado = (qual: Lado) => {
+        const motivo = motivoDoLado(etapas, qual);
+        return (
+            <LadoDaNova
+                lado={qual}
+                titulo={`${id}-${qual}`}
+                bases={basesDoLado(bases, qual)}
+                marcadas={marcadas[qual]}
+                aoMarcar={(i, sim) => mudar({ [qual]: sim ? [...escolhida[qual], i] : escolhida[qual].filter((outra) => outra !== i) })}
+                semUso={motivo && semRegra ? `${motivo} ${MARQUE_PARA_MONTAR}` : motivo}
+                // Sem regra de conciliação, as bases dos dois lados servem para montar uma.
+                apagaSemUso={!semRegra}
+                problema={visiveis[qual]}
+                impedimento={impedimento(qual)}
+                faltas={dasRegras(faltas, escolha).filter((f) => f.lado === qual)}
+                grupos={grupos[qual]}
+                nomes={{
+                    escolhidos: nomesEscolhidos,
+                    cobradas,
+                    esperando: deAntes || copiandoFormato,
+                    recusados: noLugar ?? null,
+                    aoEscolher: escolherNome,
+                    aoConfirmar: confirmarNomes,
+                    regras: etapas.flatMap((tipo) => (escolha[tipo] ? [{ tipo, id: escolha[tipo] }] : [])),
+                }}
+                formato={{ travada: gravandoNomes || enviada, aoMudar: formatoMudou }}
+            />
+        );
+    };
 
     return (
-        <form ref={formulario} noValidate onSubmit={conciliar} className="flex min-h-0 flex-1 flex-col">
-            {inicial.fora.length > 0 && <AvisosDaNova avisos={inicial.fora} />}
-            <RazoneteCabecalho
-                semTabela
-                className="mx-5 shrink-0"
-                colunas={COLUNAS}
-                esquerda={<h2 id={`${id}-a`} className="titulo">{DO_LADO.a.titulo}</h2>}
-                centro={<h2 id={`${id}-regras`} className="titulo text-[17px] text-foreground">Regras</h2>}
-                direita={<h2 id={`${id}-b`} className="titulo text-right">{DO_LADO.b.titulo}</h2>}
-            />
-            <GravandoNomesProvider value={gravandoNomes}>
-                <div className="mx-5 grid min-h-0 flex-1" style={{ gridTemplateColumns: COLUNAS, gridTemplateRows: "minmax(0,1fr)" }}>
-                    {lado("a")}
-                    <div
-                        role="group"
-                        aria-labelledby={`${id}-regras`}
-                        className="relative min-h-0 min-w-0 space-y-3 overflow-y-auto border-x-2 border-foreground bg-card px-4 py-3 text-sm"
-                    >
-                        <NomeDaNova escrito={escrito} sugerido={sugerido} aoEscrever={setEscrito} />
-                        <RegrasDaNova regras={regras} escolha={escolha} porServir={destas ? seguida.porServir : []} aoMudar={mudar} problemas={visiveis} />
+        <>
+            <form ref={formulario} noValidate onSubmit={conciliar} className="flex min-h-0 flex-1 flex-col">
+                {inicial.fora.length > 0 && <AvisosDaNova avisos={inicial.fora} />}
+                <RazoneteCabecalho
+                    semTabela
+                    className="mx-5 shrink-0"
+                    colunas={COLUNAS}
+                    esquerda={<h2 id={`${id}-a`} className="titulo">{DO_LADO.a.titulo}</h2>}
+                    centro={<h2 id={`${id}-regras`} className="titulo text-[17px] text-foreground">Regras</h2>}
+                    direita={<h2 id={`${id}-b`} className="titulo text-right">{DO_LADO.b.titulo}</h2>}
+                />
+                <GravandoNomesProvider value={gravandoNomes}>
+                    <div className="mx-5 grid min-h-0 flex-1" style={{ gridTemplateColumns: COLUNAS, gridTemplateRows: "minmax(0,1fr)" }}>
+                        {lado("a")}
+                        <div
+                            role="group"
+                            aria-labelledby={`${id}-regras`}
+                            className="relative min-h-0 min-w-0 space-y-3 overflow-y-auto border-x-2 border-foreground bg-card px-4 py-3 text-sm"
+                        >
+                            <NomeDaNova escrito={escrito} sugerido={sugerido} aoEscrever={setEscrito} />
+                            <RegrasDaNova
+                                regras={regras}
+                                escolha={escolha}
+                                porServir={destas ? seguida.porServir : []}
+                                aoMudar={mudar}
+                                problemas={visiveis}
+                                convite={convite || null}
+                                montada={montada === escolha.conciliacao}
+                            />
+                        </div>
+                        {lado("b")}
                     </div>
-                    {lado("b")}
-                </div>
-            </GravandoNomesProvider>
-            <RodapeDaNova
-                frase={oQueVaiAcontecer(etapas, { a: linhas("a"), b: linhas("b") }, problemas)}
-                recusa={recusa ?? noRodape ?? null}
-                enviando={enviada}
-                gravando={gravandoNomes ? "Gravando os nomes…" : copiandoFormato ? "Copiando o formato…" : null}
-            />
-        </form>
+                </GravandoNomesProvider>
+                <RodapeDaNova
+                    frase={oQueVaiAcontecer(etapas, { a: linhas("a"), b: linhas("b") }, problemas)}
+                    recusa={recusa ?? noRodape ?? null}
+                    enviando={enviada}
+                    gravando={gravandoNomes ? "Gravando os nomes…" : copiandoFormato ? "Copiando o formato…" : null}
+                />
+            </form>
+            {/* Fora do formulário: os eventos do painel subiriam até ele. */}
+            <PainelDaSugestao aberto={montando} bases={marcadas} aoFechar={() => setMontando(false)} aoSalvar={usarASalva} />
+        </>
     );
 }

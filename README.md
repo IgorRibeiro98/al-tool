@@ -59,6 +59,7 @@ O AL-Tool é uma ferramenta de **conciliação contábil × fiscal** que permite
 | 🔒 **Offline-first** | Funciona 100% sem internet após instalação |
 | 📊 **Grandes volumes** | Processa centenas de milhares de linhas via streaming/chunking |
 | 🔑 **Múltiplas chaves** | Suporta N chaves compostas com prioridade configurável |
+| 🧭 **Sugestão de regra** | Propõe chave, valor, cancelamento e estorno a partir das duas bases, com a prova de cada parte |
 | 📈 **Telemetria em tempo real** | Progress bars e status atualizados durante todo o pipeline |
 | 💾 **Dados locais** | SQLite + arquivos no diretório do usuário |
 | 🖥️ **Desktop nativo** | Instalador único para Windows/Linux/Mac |
@@ -772,6 +773,7 @@ GET  /api/diagnostics/env       # Diagnóstico de ambiente
 /api/keys                       # Definições de chaves
 /api/keys-pairs                 # Pares de chaves
 /api/atribuicoes                # Atribuições
+/api/sugestao-de-regra          # Regra sugerida pelos dados: buscar, acompanhar, cancelar e salvar
 /api/maintenance                # Manutenção
 /api/license                    # Licenciamento
 ```
