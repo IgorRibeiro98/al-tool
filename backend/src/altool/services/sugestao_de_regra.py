@@ -3,7 +3,7 @@
 Procurar não grava nada. `salvar` cria tudo o que a regra precisa, ou nada.
 
 As contagens são de `engine.cruzamento` e `engine.valores_da_regra`. O cancelamento e o estorno,
-que os dados sozinhos não dizem, saem do título da coluna.
+que os dados sozinhos não provam, saem do título da coluna e do que ela tem escrito.
 """
 
 from __future__ import annotations
@@ -36,8 +36,9 @@ from .keys import KeysService
 from .nomes_de_coluna import colunas_da_planilha, da_planilha
 from .titulos import sem_titulo, titulos
 
-_CANCELADA = ("s", "sim")
-_VALORES_DE_CANCELAMENTO = (2, 3)
+_CANCELADA = re.compile(r"s|sim|(nfe?|nota|notafiscal)?cancelad[ao]")  # já dobrado
+_VALORES_DE_CANCELAMENTO = 3  # no máximo, na coluna reconhecida pelo título
+_VALORES_DE_SITUACAO = 10  # na que diz "Cancelada"; mais que isso é texto livre
 _DIFERENCA_ACEITA = 1.0
 _TIPOS = {"a": "CONTABIL", "b": "FISCAL"}
 
@@ -383,44 +384,92 @@ def _opcao(a: _Base, b: _Base, x: OpcaoDeValor) -> dict[str, Any]:
 
 
 def _cancelamento(con: duckdb.DuckDBPyConnection, b: _Base) -> dict[str, Any] | None:
-    """A primeira coluna com "canc" no título e 2 ou 3 valores, contados como na etapa."""
-    for coluna in b.com_no_titulo("canc"):
-        achados = con.execute(
-            f"SELECT trim(arg_max(v, n)), sum(n) FROM (SELECT v, {parte_sql('v')} AS parte, n FROM "
-            f'(SELECT "{coluna}" AS v, count(*) AS n FROM "{b.lado.tabela}" GROUP BY 1)) '
-            "WHERE parte IS NOT NULL GROUP BY parte ORDER BY 2 DESC, 1 "
-            f"LIMIT {max(_VALORES_DE_CANCELAMENTO) + 1}").fetchall()
-        # Na regra, a vírgula separa valores: um que a contém não seria achado.
-        if len(achados) not in _VALORES_DE_CANCELAMENTO or any("," in v for v, _ in achados):
-            continue
-        canceladas = [v for v, _ in achados if dobrar(v) in _CANCELADA]
-        return {"coluna": coluna, "titulo": b.titulo(coluna),
-                "valores": [{"valor": v, "linhas": int(n)} for v, n in achados],
-                "cancelado": canceladas[0] if len(canceladas) == 1 else None}
-    return None
+    """A coluna que indica a nota cancelada.
+
+    Primeiro a de "canc" no título e valor conhecido de cancelada; depois a que tem "Cancelada"
+    escrito, com qualquer título; depois a de "anulad" no título. Sem nenhuma, a primeira de "canc"
+    no título, para a pessoa dizer o valor.
+    """
+    pelo_titulo = [x for c in b.com_no_titulo("canc")
+                   if (x := _indicador(con, b, c, _VALORES_DE_CANCELAMENTO))]
+    for x in pelo_titulo:
+        if x["cancelado"]:
+            return x
+    for coluna in _com_cancelada_escrito(con, b):
+        if (x := _indicador(con, b, coluna, _VALORES_DE_SITUACAO)) and x["cancelado"]:
+            return x
+    for coluna in b.com_no_titulo("anulad"):
+        if (x := _indicador(con, b, coluna, _VALORES_DE_CANCELAMENTO)) and x["cancelado"]:
+            return x
+    return pelo_titulo[0] if pelo_titulo else None
+
+
+def _indicador(
+    con: duckdb.DuckDBPyConnection, b: _Base, coluna: str, maximo: int
+) -> dict[str, Any] | None:
+    """A coluna com os valores dela, contados como na etapa; None se não tiver de 2 a `maximo`."""
+    achados = con.execute(
+        f"SELECT trim(arg_max(v, n)), sum(n) FROM (SELECT v, {parte_sql('v')} AS parte, n FROM "
+        f'(SELECT "{coluna}" AS v, count(*) AS n FROM "{b.lado.tabela}" GROUP BY 1)) '
+        f"WHERE parte IS NOT NULL GROUP BY parte ORDER BY 2 DESC, 1 LIMIT {maximo + 1}").fetchall()
+    # Na regra, a vírgula separa valores: um que a contém não seria achado.
+    if not 2 <= len(achados) <= maximo or any("," in v for v, _ in achados):
+        return None
+    canceladas = [v for v, _ in achados if _CANCELADA.fullmatch(dobrar(v))]
+    return {"coluna": coluna, "titulo": b.titulo(coluna),
+            "valores": [{"valor": v, "linhas": int(n)} for v, n in achados],
+            "cancelado": canceladas[0] if len(canceladas) == 1 else None}
+
+
+def _com_cancelada_escrito(con: duckdb.DuckDBPyConnection, b: _Base) -> list[str]:
+    """As colunas com "cancelad" em alguma célula, na ordem da planilha. Lê a tabela uma vez só."""
+    colunas = [c for c in b.lado.colunas if c not in b.lado.dinheiro]
+    if not colunas:
+        return []
+    tem = con.execute("SELECT " + ", ".join(
+        f"bool_or(contains(lower(CAST(\"{c}\" AS VARCHAR)), 'cancelad'))" for c in colunas
+    ) + f' FROM "{b.lado.tabela}"').fetchone()
+    return [c for c, x in zip(colunas, tem or (), strict=True) if x]
 
 
 def _estorno(
     con: duckdb.DuckDBPyConnection, a: _Base, achados: Valores, valor: Par | None
 ) -> dict[str, Any] | None:
-    """As colunas de "estorno" e "doc" no título; havendo várias, as de mais documentos com par."""
+    """As colunas de "estorn" e "doc" no título; havendo várias, as de mais documentos com par.
+
+    No empate, comum no mês sem estorno, ficam as que têm mais números distintos: o texto do
+    cabeçalho, a data e o tipo do documento também têm "doc" no título.
+    """
     if valor:
         soma: str | None = valor[0]
     elif achados.opcoes:  # a clara, ou a que mais bate
         soma = achados.opcoes[0].a
     else:
         soma = next((c for c in a.lado.colunas if c in a.lado.dinheiro), None)
-    pares = [(e, d) for e, d in product(a.com_no_titulo("estorno"), a.com_no_titulo("doc"))
+    pares = [(e, d) for e, d in product(a.com_no_titulo("estorn"), a.com_no_titulo("doc"))
              if e != d]
     if soma is None or not pares:
         return None
     provas = {par: _citados(con, a.lado.tabela, EstornoConfig(*par, soma)) for par in pares}
-    estorno_c, documento = max(pares, key=lambda par: provas[par][1])  # no empate, a primeira
+    numeros_de = _numeros_distintos(con, a.lado.tabela, sorted({c for par in pares for c in par}))
+    estorno_c, documento = max(pares, key=lambda par: (  # no empate de tudo, a primeira
+        provas[par][1], numeros_de[par[1]], numeros_de[par[0]]))
     citados, com_par = provas[estorno_c, documento]
     return {"estornoC": estorno_c, "documento": documento, "soma": soma,
             "titulos": {"estornoC": a.titulo(estorno_c), "documento": a.titulo(documento),
                         "soma": a.titulo(soma)},
             "citados": citados, "comPar": com_par, "marcada": com_par > 0}
+
+
+def _numeros_distintos(
+    con: duckdb.DuckDBPyConnection, tabela: str, colunas: Sequence[str]
+) -> dict[str, int]:
+    """Quantos valores diferentes, só de algarismos, cada coluna tem."""
+    partes = [parte_sql('"' + c + '"') for c in colunas]
+    contas = con.execute("SELECT " + ", ".join(
+        f"count(DISTINCT {x}) FILTER (regexp_full_match({x}, '[0-9]+'))" for x in partes
+    ) + f' FROM "{tabela}"').fetchone()
+    return dict(zip(colunas, contas or (), strict=True))
 
 
 def _citados(
