@@ -132,7 +132,7 @@ def test_sinal_trocado_liga_o_inverter(c: Cenario) -> None:
     ("Valor cancelado", ["1.25", "2.50"], False),  # dinheiro
     ("Cancelada", ["S", "N, ativa"], False),  # na regra, a vírgula separa valores
 ])
-def test_cancelamento_so_pelo_titulo_e_com_2_ou_3_valores(
+def test_cancelamento_pelo_titulo_com_2_ou_3_valores(
     c: Cenario, titulo: str, celulas: list[str | None], achada: bool
 ) -> None:
     a, b = _simples(c, de_b={titulo: [celulas[i % len(celulas)] for i in range(N)]})
@@ -147,6 +147,41 @@ def test_cancelamento_de_duas_colunas_fica_a_primeira(c: Cenario) -> None:
                              "Canc. 1": ["Não", "Sim"] * 60, "Canc. 2": ["N", "S"] * 60})
     achado = _montar(c, a, b)["cancelamento"]
     assert (achado["titulo"], achado["cancelado"]) == ("Canc. 1", "Sim")
+
+
+@pytest.mark.parametrize("titulo,celulas,cancelado", [
+    ("Situação da NF", ["Normal", "Cancelada"], "Cancelada"),
+    ("Status NF-e", ["Autorizada", "CANCELADO ", "Denegada", "Inutilizada"], "CANCELADO"),
+    ("Status", ["Ativa", "NF Cancelada"], "NF Cancelada"),
+    ("NF Anulada", ["N", "S"], "S"),
+    ("Cancelada", ["Ativa", "Cancelada"], "Cancelada"),
+    ("Situação", ["Normal", "Não cancelada"], None),
+    ("Situação", ["Cancelada"], None),  # todas: não separa nada
+    ("Situação", ["Cancelada", "Ativa, normal"], None),
+    ("Código", ["00", "02"], None),  # um código não diz que é cancelada
+    ("Anulada", ["0", "1"], None),
+    ("Descrição", ["Cancelada", *(f"Item {i}" for i in range(20))], None),
+])
+def test_cancelamento_pelos_valores(
+    c: Cenario, titulo: str, celulas: list[str], cancelado: str | None
+) -> None:
+    a, b = _simples(c, de_b={titulo: [celulas[i % len(celulas)] for i in range(N)]})
+    achado = _montar(c, a, b)["cancelamento"]
+    assert (achado and (achado["titulo"], achado["cancelado"])) == (
+        cancelado and (titulo, cancelado))
+
+
+@pytest.mark.parametrize("titulo,celulas", [
+    ("Cancelada", ["N", "S"]),  # o título e o valor, antes dos valores sozinhos
+    ("Situação", ["Normal", "Cancelada"]),  # diz qual é a cancelada; o "canc" de código não diz
+])
+def test_cancelamento_que_diz_o_valor_vem_antes(
+    c: Cenario, titulo: str, celulas: list[str]
+) -> None:
+    outra = {"Situação": ["Cancelada", "Normal"]} if titulo == "Cancelada" else {
+        "Tipo canc.": ["1", "2"]}
+    a, b = _simples(c, de_b={t: v * (N // 2) for t, v in {**outra, titulo: celulas}.items()})
+    assert _montar(c, a, b)["cancelamento"]["titulo"] == titulo
 
 
 def test_linhas_canceladas_sao_as_que_a_etapa_tira(c: Cenario) -> None:
@@ -222,6 +257,28 @@ def test_estorno_escolhe_o_documento_citado(c: Cenario) -> None:
     outros = {"Tipo doc.": ["AB"] * N, "Valor doc.": _valores()}
     achado = _com_estorno(c, "50007", **outros)
     assert achado and achado["titulos"]["documento"] == "Nº doc."
+
+
+@pytest.mark.parametrize("citados", [(), ("999999", "888888")])
+def test_estorno_sem_prova_fica_o_numero_do_documento(c: Cenario, citados: tuple[str, ...]) -> None:
+    n = len(citados)
+    a, b = _simples(c, de_a={
+        "Data estorno": [None] * N,
+        "Texto cabeçalho documento": ["Compra", "2030", *[None] * (N - 2)],
+        "Tipo doc.": ["AB"] * N, "Data doc.": ["2030-01-05"] * N, "Doc. compensação": [None] * N,
+        "Estorno c/": [*citados, *[None] * (N - n)], "Nº doc.": _notas(inicio=50000)})
+    achado = _montar(c, a, b)["estorno"]
+    assert achado["titulos"]["documento"] == "Nº doc." and not achado["marcada"]
+    if citados:  # vazias, nada distingue uma da outra
+        assert achado["titulos"]["estornoC"] == "Estorno c/"
+
+
+def test_estorno_pelo_titulo_estornado(c: Cenario) -> None:
+    a, b = _simples(c, de_a={
+        "Estornado por": ["50007", *[None] * (N - 1)], "Nº doc.": _notas(inicio=50000),
+        "Montante": [-_valores()[7], *_valores()[1:]]})
+    achado = _montar(c, a, b)["estorno"]
+    assert achado["titulos"]["estornoC"] == "Estornado por" and achado["marcada"]
 
 
 def test_so_le_as_linhas_do_par_com_documento_citado_na_base(

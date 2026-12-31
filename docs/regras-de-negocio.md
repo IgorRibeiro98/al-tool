@@ -1039,14 +1039,24 @@ A proposta diz quantas notas em comum pela principal ficam sem par com a chave i
 
 #### Cancelamento e estorno
 
-- **Cancelamento:** a primeira coluna da fiscal, que não seja de dinheiro, com "canc" no título e 2 ou
-  3 valores (sem vírgula). Se um deles, e só um, é `S` ou `Sim`, vem marcado; senão, vem desmarcado, e
-  quem marca escolhe o valor. A prova diz quantas linhas saem da conta. Ao salvar, o "valor não
-  cancelado" é o mais comum entre os outros.
-- **Estorno:** colunas da contábil com "estorno" e com "doc" no título; havendo várias, o par com mais
+- **Cancelamento:** uma coluna da fiscal, que não seja de dinheiro nem tenha valor com vírgula. Fica a
+  primeira que servir, nesta ordem:
+  1. "canc" no título, 2 ou 3 valores, e um deles, só um, diz que é cancelada: `S`, `Sim`, `Cancelada`,
+     `Cancelado`, também com `NF`, `NFe`, `Nota` ou `Nota fiscal` antes;
+  2. qualquer título ("Situação da NF"), de 2 a 10 valores, e um deles, só um, é `Cancelada` ou
+     semelhante;
+  3. "anulad" no título, como no item 1;
+  4. "canc" no título e 2 ou 3 valores, sem dizer qual é o de cancelada.
+
+  Nos três primeiros vem marcado; no último, desmarcado, e quem marca escolhe o valor. Código sem
+  palavra (`02`) numa coluna sem "canc" no título não é reconhecido. A prova diz quantas linhas saem da
+  conta. Ao salvar, o "valor não cancelado" é o mais comum entre os outros.
+- **Estorno:** colunas da contábil com "estorn" e com "doc" no título; havendo várias, o par com mais
   documentos provados. A prova exige que o documento citado exista na base e que a etapa anule as duas
-  linhas (linha de valor zero não prova). Sem prova, vem desmarcado, com "Não há estornos nestas bases
-  para confirmar".
+  linhas (linha de valor zero não prova). No empate, comum no mês sem estorno, ficam as colunas com mais
+  números distintos, primeiro a do documento: assim o texto do cabeçalho e a data do documento não
+  passam na frente do número. Sem prova, vem desmarcado, com "Não há estornos nestas bases para
+  confirmar".
 
 #### O que a pessoa pode mudar
 
@@ -1358,6 +1368,7 @@ Ver a seção 1.1.
 | 25/12/2026 | 1.8 | A base de que sugerir copiar o formato, a de mesmo nome, fora o mês, primeiro; a coluna sem título só recebe a marca entre planilhas de mesmos títulos (1.6.1 e 1.7) |
 | 25/12/2026 | 1.9 | Atribuição: a coluna sem título só é usada quando é certo que é a escolhida (3.6) |
 | 26/12/2026 | 2.0 | Sugestão de regra: o app propõe chave, valor, cancelamento e estorno a partir das duas bases (8.8) |
+| 30/12/2026 | 2.1 | Sugestão de regra: cancelamento também pelo valor "Cancelada", e o estorno prefere o número do documento (8.8) |
 
 ---
 
